@@ -392,3 +392,657 @@ max_queued_packets: {DIAMOND_MAX_QUEUED_PACKETS}
          本次推入 {pushed_mib} MiB —— 若增长与吞吐同量级,说明扇出/汇合路径上有包没被释放"
     );
 }
+
+// ===========================================================================
+// Phase 3 · v0.13.0 Production Soak Scenarios
+// ===========================================================================
+
+/// Lossy slow consumer for fixed_size drop-oldest overdrive soak.
+/// Drops payload immediately, verifies strictly increasing timestamps, and paces
+/// slightly so the fast producer continuously exercises eviction.
+#[derive(Default)]
+struct MonotonicLossyConsumer {
+    last_ts: Option<i64>,
+    non_monotonic: u64,
+}
+
+impl Kernel for MonotonicLossyConsumer {
+    fn begin_run(&mut self, _cc: &mut KernelCtx) -> lmflow::Result<()> {
+        self.last_ts = None;
+        self.non_monotonic = 0;
+        Ok(())
+    }
+
+    fn process(&mut self, cc: &mut KernelCtx) -> lmflow::Result<()> {
+        let ts = cc.input_timestamp().0;
+        let _pkt = cc.take_input(0);
+        if let Some(prev) = self.last_ts {
+            if ts <= prev {
+                self.non_monotonic += 1;
+                cc.counter_add("lossy.non_monotonic", 1);
+            }
+        }
+        self.last_ts = Some(ts);
+        cc.counter_add("lossy.processed", 1);
+        std::thread::sleep(Duration::from_micros(250));
+        Ok(())
+    }
+}
+
+/// Fault-injecting tagger for on_error: skip soak.
+/// - Every 97th packet panics (caught by engine unwind barrier).
+/// - Every 5th packet returns Err (skipped by on_error: skip).
+/// - Remaining packets are tagged with metadata `score` for downstream routing.
+#[derive(Default)]
+struct FaultyRouterTagger;
+
+impl Kernel for FaultyRouterTagger {
+    fn process(&mut self, cc: &mut KernelCtx) -> lmflow::Result<()> {
+        let ts = cc.input_timestamp().0;
+        let mut pkt = cc.take_input(0);
+        if ts % 97 == 0 {
+            panic!("synthetic panic on ts={ts}");
+        }
+        if ts % 5 == 0 {
+            return Err(cc.fail(&format!("synthetic error on ts={ts}")));
+        }
+        let score = if ts % 2 == 0 { 0.9 } else { 0.2 };
+        pkt.set_metadata("score", score);
+        cc.emit(0, pkt)
+    }
+}
+
+/// Fast sink that immediately drops incoming payload and counts deliveries.
+#[derive(Default)]
+struct CountingDropSink {
+    counter_name: String,
+}
+
+impl Kernel for CountingDropSink {
+    fn initialize(&mut self, cc: &mut KernelCtx) -> lmflow::Result<()> {
+        self.counter_name = cc.option_str("counter", "sink.count").to_string();
+        Ok(())
+    }
+
+    fn process(&mut self, cc: &mut KernelCtx) -> lmflow::Result<()> {
+        let _pkt = cc.take_input(0);
+        cc.counter_add(&self.counter_name, 1);
+        Ok(())
+    }
+}
+
+/// Live-option-aware consumer used for repeated reset() + cancel() + options churn soak.
+#[derive(Default)]
+struct ChurnConsumer {
+    delay_us: u64,
+    option_updates: u64,
+}
+
+impl Kernel for ChurnConsumer {
+    fn initialize(&mut self, cc: &mut KernelCtx) -> lmflow::Result<()> {
+        self.delay_us = cc.option_i64("delay_us", 0).max(0) as u64;
+        Ok(())
+    }
+
+    fn on_options_updated(&mut self, cc: &mut KernelCtx) -> lmflow::Result<()> {
+        self.delay_us = cc.option_i64("delay_us", 0).max(0) as u64;
+        self.option_updates += 1;
+        cc.counter_add("churn.opt_updates", 1);
+        Ok(())
+    }
+
+    fn process(&mut self, cc: &mut KernelCtx) -> lmflow::Result<()> {
+        let _pkt = cc.take_input(0);
+        cc.counter_add("churn.processed", 1);
+        if self.delay_us > 0 {
+            std::thread::sleep(Duration::from_micros(self.delay_us));
+        }
+        Ok(())
+    }
+}
+
+/// Scheduler v2 batch + sticky context + cooperative streaming (1-to-N) kernel.
+/// Consumes a batch of driving buffers + sticky context buffer and yields 3
+/// 32 KiB chunks per batch via `continue_streaming()` so barge-in cancel() and
+/// RSS flatness are both exercised under sustained load.
+#[derive(Default)]
+struct V2BatchStickyStreamer {
+    last_out_ts: Option<i64>,
+}
+
+impl Kernel for V2BatchStickyStreamer {
+    fn begin_run(&mut self, _cc: &mut KernelCtx) -> lmflow::Result<()> {
+        self.last_out_ts = None;
+        Ok(())
+    }
+
+    fn process(&mut self, cc: &mut KernelCtx) -> lmflow::Result<()> {
+        let step = cc.continuation_step();
+        let batch_len = cc.input_count(0);
+        let sticky_bytes = cc
+            .input(1)
+            .and_then(|p| p.as_builtin())
+            .and_then(|b| match b {
+                Builtin::Buffer(buf) => Some(buf.bytes.len()),
+                _ => None,
+            })
+            .unwrap_or(0);
+        if step == 0 {
+            cc.counter_add("v2.batches", 1);
+            cc.counter_add("v2.batch_items", batch_len as i64);
+            if sticky_bytes > 0 {
+                cc.counter_add("v2.sticky_hits", 1);
+            }
+        }
+        let base_ts = cc.input_timestamp().0;
+        let out_ts = match self.last_out_ts {
+            Some(prev) => base_ts.max(prev + 1),
+            None => base_ts,
+        };
+        self.last_out_ts = Some(out_ts);
+
+        let mut chunk = BufferData::new(&[(32 * 1024) as i64], 0).unwrap();
+        chunk.bytes.fill(((out_ts + step as i64) & 0xFF) as u8);
+        cc.emit(
+            0,
+            Packet::from_builtin(Builtin::Buffer(chunk)).at(Timestamp(out_ts)),
+        )?;
+        cc.counter_add("v2.chunks_emitted", 1);
+
+        if step < 2 {
+            cc.continue_streaming();
+        }
+        Ok(())
+    }
+}
+
+/// Lossy `fixed_size` drop-oldest overdrive soak.
+///
+/// Proves that flooding a slow consumer under `input_policy: { type: fixed_size, capacity: 4 }`:
+/// 1. Actively evicts stale payloads (`dropped_packets > 0`);
+/// 2. Preserves strict packet conservation (`processed + dropped == n`) and monotonic timestamps;
+/// 3. Immediately frees every evicted 128 KiB `BufferData` so RSS stays flat across 250 MiB–1 GiB.
+#[test]
+#[ignore = "长跑压测:默认不进常规套件,用 --ignored 显式跑"]
+fn lossy_fixed_size_overdrive_bounds_memory_and_preserves_monotonicity() {
+    let _ = register_kernel::<MonotonicLossyConsumer>("SoakMonotonicLossyConsumer");
+    let n = packets();
+    const FIXED_CAP: usize = 4;
+
+    let cfg = format!(
+        r#"
+executors:
+  - {{ name: "cpu", type: "ThreadPoolExecutor", num_threads: 1 }}
+nodes:
+  - name: "consumer"
+    kernel: "SoakMonotonicLossyConsumer"
+    executor: "cpu"
+    input_ports: ["in"]
+    output_ports: []
+    input_policy: {{ type: fixed_size, capacity: {FIXED_CAP} }}
+input_ports: ["in"]
+"#
+    );
+
+    let graph = Graph::from_yaml(&cfg).unwrap();
+    graph.start().unwrap();
+    let input = graph.input("in").unwrap();
+
+    for i in 0..32 {
+        input.send(big_packet(i)).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(20));
+    let baseline = rss_kb();
+
+    let mut curve: Vec<u64> = Vec::new();
+    let mut next_rss_sample = std::time::Instant::now();
+    for i in 32..n {
+        input
+            .send(big_packet(i))
+            .unwrap_or_else(|e| panic!("lossy send #{i} failed: {e}"));
+        if i % 64 == 0 && std::time::Instant::now() >= next_rss_sample {
+            if let Some(kb) = rss_kb() {
+                curve.push(kb);
+            }
+            next_rss_sample = std::time::Instant::now() + Duration::from_millis(50);
+        }
+    }
+
+    graph.close_all_inputs();
+    graph
+        .wait_done_timeout(Duration::from_secs(120))
+        .expect("lossy fixed_size soak must terminate");
+
+    let processed = graph.counter_value("lossy.processed") as u64;
+    let non_monotonic = graph.counter_value("lossy.non_monotonic") as u64;
+    let dropped = graph.dropped_count("in").unwrap_or(0);
+    let pushed_mib = (n as u64 * PACKET_BYTES as u64) / (1024 * 1024);
+
+    println!(
+        "lossy soak: {n} packets ({pushed_mib} MiB) -> processed={processed}, dropped={dropped}, non_monotonic={non_monotonic}"
+    );
+    assert_eq!(
+        non_monotonic, 0,
+        "lossy consumer must never observe out-of-order timestamps"
+    );
+    assert!(processed > 0, "lossy consumer must process packets");
+    assert!(
+        dropped > 0,
+        "overdrive must trigger fixed_size drop-oldest evictions"
+    );
+    assert_eq!(
+        processed + dropped,
+        n as u64,
+        "packet conservation violated: processed({processed}) + dropped({dropped}) != {n}"
+    );
+    assert!(graph.cleanup_report().is_empty());
+
+    let Some(base) = baseline else {
+        return;
+    };
+    let peak_rss = curve.iter().copied().max().unwrap_or(base);
+    let growth_kb = peak_rss.saturating_sub(base);
+    println!("lossy soak: RSS baseline {base} KiB -> peak {peak_rss} KiB (growth {growth_kb} KiB)");
+    let allowed_kb = (FIXED_CAP * PACKET_BYTES / 1024) as u64 + 32 * 1024;
+    assert!(
+        growth_kb <= allowed_kb,
+        "lossy fixed_size RSS growth {growth_kb} KiB exceeded {allowed_kb} KiB after pushing {pushed_mib} MiB"
+    );
+}
+
+/// Sustained fault isolation (`on_error: skip` catching both `Err` and panics)
+/// chained into conditional `type: route` branching.
+///
+/// Proves that repeated kernel failures + unwinds + metadata routing neither
+/// wedge timestamp bounds nor leak 128 KiB buffers across high throughput.
+#[test]
+#[ignore = "长跑压测:默认不进常规套件,用 --ignored 显式跑"]
+fn fault_isolation_skip_panic_and_route_branching_bounds_memory() {
+    let _ = register_kernel::<FaultyRouterTagger>("SoakFaultyRouterTagger");
+    let _ = register_kernel::<CountingDropSink>("SoakCountingDropSink");
+    let n = packets().min(4000);
+
+    let cfg = r#"
+executors:
+  - { name: "cpu", type: "ThreadPoolExecutor", num_threads: 2 }
+nodes:
+  - name: "tagger"
+    kernel: "SoakFaultyRouterTagger"
+    executor: "cpu"
+    input_ports: ["in"]
+    output_ports: ["tagged"]
+    on_error: "skip"
+  - name: "router"
+    type: "route"
+    executor: "cpu"
+    input_ports: ["tagged"]
+    output_ports: ["high", "low"]
+    mode: "first"
+    routes:
+      - to: "high"
+        when: { metadata: "score", op: "gte", value: 0.7 }
+      - to: "low"
+        default: true
+  - name: "high_sink"
+    kernel: "SoakCountingDropSink"
+    executor: "cpu"
+    input_ports: ["high"]
+    output_ports: []
+    options: { counter: "fault.high" }
+  - name: "low_sink"
+    kernel: "SoakCountingDropSink"
+    executor: "cpu"
+    input_ports: ["low"]
+    output_ports: []
+    options: { counter: "fault.low" }
+input_ports: ["in"]
+max_queued_packets: 64
+"#;
+
+    let graph = Graph::from_yaml(cfg).unwrap();
+    graph.start().unwrap();
+    let input = graph.input("in").unwrap();
+
+    for i in 0..32 {
+        input.send(big_packet(i)).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(30));
+    let baseline = rss_kb();
+
+    let mut curve: Vec<u64> = Vec::new();
+    let mut next_rss_sample = std::time::Instant::now();
+    for i in 32..n {
+        input
+            .send(big_packet(i))
+            .unwrap_or_else(|e| panic!("fault soak send #{i} failed: {e}"));
+        if i % 64 == 0 && std::time::Instant::now() >= next_rss_sample {
+            if let Some(kb) = rss_kb() {
+                curve.push(kb);
+            }
+            next_rss_sample = std::time::Instant::now() + Duration::from_millis(50);
+        }
+    }
+
+    graph.close_all_inputs();
+    graph
+        .wait_done_timeout(Duration::from_secs(120))
+        .expect("fault isolation soak must terminate cleanly despite errors & panics");
+
+    let mut expected_high = 0i64;
+    let mut expected_low = 0i64;
+    let mut expected_skipped = 0u64;
+    for ts in 0..n as i64 {
+        if ts % 97 == 0 || ts % 5 == 0 {
+            expected_skipped += 1;
+        } else if ts % 2 == 0 {
+            expected_high += 1;
+        } else {
+            expected_low += 1;
+        }
+    }
+
+    let actual_high = graph.counter_value("fault.high");
+    let actual_low = graph.counter_value("fault.low");
+    let tagger_stats = graph.node_stats(0).unwrap();
+    let pushed_mib = (n as u64 * PACKET_BYTES as u64) / (1024 * 1024);
+
+    println!(
+        "fault soak: {n} packets ({pushed_mib} MiB) -> high={actual_high}/{expected_high}, low={actual_low}/{expected_low}, tagger.errors={}/{expected_skipped}",
+        tagger_stats.errors
+    );
+    assert_eq!(actual_high, expected_high, "high route count mismatch");
+    assert_eq!(actual_low, expected_low, "low route count mismatch");
+    assert_eq!(
+        tagger_stats.errors, expected_skipped,
+        "tagger error/panic skip count mismatch"
+    );
+    assert_eq!(graph.termination(), Some(lmflow::RunTermination::Normal));
+    assert!(graph.cleanup_report().is_empty());
+
+    let Some(base) = baseline else {
+        return;
+    };
+    let peak_rss = curve.iter().copied().max().unwrap_or(base);
+    let growth_kb = peak_rss.saturating_sub(base);
+    println!("fault soak: RSS baseline {base} KiB -> peak {peak_rss} KiB (growth {growth_kb} KiB)");
+    let allowed_kb = (64 * PACKET_BYTES / 1024) as u64 + 48 * 1024;
+    assert!(
+        growth_kb <= allowed_kb,
+        "fault isolation RSS growth {growth_kb} KiB exceeded {allowed_kb} KiB after {pushed_mib} MiB"
+    );
+}
+
+/// Multi-cycle `start -> live options + traffic -> normal/cancel -> wait_done -> reset()` soak.
+///
+/// Runs 25 full cycles on the same Graph instance (alternating normal drain and
+/// mid-flight `cancel()` while mutating live node options), proving zero leaked
+/// buffers, threads, or stale per-run counters across `reset()`.
+#[test]
+#[ignore = "长跑压测:默认不进常规套件,用 --ignored 显式跑"]
+fn repeated_reset_cancel_and_live_options_churn_bounds_memory() {
+    let _ = register_kernel::<ChurnConsumer>("SoakChurnConsumer");
+    const CYCLES: usize = 25;
+    let packets_per_cycle = (packets() / 10).clamp(120, 400);
+
+    let cfg = r#"
+executors:
+  - { name: "cpu", type: "ThreadPoolExecutor", num_threads: 2 }
+nodes:
+  - name: "worker"
+    kernel: "SoakChurnConsumer"
+    executor: "cpu"
+    input_ports: ["in"]
+    output_ports: []
+    options: { delay_us: 0 }
+input_ports: ["in"]
+max_queued_packets: 32
+"#;
+
+    let graph = Graph::from_yaml(cfg).unwrap();
+    let mut baseline: Option<u64> = None;
+    let mut curve: Vec<u64> = Vec::new();
+    let mut total_pushed: usize = 0;
+
+    for cycle in 0..CYCLES {
+        graph.start().unwrap();
+        let input = graph.input("in").unwrap();
+        let cancel_midway = cycle % 3 == 1;
+        if cancel_midway {
+            graph
+                .update_node_options("worker", r#"{"delay_us": 200}"#)
+                .unwrap();
+        } else {
+            graph
+                .update_node_options("worker", r#"{"delay_us": 0}"#)
+                .unwrap();
+        }
+
+        let mut sent_this_cycle = 0usize;
+        for i in 0..packets_per_cycle {
+            if i == packets_per_cycle / 2 {
+                let _ = graph.update_node_options(
+                    "worker",
+                    if cancel_midway {
+                        r#"{"delay_us": 100}"#
+                    } else {
+                        r#"{"delay_us": 10}"#
+                    },
+                );
+            }
+            if cancel_midway && i == packets_per_cycle / 3 {
+                graph.cancel();
+            }
+            if input.send(big_packet(i)).is_err() {
+                break;
+            }
+            sent_this_cycle += 1;
+        }
+        total_pushed += sent_this_cycle;
+        graph.close_all_inputs();
+        let wait_res = graph.wait_done_timeout(Duration::from_secs(60));
+        if cancel_midway {
+            assert!(
+                matches!(wait_res, Err(lmflow::Error::Cancelled)),
+                "cycle {cycle} expected Cancelled, got {wait_res:?}"
+            );
+        } else {
+            wait_res.unwrap_or_else(|e| panic!("cycle {cycle} wait_done failed: {e}"));
+        }
+
+        let expected_term = if cancel_midway {
+            lmflow::RunTermination::Cancelled
+        } else {
+            lmflow::RunTermination::Normal
+        };
+        assert_eq!(
+            graph.termination(),
+            Some(expected_term),
+            "cycle {cycle} unexpected termination"
+        );
+        assert!(
+            graph.cleanup_report().is_empty(),
+            "cycle {cycle} cleanup report was not empty"
+        );
+        if !cancel_midway {
+            assert_eq!(
+                graph.counter_value("churn.processed"),
+                sent_this_cycle as i64,
+                "normal cycle {cycle} must process every sent packet"
+            );
+        }
+
+        if cycle == 2 {
+            baseline = rss_kb();
+        } else if cycle > 2 {
+            if let Some(kb) = rss_kb() {
+                curve.push(kb);
+            }
+        }
+
+        graph
+            .reset()
+            .unwrap_or_else(|e| panic!("cycle {cycle} reset() failed: {e}"));
+    }
+
+    let pushed_mib = (total_pushed as u64 * PACKET_BYTES as u64) / (1024 * 1024);
+    println!(
+        "reset/churn soak: {CYCLES} cycles, {total_pushed} packets ({pushed_mib} MiB) pushed cleanly"
+    );
+
+    let Some(base) = baseline else {
+        return;
+    };
+    let peak_rss = curve.iter().copied().max().unwrap_or(base);
+    let growth_kb = peak_rss.saturating_sub(base);
+    println!(
+        "reset/churn soak: RSS baseline {base} KiB -> peak {peak_rss} KiB (growth {growth_kb} KiB)"
+    );
+    let allowed_kb = (32 * PACKET_BYTES / 1024) as u64 + 32 * 1024;
+    assert!(
+        growth_kb <= allowed_kb,
+        "reset/churn RSS growth {growth_kb} KiB exceeded {allowed_kb} KiB across {CYCLES} cycles ({pushed_mib} MiB)"
+    );
+}
+
+/// Scheduler v2 soak combining `sticky_inputs`, `batch` with `max_wait_ms`,
+/// cooperative `continue_streaming()` 1-to-N generation, and barge-in `cancel()` + `reset()`.
+#[test]
+#[ignore = "长跑压测:默认不进常规套件,用 --ignored 显式跑"]
+fn scheduler_v2_batch_sticky_streaming_barge_in_bounds_memory() {
+    let _ = register_kernel::<V2BatchStickyStreamer>("SoakV2BatchStickyStreamer");
+    let _ = register_kernel::<CountingDropSink>("SoakCountingDropSink");
+    let n = packets().min(2000);
+
+    let cfg = r#"
+executors:
+  - { name: "cpu", type: "ThreadPoolExecutor", num_threads: 2 }
+nodes:
+  - name: "streamer"
+    kernel: "SoakV2BatchStickyStreamer"
+    executor: "cpu"
+    input_ports: ["driving", "ctx"]
+    output_ports: ["chunks"]
+    sticky_inputs: ["ctx"]
+    input_policy: { type: batch, capacity: 4, max_wait_ms: 5 }
+  - name: "sink"
+    kernel: "SoakCountingDropSink"
+    executor: "cpu"
+    input_ports: ["chunks"]
+    output_ports: []
+    options: { counter: "v2.sink_received" }
+input_ports: ["driving", "ctx"]
+max_queued_packets: 64
+"#;
+
+    let graph = Graph::from_yaml(cfg).unwrap();
+
+    // Run 1: sustained normal batched + sticky + 1-to-3 streaming throughput.
+    graph.start().unwrap();
+    let driving = graph.input("driving").unwrap();
+    let ctx = graph.input("ctx").unwrap();
+
+    ctx.send(big_packet(0)).unwrap();
+    for i in 1..=32 {
+        driving.send(big_packet(i)).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(30));
+    let baseline = rss_kb();
+
+    let mut curve: Vec<u64> = Vec::new();
+    let mut next_rss_sample = std::time::Instant::now();
+    for i in 33..=n {
+        if i % 200 == 0 {
+            ctx.send(big_packet(i)).unwrap();
+        }
+        driving
+            .send(big_packet(i))
+            .unwrap_or_else(|e| panic!("v2 soak send #{i} failed: {e}"));
+        if i % 64 == 0 && std::time::Instant::now() >= next_rss_sample {
+            if let Some(kb) = rss_kb() {
+                curve.push(kb);
+            }
+            next_rss_sample = std::time::Instant::now() + Duration::from_millis(50);
+        }
+    }
+
+    graph.close_all_inputs();
+    graph
+        .wait_done_timeout(Duration::from_secs(120))
+        .expect("v2 soak normal run must finish");
+
+    let batches = graph.counter_value("v2.batches");
+    let items = graph.counter_value("v2.batch_items");
+    let sticky_hits = graph.counter_value("v2.sticky_hits");
+    let emitted = graph.counter_value("v2.chunks_emitted");
+    let received = graph.counter_value("v2.sink_received");
+    println!(
+        "v2 soak run1: items={items}/{n}, batches={batches}, sticky_hits={sticky_hits}, chunks={emitted}, sink={received}"
+    );
+    assert_eq!(
+        items, n as i64,
+        "every driving packet must be accounted for in batches"
+    );
+    assert_eq!(
+        sticky_hits, batches,
+        "sticky context must be present for every batch"
+    );
+    assert_eq!(emitted, batches * 3, "each batch must stream 3 chunks");
+    assert_eq!(received, emitted, "sink must receive every streamed chunk");
+    assert_eq!(graph.termination(), Some(lmflow::RunTermination::Normal));
+    assert!(graph.cleanup_report().is_empty());
+
+    // Run 2: reset -> mid-stream barge-in cancel() -> clean reset -> short normal run.
+    graph.reset().unwrap();
+    graph.start().unwrap();
+    let driving2 = graph.input("driving").unwrap();
+    let ctx2 = graph.input("ctx").unwrap();
+    ctx2.send(big_packet(0)).unwrap();
+    for i in 1..=200 {
+        if i == 60 {
+            graph.cancel();
+        }
+        if driving2.send(big_packet(i)).is_err() {
+            break;
+        }
+    }
+    graph.close_all_inputs();
+    let barge_res = graph.wait_done_timeout(Duration::from_secs(60));
+    assert!(
+        matches!(barge_res, Err(lmflow::Error::Cancelled)),
+        "v2 soak barge-in cancel expected Cancelled, got {barge_res:?}"
+    );
+    assert_eq!(graph.termination(), Some(lmflow::RunTermination::Cancelled));
+    assert!(graph.cleanup_report().is_empty());
+
+    // Run 3: post-barge-in clean recovery proves no lingering streaming/sticky state.
+    graph.reset().unwrap();
+    graph.start().unwrap();
+    let driving3 = graph.input("driving").unwrap();
+    let ctx3 = graph.input("ctx").unwrap();
+    ctx3.send(big_packet(1)).unwrap();
+    for i in 1..=12 {
+        driving3.send(big_packet(i)).unwrap();
+    }
+    graph.close_all_inputs();
+    graph
+        .wait_done_timeout(Duration::from_secs(60))
+        .expect("v2 soak post-cancel recovery run must finish");
+    assert_eq!(graph.counter_value("v2.batch_items"), 12);
+    assert_eq!(graph.termination(), Some(lmflow::RunTermination::Normal));
+    assert!(graph.cleanup_report().is_empty());
+
+    let Some(base) = baseline else {
+        return;
+    };
+    let peak_rss = curve.iter().copied().max().unwrap_or(base);
+    let growth_kb = peak_rss.saturating_sub(base);
+    let pushed_mib = (n as u64 * PACKET_BYTES as u64) / (1024 * 1024);
+    println!(
+        "v2 soak: RSS baseline {base} KiB -> peak {peak_rss} KiB (growth {growth_kb} KiB over {pushed_mib} MiB)"
+    );
+    let allowed_kb = (64 * PACKET_BYTES / 1024) as u64 + 48 * 1024;
+    assert!(
+        growth_kb <= allowed_kb,
+        "scheduler v2 soak RSS growth {growth_kb} KiB exceeded {allowed_kb} KiB"
+    );
+}
