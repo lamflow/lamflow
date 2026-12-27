@@ -68,11 +68,18 @@ fn plugin_directories() -> Vec<PathBuf> {
     directories
 }
 
-fn discover_plugin_paths() -> Result<Vec<PathBuf>, String> {
+/// Return the unmanaged plugin search directories (`kernels/` adjacent to the CLI
+/// executable and any directories listed in `LMFLOW_KERNEL_PATH`).
+pub fn unmanaged_plugin_directories() -> Vec<PathBuf> {
+    plugin_directories()
+}
+
+/// Discover unmanaged plugin shared libraries in `kernels/` and `LMFLOW_KERNEL_PATH`
+/// without consulting `$LMFLOW_PLUGIN_HOME`.
+pub fn discover_unmanaged_plugin_paths() -> Result<Vec<PathBuf>, String> {
     let mut seen = std::collections::BTreeSet::new();
     let mut plugins = Vec::new();
 
-    // 1 & 2: executable-adjacent kernels/ and LMFLOW_KERNEL_PATH (sorted per directory).
     for directory in plugin_directories() {
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
@@ -101,6 +108,20 @@ fn discover_plugin_paths() -> Result<Vec<PathBuf>, String> {
         }
         dir_plugins.sort();
         plugins.extend(dir_plugins);
+    }
+
+    Ok(plugins)
+}
+
+fn discover_plugin_paths() -> Result<Vec<PathBuf>, String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut plugins = Vec::new();
+
+    // 1 & 2: executable-adjacent kernels/ and LMFLOW_KERNEL_PATH (sorted per directory).
+    for canonical in discover_unmanaged_plugin_paths()? {
+        if seen.insert(canonical.clone()) {
+            plugins.push(canonical);
+        }
     }
 
     // 3: locally installed plugins in $LMFLOW_PLUGIN_HOME/installed.json (never downloads).
@@ -226,13 +247,13 @@ fn register_explicit_dll_directories() {
     });
 }
 
-/// Probe a plugin shared library for dynamic-link readiness and Plugin ABI v3 / Core ABI v6
-/// compatibility without invoking `lmflow_kernel_plugin_register`.
-pub fn verify_plugin_binary(path: &Path) -> Result<(u32, u32), String> {
+/// Probe a plugin shared library for dynamic-link readiness, Plugin ABI v3 / Core ABI v6,
+/// and optional runtime-version / required-feature compatibility exports without invoking
+/// `lmflow_kernel_plugin_register`.
+pub fn probe_plugin_binary_compat(path: &Path) -> Result<lmflow::PluginCompatInfo, String> {
     #[cfg(windows)]
     register_explicit_dll_directories();
-    let info = lmflow::verify_plugin(path).map_err(|error| error.to_string())?;
-    Ok((info.plugin_abi, info.core_abi))
+    lmflow::probe_plugin_compat(path).map_err(|error| error.to_string())
 }
 
 /// Discover and atomically load all CLI-configured kernel plugins.

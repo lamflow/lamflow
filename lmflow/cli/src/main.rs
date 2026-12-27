@@ -42,7 +42,7 @@ fn is_user_visible_kernel(name: &str) -> bool {
 }
 
 fn usage() -> &'static str {
-    "usage: lmflow check-config <graph.yaml> [--json|--dot] [-- <key=value>...]\n       lmflow run <graph.yaml> [--json] [--trace <path>] [--diag-dot <path>] [--ui [addr]] [--ui-preview|--no-ui-preview] [--ui-keep-open] [--ui-control [--ui-control-token <token>]] [-- <key=value>...]\n       lmflow kernels [--json] [--contracts]\n       lmflow plugin <search|install|list|remove|verify> ...\n       lmflow studio [--host <addr>] [--port <port>] [--token <secret> | --no-auth] [--open] [--json]\n       lmflow --help | --version"
+    "usage: lmflow check-config <graph.yaml> [--json|--dot] [-- <key=value>...]\n       lmflow run <graph.yaml> [--json] [--trace <path>] [--diag-dot <path>] [--ui [addr]] [--ui-preview|--no-ui-preview] [--ui-keep-open] [--ui-control [--ui-control-token <token>]] [-- <key=value>...]\n       lmflow kernels [--json] [--contracts]\n       lmflow plugin <search|install|upgrade|rollback|list|remove|verify|doctor> ...\n       lmflow studio [--host <addr>] [--port <port>] [--token <secret> | --no-auth] [--open] [--json]\n       lmflow --help | --version"
 }
 
 fn help() -> &'static str {
@@ -56,8 +56,8 @@ fn help() -> &'static str {
            List registered kernels and their implementation language.\n      \
            Pass --contracts to statically probe declared ports and required side packets.\n      \
            Loads plugins from kernels/ next to the executable, LMFLOW_KERNEL_PATH, and $LMFLOW_PLUGIN_HOME.\n  \
-       plugin <search|install|list|remove|verify> ...\n      \
-           Discover, install (SHA-256 + ABI verified), list, remove, or verify out-of-tree plugins.\n  \
+       plugin <search|install|upgrade|rollback|list|remove|verify|doctor> ...\n      \
+           Discover, install (SHA-256 + ABI verified), upgrade, rollback, list, remove, verify, or diagnose plugins.\n  \
        studio [--host <addr>] [--port <port>] [--token <secret> | --no-auth] [--open] [--json]\n      \
            Start a local/remote HTTP + SSE bridge for LMFlow Studio web workbenches.\n\n\
      Options:\n  \

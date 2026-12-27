@@ -6,7 +6,7 @@
 //! (`run`, `check-config`, `kernels`) only read the local `installed.json`
 //! manifest and never perform network I/O.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -186,6 +186,31 @@ impl Default for InstalledStore {
     }
 }
 
+/// Metadata snapshot retained for the immediately preceding installed version of a plugin
+/// so `lmflow plugin rollback <name>` can revert offline without re-downloading.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct InstalledPluginSnapshot {
+    version: String,
+    tag: String,
+    target: String,
+    kind: String,
+    core_abi: u32,
+    plugin_abi: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min_lmflow_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    required_features: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    optional_features: Vec<String>,
+    #[serde(default)]
+    entrypoint: Option<String>,
+    #[serde(default)]
+    kernels: Vec<String>,
+    source: String,
+    sha256: String,
+    install_dir: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct InstalledPlugin {
     name: String,
@@ -208,6 +233,56 @@ struct InstalledPlugin {
     source: String,
     sha256: String,
     install_dir: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous: Option<InstalledPluginSnapshot>,
+}
+
+impl InstalledPlugin {
+    fn to_snapshot(&self) -> InstalledPluginSnapshot {
+        InstalledPluginSnapshot {
+            version: self.version.clone(),
+            tag: self.tag.clone(),
+            target: self.target.clone(),
+            kind: self.kind.clone(),
+            core_abi: self.core_abi,
+            plugin_abi: self.plugin_abi,
+            min_lmflow_version: self.min_lmflow_version.clone(),
+            required_features: self.required_features.clone(),
+            optional_features: self.optional_features.clone(),
+            entrypoint: self.entrypoint.clone(),
+            kernels: self.kernels.clone(),
+            source: self.source.clone(),
+            sha256: self.sha256.clone(),
+            install_dir: self.install_dir.clone(),
+        }
+    }
+}
+
+impl InstalledPluginSnapshot {
+    fn into_installed(
+        self,
+        name: String,
+        previous: Option<InstalledPluginSnapshot>,
+    ) -> InstalledPlugin {
+        InstalledPlugin {
+            name,
+            version: self.version,
+            tag: self.tag,
+            target: self.target,
+            kind: self.kind,
+            core_abi: self.core_abi,
+            plugin_abi: self.plugin_abi,
+            min_lmflow_version: self.min_lmflow_version,
+            required_features: self.required_features,
+            optional_features: self.optional_features,
+            entrypoint: self.entrypoint,
+            kernels: self.kernels,
+            source: self.source,
+            sha256: self.sha256,
+            install_dir: self.install_dir,
+            previous,
+        }
+    }
 }
 
 fn check_installed_plugin_runtime_compat(
@@ -959,16 +1034,37 @@ fn merge_catalog_compat_constraints(
     Ok(())
 }
 
-fn probe_plugin_abi_isolated(entrypoint: &Path) -> Result<(), String> {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ProbedPluginCompat {
+    plugin_abi: u32,
+    core_abi: u32,
+    #[serde(default)]
+    min_runtime_version: Option<String>,
+    #[serde(default)]
+    required_feature_mask: u64,
+    #[serde(default)]
+    required_feature_names: Vec<String>,
+    #[serde(default)]
+    compat_probed: bool,
+}
+
+fn probe_plugin_compat_isolated(entrypoint: &Path) -> Result<ProbedPluginCompat, String> {
     let exe = env::current_exe()
         .map_err(|error| format!("cannot locate lmflow executable for ABI probe: {error}"))?;
     let output = Command::new(exe)
-        .args(["plugin", "--probe-abi"])
+        .args(["plugin", "--probe-abi", "--json"])
         .arg(entrypoint)
         .output()
         .map_err(|error| format!("failed spawning ABI probe subprocess: {error}"))?;
     if output.status.success() {
-        return Ok(());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let parsed: ProbedPluginCompat = serde_json::from_str(stdout.trim()).map_err(|error| {
+            format!(
+                "ABI probe returned malformed JSON for {}: {error}",
+                entrypoint.display()
+            )
+        })?;
+        return Ok(parsed);
     }
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     let detail = if stderr.is_empty() {
@@ -977,6 +1073,10 @@ fn probe_plugin_abi_isolated(entrypoint: &Path) -> Result<(), String> {
         stderr
     };
     Err(detail)
+}
+
+fn probe_plugin_abi_isolated(entrypoint: &Path) -> Result<(), String> {
+    probe_plugin_compat_isolated(entrypoint).map(|_| ())
 }
 
 fn load_catalog(registry: &str) -> Result<CatalogIndex, String> {
@@ -1229,9 +1329,12 @@ fn resolve_install_spec(
 pub fn plugin_usage() -> &'static str {
     "usage: lmflow plugin search [query] [--json] [--registry <url-or-path>]
             lmflow plugin install <name[@tag]|github:owner/repo@tag|archive> [--json] [--registry <url-or-path>] [--target <target>] [--sha256 <hex>] [--force]
+            lmflow plugin upgrade [<name> | --all] [--json] [--registry <url-or-path>] [--target <target>] [--dry-run]
+            lmflow plugin rollback <name> [--json]
             lmflow plugin list [--json]
             lmflow plugin remove <name> [--json]
-            lmflow plugin verify [name] [--manifest <plugin.yaml>] [--json]"
+            lmflow plugin verify [name] [--manifest <plugin.yaml>] [--json]
+            lmflow plugin doctor [--json]"
 }
 
 fn emit_plugin_error(subcommand: &str, json_output: bool, message: &str, code: u8) -> ExitCode {
@@ -1263,9 +1366,12 @@ pub fn run_plugin_command(args: &[String]) -> ExitCode {
         "--probe-abi" => cmd_probe_abi(&args[1..]),
         "search" => cmd_search(&args[1..]),
         "install" => cmd_install(&args[1..]),
+        "upgrade" => cmd_upgrade(&args[1..]),
+        "rollback" => cmd_rollback(&args[1..]),
         "list" => cmd_list(&args[1..]),
         "remove" => cmd_remove(&args[1..]),
         "verify" => cmd_verify(&args[1..]),
+        "doctor" => cmd_doctor(&args[1..]),
         other => {
             eprintln!("{}", plugin_usage());
             eprintln!("lmflow plugin: unknown subcommand `{other}`");
@@ -1275,12 +1381,47 @@ pub fn run_plugin_command(args: &[String]) -> ExitCode {
 }
 
 fn cmd_probe_abi(args: &[String]) -> ExitCode {
-    if args.len() != 1 {
+    let mut json_output = false;
+    let mut path_arg: Option<&str> = None;
+    for arg in args {
+        match arg.as_str() {
+            "--json" if !json_output => json_output = true,
+            a if a.starts_with('-') => {
+                eprintln!("lmflow plugin --probe-abi: unexpected option `{a}`");
+                return ExitCode::from(2);
+            }
+            a if path_arg.is_none() => path_arg = Some(a),
+            _ => {
+                eprintln!("lmflow plugin --probe-abi: expected a single library path");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let Some(path) = path_arg else {
         eprintln!("lmflow plugin --probe-abi: expected a single library path");
         return ExitCode::from(2);
-    }
-    match plugin::verify_plugin_binary(Path::new(&args[0])) {
-        Ok(_) => ExitCode::SUCCESS,
+    };
+    match plugin::probe_plugin_binary_compat(Path::new(path)) {
+        Ok(info) => {
+            if json_output {
+                let compat_probed = info.min_runtime_version.is_some()
+                    || info.required_feature_mask != 0
+                    || !info.required_feature_names.is_empty();
+                println!(
+                    "{}",
+                    json!({
+                        "ok": true,
+                        "plugin_abi": info.plugin_abi,
+                        "core_abi": info.core_abi,
+                        "min_runtime_version": info.min_runtime_version,
+                        "required_feature_mask": info.required_feature_mask,
+                        "required_feature_names": info.required_feature_names,
+                        "compat_probed": compat_probed,
+                    })
+                );
+            }
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             eprintln!("{error}");
             ExitCode::from(1)
@@ -1589,21 +1730,40 @@ fn perform_install(
     }
 
     let mut store = load_store(&home)?;
-    let previous_dir = if let Some(existing) = store.plugins.get(&manifest.name) {
-        if existing.tag == tag && existing.target == manifest.target && !force {
-            return Err(format!(
-                "plugin `{}` ({} / {}) is already installed; pass --force to reinstall",
-                manifest.name, tag, manifest.target
-            ));
-        }
-        Some(home.join(&existing.install_dir))
-    } else {
-        None
-    };
-
     let rel_install_dir = format!("{}/{tag}", manifest.name);
     let final_parent = home.join(&manifest.name);
     let final_dir = home.join(&rel_install_dir);
+
+    let (retained_previous, obsolete_dir): (Option<InstalledPluginSnapshot>, Option<PathBuf>) =
+        if let Some(existing) = store.plugins.get(&manifest.name) {
+            if existing.tag == tag && existing.target == manifest.target && !force {
+                return Err(format!(
+                    "plugin `{}` ({} / {}) is already installed; pass --force to reinstall",
+                    manifest.name, tag, manifest.target
+                ));
+            }
+            if existing.install_dir != rel_install_dir {
+                // Keep the immediately preceding version on disk for offline rollback, and
+                // garbage-collect any older superseded rollback directory after atomic commit.
+                let superseded = existing
+                    .previous
+                    .as_ref()
+                    .map(|older| home.join(&older.install_dir))
+                    .filter(|dir| *dir != final_dir && *dir != home.join(&existing.install_dir));
+                (Some(existing.to_snapshot()), superseded)
+            } else {
+                // Reinstalling the exact same tag (--force): preserve any prior rollback slot
+                // as long as it lives in a different directory.
+                let keep_prev = existing
+                    .previous
+                    .clone()
+                    .filter(|older| older.install_dir != rel_install_dir);
+                (keep_prev, None)
+            }
+        } else {
+            (None, None)
+        };
+
     fs::create_dir_all(&final_parent)
         .map_err(|error| format!("cannot create {}: {error}", final_parent.display()))?;
     if final_dir.exists() {
@@ -1637,6 +1797,7 @@ fn perform_install(
         source: resolved.source_label,
         sha256: actual_sha256,
         install_dir: rel_install_dir,
+        previous: retained_previous,
     };
 
     store
@@ -1644,7 +1805,7 @@ fn perform_install(
         .insert(installed.name.clone(), installed.clone());
     save_store_atomic(&home, &store)?;
 
-    if let Some(old_dir) = previous_dir {
+    if let Some(old_dir) = obsolete_dir {
         if old_dir != final_dir && old_dir.exists() {
             let _ = fs::remove_dir_all(&old_dir);
         }
@@ -1702,6 +1863,7 @@ fn cmd_list(args: &[String]) -> ExitCode {
                     "sha256": p.sha256,
                     "install_dir": dir.display().to_string(),
                     "present": present,
+                    "rollback_tag": p.previous.as_ref().map(|prev| prev.tag.as_str()),
                 })
             })
             .collect();
@@ -1724,9 +1886,13 @@ fn cmd_list(args: &[String]) -> ExitCode {
                 None => dir.join("plugin.json").is_file(),
             };
             let status = if present { "ok" } else { "missing" };
+            let rollback_suffix = match &p.previous {
+                Some(prev) => format!(" (rollback: {})", prev.tag),
+                None => String::new(),
+            };
             println!(
-                "{:<18} {:<10} {:<16} {:<14} [{}]",
-                p.name, p.tag, p.target, p.kind, status
+                "{:<18} {:<10} {:<16} {:<14} [{}]{}",
+                p.name, p.tag, p.target, p.kind, status, rollback_suffix
             );
             if !p.kernels.is_empty() {
                 println!("  kernels: {}", p.kernels.join(", "));
@@ -1893,16 +2059,21 @@ fn cmd_verify(args: &[String]) -> ExitCode {
         let dir = home.join(&entry.install_dir);
         let outcome = verify_installed_entry(&dir, entry, &current_target);
         match outcome {
-            Ok(detail) => {
+            Ok(verified) => {
                 results.push(json!({
                     "name": entry.name,
                     "tag": entry.tag,
                     "target": entry.target,
                     "ok": true,
-                    "detail": detail,
+                    "detail": verified.detail,
+                    "compat": verified.compat,
+                    "warnings": verified.warnings,
                 }));
                 if !json_output {
-                    println!("ok: {} ({}) — {detail}", entry.name, entry.tag);
+                    println!("ok: {} ({}) — {}", entry.name, entry.tag, verified.detail);
+                    for warning in &verified.warnings {
+                        eprintln!("  warning: {warning}");
+                    }
                 }
             }
             Err(error) => {
@@ -2000,11 +2171,798 @@ fn cmd_verify_manifest(manifest_file: &Path, json_output: bool) -> ExitCode {
     }
 }
 
+#[derive(Debug, Clone)]
+struct VerifyEntryOutcome {
+    detail: String,
+    compat: Option<ProbedPluginCompat>,
+    warnings: Vec<String>,
+}
+
+fn compare_tag_versions(installed_tag: &str, candidate_tag: &str) -> Option<std::cmp::Ordering> {
+    let a = lmflow::plugin_compat::parse_semver(installed_tag.trim_start_matches('v')).ok()?;
+    let b = lmflow::plugin_compat::parse_semver(candidate_tag.trim_start_matches('v')).ok()?;
+    Some(a.cmp(&b))
+}
+
+fn check_catalog_release_compat(
+    name: &str,
+    tag: &str,
+    release: &CatalogRelease,
+    target: &str,
+) -> Result<String, String> {
+    if let Some(core_abi) = release.core_abi {
+        if core_abi != lmflow::ffi::ABI_VERSION {
+            return Err(format!(
+                "plugin `{name}@{tag}` targets core ABI {core_abi}, incompatible with host core ABI {}",
+                lmflow::ffi::ABI_VERSION
+            ));
+        }
+    }
+    if let Some(plugin_abi) = release.plugin_abi {
+        if plugin_abi != plugin::PLUGIN_ABI_VERSION {
+            return Err(format!(
+                "plugin `{name}@{tag}` targets plugin ABI {plugin_abi}, incompatible with host plugin ABI {}",
+                plugin::PLUGIN_ABI_VERSION
+            ));
+        }
+    }
+    let rel_subject = format!("plugin `{name}@{tag}`");
+    if let Some(min_ver) = release.min_lmflow_version.as_deref() {
+        lmflow::plugin_compat::check_min_runtime_version(
+            &rel_subject,
+            min_ver,
+            lmflow::host_runtime_version(),
+        )?;
+    }
+    if !release.required_features.is_empty() {
+        lmflow::plugin_compat::check_required_feature_names(
+            &rel_subject,
+            &release.required_features,
+            lmflow::host_feature_mask(),
+            lmflow::host_runtime_version(),
+        )?;
+    }
+    let target_entry = release.targets.get(target).ok_or_else(|| {
+        let supported: Vec<&str> = release.targets.keys().map(String::as_str).collect();
+        format!(
+            "plugin `{name}@{tag}` has no prebuilt archive for target `{target}` (available: {})",
+            if supported.is_empty() {
+                "none".to_string()
+            } else {
+                supported.join(", ")
+            }
+        )
+    })?;
+    validate_sha256_hex(&target_entry.sha256)
+}
+
+fn cmd_upgrade(args: &[String]) -> ExitCode {
+    let mut name_opt: Option<String> = None;
+    let mut upgrade_all = false;
+    let mut dry_run = false;
+    let mut json_output = false;
+    let mut registry_opt: Option<String> = None;
+    let mut target_opt: Option<String> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--all" => upgrade_all = true,
+            "--dry-run" => dry_run = true,
+            "--json" => json_output = true,
+            "--registry" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("{}", plugin_usage());
+                    eprintln!("lmflow plugin upgrade: missing value for --registry");
+                    return ExitCode::from(2);
+                };
+                registry_opt = Some(val.clone());
+                i += 1;
+            }
+            a if a.starts_with("--registry=") => {
+                registry_opt = Some(a["--registry=".len()..].to_string());
+            }
+            "--target" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("{}", plugin_usage());
+                    eprintln!("lmflow plugin upgrade: missing value for --target");
+                    return ExitCode::from(2);
+                };
+                target_opt = Some(val.clone());
+                i += 1;
+            }
+            a if a.starts_with("--target=") => {
+                target_opt = Some(a["--target=".len()..].to_string());
+            }
+            a if a.starts_with('-') => {
+                eprintln!("{}", plugin_usage());
+                eprintln!("lmflow plugin upgrade: unexpected option `{a}`");
+                return ExitCode::from(2);
+            }
+            a if name_opt.is_none() => name_opt = Some(a.to_string()),
+            a => {
+                eprintln!("{}", plugin_usage());
+                eprintln!("lmflow plugin upgrade: unexpected argument `{a}`");
+                return ExitCode::from(2);
+            }
+        }
+        i += 1;
+    }
+
+    if upgrade_all && name_opt.is_some() {
+        eprintln!("{}", plugin_usage());
+        eprintln!("lmflow plugin upgrade: pass either <name> or --all, not both");
+        return ExitCode::from(2);
+    }
+    if !upgrade_all && name_opt.is_none() {
+        eprintln!("{}", plugin_usage());
+        eprintln!("lmflow plugin upgrade: expected <name> or --all");
+        return ExitCode::from(2);
+    }
+    if let Some(ref name) = name_opt {
+        if let Err(error) = validate_identifier("plugin name", name) {
+            return emit_plugin_error("upgrade", json_output, &error, 1);
+        }
+    }
+
+    let home = match plugin_home() {
+        Ok(home) => home,
+        Err(error) => return emit_plugin_error("upgrade", json_output, &error, 1),
+    };
+    let store = match load_store(&home) {
+        Ok(store) => store,
+        Err(error) => return emit_plugin_error("upgrade", json_output, &error, 1),
+    };
+
+    let targets: Vec<InstalledPlugin> = if let Some(ref name) = name_opt {
+        match store.plugins.get(name) {
+            Some(entry) => vec![entry.clone()],
+            None => {
+                return emit_plugin_error(
+                    "upgrade",
+                    json_output,
+                    &format!("plugin `{name}` is not installed"),
+                    1,
+                );
+            }
+        }
+    } else {
+        store.plugins.values().cloned().collect()
+    };
+
+    if targets.is_empty() {
+        if json_output {
+            println!(
+                "{}",
+                json!({
+                    "ok": true,
+                    "dry_run": dry_run,
+                    "plugin_home": home.display().to_string(),
+                    "results": [],
+                })
+            );
+        } else {
+            println!("no plugins installed in {}", home.display());
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    let registry = resolve_registry_url(registry_opt.as_deref());
+    let catalog = match load_catalog(&registry) {
+        Ok(catalog) => catalog,
+        Err(error) => return emit_plugin_error("upgrade", json_output, &error, 1),
+    };
+
+    let mut all_ok = true;
+    let mut results = Vec::new();
+    for entry in &targets {
+        let effective_target = target_opt
+            .as_deref()
+            .unwrap_or(entry.target.as_str())
+            .to_string();
+        let Some(cat_plugin) = catalog.plugins.iter().find(|p| p.name == entry.name) else {
+            let reason = format!(
+                "plugin `{}` is not listed in catalog {registry}",
+                entry.name
+            );
+            if upgrade_all {
+                results.push(json!({
+                    "name": entry.name,
+                    "status": "skipped",
+                    "from_tag": entry.tag,
+                    "target": effective_target,
+                    "reason": reason,
+                }));
+                if !json_output {
+                    println!("skipped: {} ({}) — {reason}", entry.name, entry.tag);
+                }
+            } else {
+                all_ok = false;
+                results.push(json!({
+                    "name": entry.name,
+                    "status": "error",
+                    "from_tag": entry.tag,
+                    "target": effective_target,
+                    "error": reason,
+                }));
+                if !json_output {
+                    eprintln!("FAIL: {} ({}) — {reason}", entry.name, entry.tag);
+                }
+            }
+            continue;
+        };
+
+        let latest_tag = cat_plugin.latest.as_str();
+        let already_current = entry.tag == latest_tag
+            || matches!(
+                compare_tag_versions(&entry.tag, latest_tag),
+                Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
+            );
+        if already_current {
+            results.push(json!({
+                "name": entry.name,
+                "status": "up_to_date",
+                "from_tag": entry.tag,
+                "to_tag": latest_tag,
+                "target": effective_target,
+            }));
+            if !json_output {
+                println!(
+                    "up to date: {} ({}, catalog latest: {})",
+                    entry.name, entry.tag, latest_tag
+                );
+            }
+            continue;
+        }
+
+        let Some(release) = cat_plugin.releases.get(latest_tag) else {
+            let error = format!(
+                "catalog entry `{}` references latest tag `{latest_tag}` without release metadata",
+                entry.name
+            );
+            all_ok = false;
+            results.push(json!({
+                "name": entry.name,
+                "status": "error",
+                "from_tag": entry.tag,
+                "to_tag": latest_tag,
+                "target": effective_target,
+                "error": error,
+            }));
+            if !json_output {
+                eprintln!(
+                    "FAIL: {} ({} -> {latest_tag}) — {error}",
+                    entry.name, entry.tag
+                );
+            }
+            continue;
+        };
+
+        let expected_sha =
+            match check_catalog_release_compat(&entry.name, latest_tag, release, &effective_target)
+            {
+                Ok(sha) => sha,
+                Err(error) => {
+                    all_ok = false;
+                    results.push(json!({
+                        "name": entry.name,
+                        "status": "error",
+                        "from_tag": entry.tag,
+                        "to_tag": latest_tag,
+                        "target": effective_target,
+                        "error": error,
+                    }));
+                    if !json_output {
+                        eprintln!(
+                            "FAIL: {} ({} -> {latest_tag}) — {error}",
+                            entry.name, entry.tag
+                        );
+                    }
+                    continue;
+                }
+            };
+
+        if dry_run {
+            results.push(json!({
+                "name": entry.name,
+                "status": "would_upgrade",
+                "from_tag": entry.tag,
+                "to_tag": latest_tag,
+                "target": effective_target,
+                "sha256": expected_sha,
+            }));
+            if !json_output {
+                println!(
+                    "would upgrade: {} ({} -> {}, target={})",
+                    entry.name, entry.tag, latest_tag, effective_target
+                );
+            }
+            continue;
+        }
+
+        let spec = format!("{}@{latest_tag}", entry.name);
+        match perform_install(&spec, &registry, &effective_target, None, false) {
+            Ok((_home, installed)) => {
+                let rollback_tag = installed.previous.as_ref().map(|p| p.tag.clone());
+                results.push(json!({
+                    "name": installed.name,
+                    "status": "upgraded",
+                    "from_tag": entry.tag,
+                    "to_tag": installed.tag,
+                    "target": installed.target,
+                    "sha256": installed.sha256,
+                    "rollback_tag": rollback_tag,
+                }));
+                if !json_output {
+                    println!(
+                        "upgraded: {} ({} -> {}, rollback available: {})",
+                        installed.name,
+                        entry.tag,
+                        installed.tag,
+                        rollback_tag.as_deref().unwrap_or("none")
+                    );
+                }
+            }
+            Err(error) => {
+                all_ok = false;
+                results.push(json!({
+                    "name": entry.name,
+                    "status": "error",
+                    "from_tag": entry.tag,
+                    "to_tag": latest_tag,
+                    "target": effective_target,
+                    "error": error,
+                }));
+                if !json_output {
+                    eprintln!(
+                        "FAIL: {} ({} -> {latest_tag}) — {error}",
+                        entry.name, entry.tag
+                    );
+                }
+            }
+        }
+    }
+
+    if json_output {
+        println!(
+            "{}",
+            json!({
+                "ok": all_ok,
+                "dry_run": dry_run,
+                "registry": registry,
+                "plugin_home": home.display().to_string(),
+                "results": results,
+            })
+        );
+    }
+
+    if all_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn cmd_rollback(args: &[String]) -> ExitCode {
+    let mut name: Option<String> = None;
+    let mut json_output = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" if !json_output => json_output = true,
+            a if a.starts_with('-') => {
+                eprintln!("{}", plugin_usage());
+                eprintln!("lmflow plugin rollback: unexpected option `{a}`");
+                return ExitCode::from(2);
+            }
+            a if name.is_none() => name = Some(a.to_string()),
+            a => {
+                eprintln!("{}", plugin_usage());
+                eprintln!("lmflow plugin rollback: unexpected argument `{a}`");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let Some(name) = name else {
+        eprintln!("{}", plugin_usage());
+        eprintln!("lmflow plugin rollback: missing <name>");
+        return ExitCode::from(2);
+    };
+    if let Err(error) = validate_identifier("plugin name", &name) {
+        return emit_plugin_error("rollback", json_output, &error, 1);
+    }
+
+    let home = match plugin_home() {
+        Ok(home) => home,
+        Err(error) => return emit_plugin_error("rollback", json_output, &error, 1),
+    };
+    let mut store = match load_store(&home) {
+        Ok(store) => store,
+        Err(error) => return emit_plugin_error("rollback", json_output, &error, 1),
+    };
+
+    let Some(current) = store.plugins.get(&name).cloned() else {
+        return emit_plugin_error(
+            "rollback",
+            json_output,
+            &format!("plugin `{name}` is not installed"),
+            1,
+        );
+    };
+    let Some(prev) = current.previous.clone() else {
+        return emit_plugin_error(
+            "rollback",
+            json_output,
+            &format!("plugin `{name}` has no previous version available for rollback"),
+            1,
+        );
+    };
+
+    let from_tag = current.tag.clone();
+    let candidate = prev.into_installed(name.clone(), Some(current.to_snapshot()));
+    let candidate_dir = home.join(&candidate.install_dir);
+    let current_target = host_target();
+    let verified = match verify_installed_entry(&candidate_dir, &candidate, &current_target) {
+        Ok(v) => v,
+        Err(error) => {
+            return emit_plugin_error(
+                "rollback",
+                json_output,
+                &format!(
+                    "rollback target `{}@{}` failed verification: {error}",
+                    candidate.name, candidate.tag
+                ),
+                1,
+            );
+        }
+    };
+
+    store.plugins.insert(name.clone(), candidate.clone());
+    if let Err(error) = save_store_atomic(&home, &store) {
+        return emit_plugin_error("rollback", json_output, &error, 1);
+    }
+
+    if json_output {
+        println!(
+            "{}",
+            json!({
+                "ok": true,
+                "name": candidate.name,
+                "from_tag": from_tag,
+                "to_tag": candidate.tag,
+                "target": candidate.target,
+                "install_dir": candidate_dir.display().to_string(),
+                "rollback_tag": candidate.previous.as_ref().map(|p| p.tag.as_str()),
+                "compat": verified.compat,
+                "warnings": verified.warnings,
+            })
+        );
+    } else {
+        println!(
+            "rolled back {} ({} -> {}, {})",
+            candidate.name,
+            from_tag,
+            candidate.tag,
+            candidate_dir.display()
+        );
+        for warning in &verified.warnings {
+            eprintln!("  warning: {warning}");
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn find_orphan_plugin_dirs(home: &Path, store: &InstalledStore) -> Vec<PathBuf> {
+    let mut tracked: BTreeSet<PathBuf> = BTreeSet::new();
+    for entry in store.plugins.values() {
+        tracked.insert(home.join(&entry.install_dir));
+        if let Some(prev) = &entry.previous {
+            tracked.insert(home.join(&prev.install_dir));
+        }
+    }
+
+    let mut orphans = Vec::new();
+    let Ok(top_entries) = fs::read_dir(home) else {
+        return orphans;
+    };
+    for top in top_entries.flatten() {
+        let top_path = top.path();
+        let Some(top_name) = top_path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !top_path.is_dir() || top_name.starts_with('.') {
+            continue;
+        }
+        let Ok(sub_entries) = fs::read_dir(&top_path) else {
+            continue;
+        };
+        let mut saw_sub = false;
+        for sub in sub_entries.flatten() {
+            let sub_path = sub.path();
+            if sub_path.is_dir() {
+                saw_sub = true;
+                if !tracked.contains(&sub_path) {
+                    orphans.push(sub_path);
+                }
+            }
+        }
+        if !saw_sub && !store.plugins.contains_key(top_name) {
+            orphans.push(top_path);
+        }
+    }
+    orphans.sort();
+    orphans
+}
+
+fn cmd_doctor(args: &[String]) -> ExitCode {
+    let mut json_output = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" if !json_output => json_output = true,
+            _ => {
+                eprintln!("{}", plugin_usage());
+                eprintln!("lmflow plugin doctor: unexpected argument `{arg}`");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    let home = match plugin_home() {
+        Ok(home) => home,
+        Err(error) => return emit_plugin_error("doctor", json_output, &error, 1),
+    };
+    let current_target = host_target();
+    let search_dirs = plugin::unmanaged_plugin_directories();
+    let host_features = lmflow::plugin_compat::host_supported_feature_names();
+
+    let mut global_warnings: Vec<String> = Vec::new();
+    let mut global_errors: Vec<String> = Vec::new();
+
+    let store = match load_store(&home) {
+        Ok(store) => store,
+        Err(error) => {
+            global_errors.push(error);
+            InstalledStore::default()
+        }
+    };
+
+    let mut installed_reports = Vec::new();
+    let mut installed_canonical_paths: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut seen_basenames: BTreeMap<String, PathBuf> = BTreeMap::new();
+
+    for entry in store.plugins.values() {
+        let dir = home.join(&entry.install_dir);
+        if let Some(ep) = &entry.entrypoint {
+            if let Ok(canon) = fs::canonicalize(dir.join(ep)) {
+                installed_canonical_paths.insert(canon.clone());
+                if let Some(fname) = canon.file_name().and_then(|n| n.to_str()) {
+                    seen_basenames.insert(fname.to_string(), canon);
+                }
+            }
+        }
+
+        let mut item_warnings = Vec::new();
+        let rollback_tag = entry.previous.as_ref().map(|p| p.tag.clone());
+        let rollback_ready = if let Some(prev) = &entry.previous {
+            let prev_dir = home.join(&prev.install_dir);
+            let exists = match &prev.entrypoint {
+                Some(ep) => prev_dir.join(ep).is_file(),
+                None => prev_dir.join("plugin.json").is_file(),
+            };
+            if !exists {
+                let w = format!(
+                    "installed plugin `{}` rollback snapshot `{}` is missing files under {}",
+                    entry.name,
+                    prev.tag,
+                    prev_dir.display()
+                );
+                item_warnings.push(w.clone());
+                global_warnings.push(w);
+            }
+            exists
+        } else {
+            false
+        };
+
+        match verify_installed_entry(&dir, entry, &current_target) {
+            Ok(verified) => {
+                for w in &verified.warnings {
+                    item_warnings.push(w.clone());
+                    global_warnings.push(w.clone());
+                }
+                installed_reports.push(json!({
+                    "name": entry.name,
+                    "tag": entry.tag,
+                    "target": entry.target,
+                    "kind": entry.kind,
+                    "install_dir": dir.display().to_string(),
+                    "ok": true,
+                    "detail": verified.detail,
+                    "min_lmflow_version": entry.min_lmflow_version,
+                    "required_features": entry.required_features,
+                    "compat": verified.compat,
+                    "rollback_tag": rollback_tag,
+                    "rollback_ready": rollback_ready,
+                    "warnings": item_warnings,
+                }));
+            }
+            Err(error) => {
+                global_errors.push(format!(
+                    "installed plugin `{}@{}`: {error}",
+                    entry.name, entry.tag
+                ));
+                installed_reports.push(json!({
+                    "name": entry.name,
+                    "tag": entry.tag,
+                    "target": entry.target,
+                    "kind": entry.kind,
+                    "install_dir": dir.display().to_string(),
+                    "ok": false,
+                    "error": error,
+                    "min_lmflow_version": entry.min_lmflow_version,
+                    "required_features": entry.required_features,
+                    "rollback_tag": rollback_tag,
+                    "rollback_ready": rollback_ready,
+                    "warnings": item_warnings,
+                }));
+            }
+        }
+    }
+
+    let mut unmanaged_reports = Vec::new();
+    match plugin::discover_unmanaged_plugin_paths() {
+        Ok(paths) => {
+            for path in paths {
+                if installed_canonical_paths.contains(&path) {
+                    continue;
+                }
+                let mut item_warnings = Vec::new();
+                if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
+                    if let Some(other) = seen_basenames.get(fname) {
+                        if other != &path {
+                            let w = format!(
+                                "duplicate plugin filename `{fname}`: {} and {}",
+                                other.display(),
+                                path.display()
+                            );
+                            item_warnings.push(w.clone());
+                            global_warnings.push(w);
+                        }
+                    } else {
+                        seen_basenames.insert(fname.to_string(), path.clone());
+                    }
+                }
+                match probe_plugin_compat_isolated(&path) {
+                    Ok(compat) => {
+                        if compat.min_runtime_version.is_none() {
+                            let w = format!(
+                                "unmanaged plugin {} omits optional lmflow_kernel_plugin_min_runtime_version probe (legacy ABI v3 binary)",
+                                path.display()
+                            );
+                            item_warnings.push(w.clone());
+                            global_warnings.push(w);
+                        }
+                        unmanaged_reports.push(json!({
+                            "path": path.display().to_string(),
+                            "ok": true,
+                            "compat": compat,
+                            "warnings": item_warnings,
+                        }));
+                    }
+                    Err(error) => {
+                        global_errors.push(format!("unmanaged plugin {}: {error}", path.display()));
+                        unmanaged_reports.push(json!({
+                            "path": path.display().to_string(),
+                            "ok": false,
+                            "error": error,
+                            "warnings": item_warnings,
+                        }));
+                    }
+                }
+            }
+        }
+        Err(error) => global_errors.push(error),
+    }
+
+    let orphans = find_orphan_plugin_dirs(&home, &store);
+    let orphan_strings: Vec<String> = orphans.iter().map(|p| p.display().to_string()).collect();
+    for orphan in &orphan_strings {
+        global_warnings.push(format!(
+            "orphaned directory under plugin home not tracked in installed.json: {orphan}"
+        ));
+    }
+
+    let all_ok = global_errors.is_empty();
+    if json_output {
+        println!(
+            "{}",
+            json!({
+                "ok": all_ok,
+                "host": {
+                    "runtime_version": lmflow::host_runtime_version(),
+                    "core_abi": lmflow::ffi::ABI_VERSION,
+                    "plugin_abi": plugin::PLUGIN_ABI_VERSION,
+                    "target": current_target,
+                    "feature_mask": lmflow::host_feature_mask(),
+                    "features": host_features,
+                    "plugin_home": home.display().to_string(),
+                    "search_dirs": search_dirs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                },
+                "installed": installed_reports,
+                "unmanaged": unmanaged_reports,
+                "orphans": orphan_strings,
+                "warnings": global_warnings,
+                "errors": global_errors,
+            })
+        );
+    } else {
+        println!(
+            "LMFlow host: runtime={} core_abi={} plugin_abi={} target={}",
+            lmflow::host_runtime_version(),
+            lmflow::ffi::ABI_VERSION,
+            plugin::PLUGIN_ABI_VERSION,
+            current_target
+        );
+        println!("  features:    [{}]", host_features.join(", "));
+        println!("  plugin_home: {}", home.display());
+        println!(
+            "  installed:   {}   unmanaged: {}   orphans: {}",
+            installed_reports.len(),
+            unmanaged_reports.len(),
+            orphan_strings.len()
+        );
+        for item in &installed_reports {
+            let name = item["name"].as_str().unwrap_or("");
+            let tag = item["tag"].as_str().unwrap_or("");
+            if item["ok"].as_bool() == Some(true) {
+                let detail = item["detail"].as_str().unwrap_or("");
+                let rb = item["rollback_tag"]
+                    .as_str()
+                    .map(|t| format!(", rollback={t}"))
+                    .unwrap_or_default();
+                println!("  [ok]   installed {name} ({tag}{rb}) — {detail}");
+            } else {
+                let err = item["error"].as_str().unwrap_or("unknown error");
+                eprintln!("  [FAIL] installed {name} ({tag}) — {err}");
+            }
+        }
+        for item in &unmanaged_reports {
+            let p = item["path"].as_str().unwrap_or("");
+            if item["ok"].as_bool() == Some(true) {
+                let min_v = item["compat"]["min_runtime_version"]
+                    .as_str()
+                    .unwrap_or("legacy/unprobed");
+                println!("  [ok]   unmanaged {p} (min_runtime={min_v})");
+            } else {
+                let err = item["error"].as_str().unwrap_or("unknown error");
+                eprintln!("  [FAIL] unmanaged {p} — {err}");
+            }
+        }
+        for w in &global_warnings {
+            eprintln!("  warning: {w}");
+        }
+        for e in &global_errors {
+            eprintln!("  error:   {e}");
+        }
+        println!(
+            "doctor summary: {} ({} error(s), {} warning(s))",
+            if all_ok { "PASS" } else { "FAIL" },
+            global_errors.len(),
+            global_warnings.len()
+        );
+    }
+
+    if all_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 fn verify_installed_entry(
     dir: &Path,
     entry: &InstalledPlugin,
     current_target: &str,
-) -> Result<String, String> {
+) -> Result<VerifyEntryOutcome, String> {
     if !dir.is_dir() {
         return Err(format!(
             "install directory {} does not exist",
@@ -2023,22 +2981,60 @@ fn verify_installed_entry(
             manifest.name, entry.name
         ));
     }
+    let mut warnings = Vec::new();
     if manifest.kind == "shared_plugin" && manifest.target == current_target {
         let entrypoint = manifest
             .entrypoint
             .as_deref()
             .ok_or_else(|| "missing entrypoint in plugin.json".to_string())?;
         let lib_path = dir.join(entrypoint);
-        probe_plugin_abi_isolated(&lib_path)?;
-        Ok(format!(
-            "ABI v{}/core v{} verified ({})",
-            manifest.plugin_abi, manifest.core_abi, entrypoint
-        ))
+        let compat = probe_plugin_compat_isolated(&lib_path)?;
+        if compat.min_runtime_version.is_none() {
+            warnings.push(format!(
+                "plugin `{}` binary ({entrypoint}) does not export lmflow_kernel_plugin_min_runtime_version (legacy ABI v3 binary)",
+                entry.name
+            ));
+        } else if let (Some(manifest_min), Some(dso_min)) = (
+            entry.min_lmflow_version.as_deref(),
+            compat.min_runtime_version.as_deref(),
+        ) {
+            if let (Ok(a), Ok(b)) = (
+                lmflow::plugin_compat::parse_semver(manifest_min),
+                lmflow::plugin_compat::parse_semver(dso_min),
+            ) {
+                if a != b {
+                    warnings.push(format!(
+                        "plugin `{}` manifest min_lmflow_version ({manifest_min}) differs from binary probe ({dso_min})",
+                        entry.name
+                    ));
+                }
+            }
+        }
+        let compat_summary = match &compat.min_runtime_version {
+            Some(min_ver) if !compat.required_feature_names.is_empty() => format!(
+                ", min_runtime>={min_ver}, required_features=[{}]",
+                compat.required_feature_names.join(",")
+            ),
+            Some(min_ver) => format!(", min_runtime>={min_ver}"),
+            None => String::new(),
+        };
+        Ok(VerifyEntryOutcome {
+            detail: format!(
+                "ABI v{}/core v{} verified ({entrypoint}{compat_summary})",
+                compat.plugin_abi, compat.core_abi
+            ),
+            compat: Some(compat),
+            warnings,
+        })
     } else {
-        Ok(format!(
-            "bundle metadata valid ({}, target={})",
-            manifest.kind, manifest.target
-        ))
+        Ok(VerifyEntryOutcome {
+            detail: format!(
+                "bundle metadata valid ({}, target={})",
+                manifest.kind, manifest.target
+            ),
+            compat: None,
+            warnings,
+        })
     }
 }
 
@@ -2176,6 +3172,7 @@ mod tests {
                 source: "registry:demo-plugin@v0.1.0".into(),
                 sha256: "a".repeat(64),
                 install_dir: "demo-plugin/v0.1.0".into(),
+                previous: None,
             };
 
         // 1. Compatible entry passes discovery.

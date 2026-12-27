@@ -64,7 +64,13 @@ class BoxFilterKernel : public lmflow::Kernel {
 }  // namespace
 
 LMFLOW_REGISTER_KERNEL_AS(BoxFilterKernel, "BoxFilter")
+// Declare minimum runtime version + required host features in the DSO itself.
+// Guard with #ifdef when building against pre-0.11 SDK headers (e.g., v0.5.1).
+#ifdef LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT_EX
+LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT_EX("0.7.0", 0, "")
+#else
 LMFLOW_DEFINE_KERNEL_PLUGIN()
+#endif
 ```
 
 ### Contract patterns supported by `lmflow kernels --contracts`
@@ -173,6 +179,10 @@ Every plugin shared library must satisfy all of the following before release:
    # Linux: confirm required plugin exports and no bundled liblmflow linkage
    nm -D --defined-only liblmflow_my_plugin.so | grep lmflow_kernel_plugin_
    ldd liblmflow_my_plugin.so | grep -i lmflow || echo "OK: no direct liblmflow link"
+
+   # Validate manifest + probe DSO compatibility & host environment
+   lmflow plugin verify --manifest plugin.yaml --json
+   LMFLOW_KERNEL_PATH=/path/to/plugin_dir lmflow plugin doctor --json
 
    # Discover and statically probe all contracts through the host CLI
    LMFLOW_KERNEL_PATH=/path/to/plugin_dir lmflow kernels --json --contracts
