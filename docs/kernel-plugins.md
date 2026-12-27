@@ -15,7 +15,11 @@ lmflow plugin search
 lmflow plugin install lmflow-onnx
 lmflow plugin install github:lmflow-ai/lmflow-whisper@v0.7.0
 lmflow plugin list
+lmflow plugin upgrade --all --dry-run
+lmflow plugin upgrade lmflow-onnx
+lmflow plugin rollback lmflow-onnx
 lmflow plugin verify
+lmflow plugin doctor
 ```
 
 ```text
@@ -396,11 +400,18 @@ The out-of-tree [`lmflow-plugin-template`](https://github.com/lmflow-ai/lmflow-p
 | `abi.optional_features` | **Informational** | `lmflow plugin verify --manifest` | Absent optional features are reported in diagnostics and **never** cause rejection. |
 | `platforms`, `sdk_provenance`, `dependencies`, `kernels` | **Informational** | Schema & structural checks (`platforms[].status` in `declared \| built \| runtime_tested`) | Recorded for CI/provenance; not enforced as OS-level package managers. |
 
-Validate any plugin repository's `plugin.yaml` in CI directly against the host binary:
+Validate any plugin repository's `plugin.yaml` in CI directly against the host binary, or diagnose the full host + installed + `LMFLOW_KERNEL_PATH` plugin environment:
 
 ```bash
 lmflow plugin verify --manifest plugin.yaml --json
+lmflow plugin doctor --json
 ```
+
+### Lifecycle operations: upgrade, rollback, and doctor
+
+- **`lmflow plugin upgrade [<name> | --all] [--dry-run] [--json]`**: resolves the latest catalog release, validates SemVer ordering (refusing accidental downgrades unless `--force` is passed), checks host Core/Plugin ABI + `min_lmflow_version` + `required_features`, downloads and verifies SHA-256 + isolated ABI probe, and **retains the previously active version on disk** as a one-step rollback snapshot.
+- **`lmflow plugin rollback <name> [--json]`**: works completely offline — re-verifies the retained previous snapshot's files, manifest, and isolated ABI/compatibility probe, then atomically swaps it back to active (and keeps the replaced version as the new rollback target).
+- **`lmflow plugin doctor [--json]`**: audits the host runtime version/ABI/supported features, every managed plugin (files, SHA-256, isolated C-ABI compatibility probes, manifest-vs-DSO drift, rollback snapshot health, orphan install directories), and every unmanaged shared library in `<exe>/kernels/` and `LMFLOW_KERNEL_PATH` (including duplicate library basename detection).
 
 #### Optional runtime DSO compatibility probes (single-file loading)
 

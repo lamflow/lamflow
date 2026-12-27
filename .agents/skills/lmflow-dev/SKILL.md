@@ -54,11 +54,17 @@ with existing kernels via the CLI, use the `lmflow` skill instead.
      `LMFLOW_KERNEL_PATH=/path/to/dir lmflow kernels --json --contracts`.
      Confirm your kernel appears with `status: "declared"` (or `"dynamic"`) and
      never `"error"`.
-5. **Verify ABI compatibility and end-to-end execution (native plugins).**
-   Confirm Core ABI **v6** (`LMFLOW_ABI_VERSION == 6`), Plugin ABI **v3**
-   (`LMFLOW_KERNEL_PLUGIN_ABI_VERSION == 3`), unresolved host `lmflow_*`
-   symbols (never link a second engine copy), and run a minimal graph with
-   `lmflow check-config` and `lmflow run --json`.
+5. **Declare & verify compatibility probes, manifest, and end-to-end execution (native plugins).**
+   - Declare `min_lmflow_version` and any required post-base features both in
+     `plugin.yaml` (`schema_version: 1`) and in the shared library via
+     `LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT_EX(...)` (guard with `#ifdef` when
+     targeting SDK headers older than `0.11.0`).
+   - Validate `plugin.yaml` with `lmflow plugin verify --manifest plugin.yaml --json`.
+   - Confirm Core ABI **v6** (`LMFLOW_ABI_VERSION == 6`), Plugin ABI **v3**
+     (`LMFLOW_KERNEL_PLUGIN_ABI_VERSION == 3`), unresolved host `lmflow_*`
+     symbols (never link a second engine copy), run
+     `LMFLOW_KERNEL_PATH=/path/to/dir lmflow plugin doctor --json`, and execute
+     a minimal graph with `lmflow check-config` and `lmflow run --json`.
 
 ## Universal invariants (all languages)
 

@@ -1125,3 +1125,534 @@ fn plugin_cli_install_enforces_manifest_and_binary_runtime_compat_probes() {
 
     let _ = fs::remove_dir_all(&work);
 }
+#[cfg(unix)]
+#[test]
+fn plugin_cli_upgrade_rollback_and_doctor_lifecycle() {
+    let work = temp_dir("plugin-cli-lifecycle-v2");
+    let home = work.join("plugin-home");
+    let build_dir = work.join("build");
+    fs::create_dir_all(build_dir.join("v1")).unwrap();
+    fs::create_dir_all(build_dir.join("v2")).unwrap();
+    fs::create_dir_all(build_dir.join("v3")).unwrap();
+    let target = host_target();
+    let lib_ext = if cfg!(target_os = "macos") {
+        "dylib"
+    } else {
+        "so"
+    };
+    let exe = env!("CARGO_BIN_EXE_lmflow");
+
+    let lib_name = format!("liblifecycle_demo.{lib_ext}");
+    let dso_v1 = compile_c_plugin_with_probes(
+        &build_dir.join("v1"),
+        &lib_name,
+        "LifecycleV1Kernel",
+        Some("0.5.0"),
+        Some(1u64 << 0),
+        Some("kernel_hooks"),
+    );
+    let dso_v2 = compile_c_plugin_with_probes(
+        &build_dir.join("v2"),
+        &lib_name,
+        "LifecycleV2Kernel",
+        Some("0.5.0"),
+        Some((1u64 << 0) | (1u64 << 1)),
+        Some("kernel_hooks,gpu_buffer_v1"),
+    );
+    let dso_v3_future = compile_c_plugin_with_probes(
+        &build_dir.join("v3"),
+        &lib_name,
+        "LifecycleV3Kernel",
+        Some("99.0.0"),
+        None,
+        None,
+    );
+
+    let archive_v1 = work.join("lifecycle-demo-v1.0.0.tar.gz");
+    build_tar_gz_bundle(
+        &archive_v1,
+        "lifecycle-demo-v1.0.0",
+        &json!({
+            "schema_version": 1,
+            "name": "lifecycle-demo",
+            "version": "1.0.0",
+            "tag": "v1.0.0",
+            "target": target,
+            "kind": "shared_plugin",
+            "core_abi": 6,
+            "plugin_abi": 3,
+            "min_lmflow_version": "0.5.0",
+            "required_features": ["kernel_hooks"],
+            "entrypoint": lib_name,
+            "kernels": ["LifecycleV1Kernel"]
+        }),
+        &[(lib_name.as_str(), fs::read(&dso_v1).unwrap().as_slice())],
+    );
+    let sha_v1 = sha256_file(&archive_v1);
+
+    let archive_v2 = work.join("lifecycle-demo-v2.0.0.tar.gz");
+    build_tar_gz_bundle(
+        &archive_v2,
+        "lifecycle-demo-v2.0.0",
+        &json!({
+            "schema_version": 1,
+            "name": "lifecycle-demo",
+            "version": "2.0.0",
+            "tag": "v2.0.0",
+            "target": target,
+            "kind": "shared_plugin",
+            "core_abi": 6,
+            "plugin_abi": 3,
+            "min_lmflow_version": "0.5.0",
+            "required_features": ["kernel_hooks", "gpu_buffer_v1"],
+            "entrypoint": lib_name,
+            "kernels": ["LifecycleV2Kernel"]
+        }),
+        &[(lib_name.as_str(), fs::read(&dso_v2).unwrap().as_slice())],
+    );
+    let sha_v2 = sha256_file(&archive_v2);
+
+    let archive_v3 = work.join("lifecycle-demo-v3.0.0.tar.gz");
+    build_tar_gz_bundle(
+        &archive_v3,
+        "lifecycle-demo-v3.0.0",
+        &json!({
+            "schema_version": 1,
+            "name": "lifecycle-demo",
+            "version": "3.0.0",
+            "tag": "v3.0.0",
+            "target": target,
+            "kind": "shared_plugin",
+            "core_abi": 6,
+            "plugin_abi": 3,
+            "min_lmflow_version": "99.0.0",
+            "entrypoint": lib_name,
+            "kernels": ["LifecycleV3Kernel"]
+        }),
+        &[(
+            lib_name.as_str(),
+            fs::read(&dso_v3_future).unwrap().as_slice(),
+        )],
+    );
+    let sha_v3 = sha256_file(&archive_v3);
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let make_catalog = |tag: &str, url_path: &str, sha: &str, min_ver: &str, req_feats: &[&str]| {
+        json!({
+            "schema_version": 1,
+            "core_abi": 6,
+            "plugin_abi": 3,
+            "plugins": [{
+                "name": "lifecycle-demo",
+                "repo": "lmflow-ai/lifecycle-demo",
+                "description": "Lifecycle test plugin",
+                "license": "Apache-2.0",
+                "latest": tag,
+                "kernels": ["LifecycleV1Kernel"],
+                "releases": {
+                    tag: {
+                        "core_abi": 6,
+                        "plugin_abi": 3,
+                        "min_lmflow_version": min_ver,
+                        "required_features": req_feats,
+                        "targets": {
+                            &target: {
+                                "kind": "shared_plugin",
+                                "url": format!("{base_url}{url_path}"),
+                                "sha256": sha
+                            }
+                        }
+                    }
+                }
+            }]
+        })
+    };
+
+    let mut routes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    routes.insert(
+        "/catalog-v1.json".to_string(),
+        serde_json::to_vec(&make_catalog(
+            "v1.0.0",
+            "/archives/v1.tar.gz",
+            &sha_v1,
+            "0.5.0",
+            &["kernel_hooks"],
+        ))
+        .unwrap(),
+    );
+    routes.insert(
+        "/catalog-v2.json".to_string(),
+        serde_json::to_vec(&make_catalog(
+            "v2.0.0",
+            "/archives/v2.tar.gz",
+            &sha_v2,
+            "0.5.0",
+            &["kernel_hooks", "gpu_buffer_v1"],
+        ))
+        .unwrap(),
+    );
+    routes.insert(
+        "/catalog-v3.json".to_string(),
+        serde_json::to_vec(&make_catalog(
+            "v3.0.0",
+            "/archives/v3.tar.gz",
+            &sha_v3,
+            "99.0.0",
+            &[],
+        ))
+        .unwrap(),
+    );
+    routes.insert(
+        "/archives/v1.tar.gz".to_string(),
+        fs::read(&archive_v1).unwrap(),
+    );
+    routes.insert(
+        "/archives/v2.tar.gz".to_string(),
+        fs::read(&archive_v2).unwrap(),
+    );
+    routes.insert(
+        "/archives/v3.tar.gz".to_string(),
+        fs::read(&archive_v3).unwrap(),
+    );
+
+    listener.set_nonblocking(true).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop);
+    let handle = thread::spawn(move || {
+        while !stop_flag.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let mut req = [0u8; 4096];
+                    let n = stream.read(&mut req).unwrap_or(0);
+                    let text = String::from_utf8_lossy(&req[..n]);
+                    let path = text
+                        .lines()
+                        .next()
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .unwrap_or("/")
+                        .to_string();
+                    if let Some(body) = routes.get(&path) {
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(header.as_bytes());
+                        let _ = stream.write_all(body);
+                    } else {
+                        let header = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found";
+                        let _ = stream.write_all(header.as_bytes());
+                    }
+                    let _ = stream.flush();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let cat_v1 = format!("{base_url}/catalog-v1.json");
+    let cat_v2 = format!("{base_url}/catalog-v2.json");
+    let cat_v3 = format!("{base_url}/catalog-v3.json");
+
+    // 1. Install v1.0.0 and verify rich C-ABI compat metadata in verify --json.
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "install",
+            "lifecycle-demo",
+            "--registry",
+            &cat_v1,
+            "--json",
+        ])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+
+    let out = Command::new(exe)
+        .args(["plugin", "verify", "--json"])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let verify_v1: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(verify_v1["ok"], true);
+    assert_eq!(
+        verify_v1["results"][0]["compat"]["min_runtime_version"],
+        "0.5.0"
+    );
+    assert_eq!(
+        verify_v1["results"][0]["compat"]["required_feature_names"],
+        json!(["kernel_hooks"])
+    );
+    assert_eq!(verify_v1["results"][0]["warnings"], json!([]));
+
+    // 2. Point catalog to v2.0.0; verify --dry-run plans upgrade without modifying install.
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "upgrade",
+            "--all",
+            "--dry-run",
+            "--registry",
+            &cat_v2,
+            "--json",
+        ])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let dry: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(dry["ok"], true);
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["results"][0]["status"], "would_upgrade");
+    assert_eq!(dry["results"][0]["from_tag"], "v1.0.0");
+    assert_eq!(dry["results"][0]["to_tag"], "v2.0.0");
+
+    // 3. Perform real upgrade to v2.0.0; verify rollback snapshot retained and v2 kernel live.
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "upgrade",
+            "lifecycle-demo",
+            "--registry",
+            &cat_v2,
+            "--json",
+        ])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let up: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(up["ok"], true);
+    assert_eq!(up["results"][0]["status"], "upgraded");
+    assert_eq!(up["results"][0]["from_tag"], "v1.0.0");
+    assert_eq!(up["results"][0]["to_tag"], "v2.0.0");
+    assert_eq!(up["results"][0]["rollback_tag"], "v1.0.0");
+
+    let out = Command::new(exe)
+        .args(["kernels", "--json"])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let kernels_v2: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(kernels_v2["kernels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|k| k["name"] == "LifecycleV2Kernel"));
+    assert!(!kernels_v2["kernels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|k| k["name"] == "LifecycleV1Kernel"));
+
+    // 4. Re-running upgrade when already at v2.0.0 reports up_to_date.
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "upgrade",
+            "--all",
+            "--registry",
+            &cat_v2,
+            "--json",
+        ])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let noop: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(noop["ok"], true);
+    assert_eq!(noop["results"][0]["status"], "up_to_date");
+
+    // 5. Incompatible v3.0.0 upgrade fails cleanly without clobbering v2.0.0 or rollback v1.0.0.
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "upgrade",
+            "lifecycle-demo",
+            "--registry",
+            &cat_v3,
+            "--json",
+        ])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "expected incompatible v3.0.0 upgrade rejection"
+    );
+    let bad_up: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(bad_up["ok"], false);
+    assert!(bad_up["results"][0]["error"]
+        .as_str()
+        .unwrap()
+        .contains("99.0.0"));
+
+    // 6. Offline rollback switches back to v1.0.0 and retains v2.0.0 as next rollback target.
+    let out = Command::new(exe)
+        .args(["plugin", "rollback", "lifecycle-demo", "--json"])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let rb: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(rb["ok"], true);
+    assert_eq!(rb["from_tag"], "v2.0.0");
+    assert_eq!(rb["to_tag"], "v1.0.0");
+    assert_eq!(rb["rollback_tag"], "v2.0.0");
+
+    let out = Command::new(exe)
+        .args(["kernels", "--json"])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let kernels_rb: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(kernels_rb["kernels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|k| k["name"] == "LifecycleV1Kernel"));
+    assert!(!kernels_rb["kernels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|k| k["name"] == "LifecycleV2Kernel"));
+
+    // Second rollback swaps back to v2.0.0.
+    let out = Command::new(exe)
+        .args(["plugin", "rollback", "lifecycle-demo", "--json"])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let rb2: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(rb2["to_tag"], "v2.0.0");
+    assert_eq!(rb2["rollback_tag"], "v1.0.0");
+
+    // 7. plugin doctor --json clean check with installed plugin + unmanaged compat plugin.
+    let unmanaged_dir = work.join("unmanaged-ok");
+    fs::create_dir_all(&unmanaged_dir).unwrap();
+    let unmanaged_build = build_dir.join("unmanaged-ok");
+    fs::create_dir_all(&unmanaged_build).unwrap();
+    let unmanaged_ok_name = format!("libunmanaged_ok.{lib_ext}");
+    let built_unmanaged_ok = compile_c_plugin_with_probes(
+        &unmanaged_build,
+        &unmanaged_ok_name,
+        "UnmanagedDoctorKernel",
+        Some("0.5.0"),
+        Some(1u64 << 0),
+        Some("kernel_hooks"),
+    );
+    fs::copy(&built_unmanaged_ok, unmanaged_dir.join(&unmanaged_ok_name)).unwrap();
+    let out = Command::new(exe)
+        .args(["plugin", "doctor", "--json"])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .env("LMFLOW_KERNEL_PATH", &unmanaged_dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let doc_ok: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc_ok["ok"], true);
+    assert_eq!(doc_ok["host"]["core_abi"], 6);
+    assert_eq!(doc_ok["host"]["plugin_abi"], 3);
+    assert_eq!(doc_ok["installed"][0]["ok"], true);
+    assert_eq!(doc_ok["installed"][0]["rollback_ready"], true);
+    assert_eq!(doc_ok["installed"][0]["rollback_tag"], "v1.0.0");
+    assert_eq!(
+        doc_ok["installed"][0]["compat"]["required_feature_names"],
+        json!(["kernel_hooks", "gpu_buffer_v1"])
+    );
+    assert_eq!(doc_ok["unmanaged"].as_array().unwrap().len(), 1);
+    assert_eq!(doc_ok["unmanaged"][0]["ok"], true);
+    assert_eq!(
+        doc_ok["unmanaged"][0]["compat"]["min_runtime_version"],
+        "0.5.0"
+    );
+
+    // 8. plugin doctor --json detects orphan dir, duplicate basename, legacy warning, and incompatible DSO error.
+    let orphan_dir = home.join("lifecycle-demo/v0.0.1-orphan");
+    fs::create_dir_all(&orphan_dir).unwrap();
+    let dup_dir = work.join("unmanaged-bad");
+    fs::create_dir_all(&dup_dir).unwrap();
+    let dup_build = build_dir.join("unmanaged-bad");
+    fs::create_dir_all(&dup_build).unwrap();
+    let built_dup = compile_c_plugin_with_probes(
+        &dup_build,
+        &unmanaged_ok_name,
+        "LegacyDupKernel",
+        None,
+        None,
+        None,
+    );
+    fs::copy(&built_dup, dup_dir.join(&unmanaged_ok_name)).unwrap();
+    let future_name = format!("libunmanaged_future.{lib_ext}");
+    let built_future = compile_c_plugin_with_probes(
+        &dup_build,
+        &future_name,
+        "FutureFailKernel",
+        Some("99.0.0"),
+        None,
+        None,
+    );
+    fs::copy(&built_future, dup_dir.join(&future_name)).unwrap();
+    let path_list = format!("{}:{}", unmanaged_dir.display(), dup_dir.display());
+    let out = Command::new(exe)
+        .args(["plugin", "doctor", "--json"])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .env("LMFLOW_KERNEL_PATH", &path_list)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "expected doctor failure on incompatible unmanaged DSO"
+    );
+    let doc_bad: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc_bad["ok"], false);
+    assert!(!doc_bad["errors"].as_array().unwrap().is_empty());
+    assert!(doc_bad["warnings"].as_array().unwrap().len() >= 2);
+    assert_eq!(doc_bad["orphans"].as_array().unwrap().len(), 1);
+    assert!(
+        doc_bad["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("orphan")),
+        "doc_bad={doc_bad}"
+    );
+    assert!(
+        doc_bad["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("duplicate plugin filename")),
+        "doc_bad={doc_bad}"
+    );
+
+    // 9. remove deletes both active v2.0.0 and retained rollback v1.0.0 directories.
+    let active_dir = home.join("lifecycle-demo/v2.0.0");
+    let prev_dir = home.join("lifecycle-demo/v1.0.0");
+    assert!(active_dir.exists() && prev_dir.exists());
+    let out = Command::new(exe)
+        .args(["plugin", "remove", "lifecycle-demo", "--json"])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!active_dir.exists(), "active dir should be deleted");
+    assert!(
+        !prev_dir.exists(),
+        "retained rollback dir should be deleted"
+    );
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = handle.join();
+    let _ = fs::remove_dir_all(&work);
+}
