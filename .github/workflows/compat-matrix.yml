@@ -16,9 +16,10 @@
 #           1) the candidate RC SDK archive, AND
 #           2) its declared minimum released SDK (plugin.yaml abi.min_lmflow_version, e.g. v0.5.1)
 #              with a hard prohibition against silently falling back to main.
-#   - Milestone 2 (Informational -> graduate to Required/Conditional after 2 consecutive clean releases):
+#   - Milestone 2 Graduated to Required (promoted after 2 consecutive clean releases: v0.11.0-rc.1 & v0.11.0-rc.2):
 #       * Official plugins (lmflow-whisper, lmflow-ncnn, lmflow-llama, lmflow-tts) loaded
 #         through the production RC lmflow CLI + representative synthetic smoke graphs.
+#   - Milestone 2 Remaining Informational (post-stable sync tracks):
 #       * lmflow-apple (Package.swift / CLmFlow XCFramework checksum verification).
 #       * homebrew-tap (Formula/lmflow.rb generation, syntax, and checksum alignment).
 name: compat-matrix
@@ -256,10 +257,11 @@ jobs:
           path: compat-entries/*.json
 
   # ---------------------------------------------------------------------------
-  # Milestone 2 (Informational): Remaining official plugins via production RC CLI
+  # Milestone 2 (Graduated to Required): Official plugins via production RC CLI
+  # Promoted after 2 consecutive clean Runtime releases (v0.11.0-rc.1 & v0.11.0-rc.2).
   # ---------------------------------------------------------------------------
-  official-plugins-informational:
-    name: informational · ${{ matrix.plugin }} (linux-x86_64)
+  official-plugins-required:
+    name: required · ${{ matrix.plugin }} (linux-x86_64)
     needs: [resolve-rc]
     runs-on: ubuntu-24.04
     strategy:
@@ -298,7 +300,7 @@ jobs:
             --catalog docs/web/plugins.json
             --sdk-tag "$TAG"
             --target linux-x86_64
-            --gate-tier informational
+            --gate-tier required
             --milestone 2
             --out "compat-entries/plugin-${{ matrix.plugin }}.json"
           )
@@ -390,7 +392,7 @@ jobs:
       - resolve-rc
       - sdk-consumer
       - plugin-lmflow-onnx
-      - official-plugins-informational
+      - official-plugins-required
       - ecosystem-metadata-informational
     if: always() && needs.resolve-rc.result == 'success'
     runs-on: ubuntu-24.04
@@ -415,11 +417,16 @@ jobs:
           python3 scripts/compat_matrix.py assemble \
             --tag "$TAG" \
             --commit "${{ needs.resolve-rc.outputs.commit }}" \
+            --milestone 2 \
             --entries-dir collected-entries \
             --require-entry sdk-consumer:linux-x86_64:rc \
             --require-entry sdk-consumer:linux-aarch64:rc \
             --require-entry plugin:lmflow-onnx:rc:linux-x86_64 \
             --require-entry plugin:lmflow-onnx:min-sdk:linux-x86_64 \
+            --require-entry plugin:lmflow-whisper:rc:linux-x86_64 \
+            --require-entry plugin:lmflow-ncnn:rc:linux-x86_64 \
+            --require-entry plugin:lmflow-llama:rc:linux-x86_64 \
+            --require-entry plugin:lmflow-tts:rc:linux-x86_64 \
             --out-json "compat-report/compat-matrix-${TAG}.json" \
             --out-md "compat-report/compat-matrix-${TAG}.md" \
             --strict-gate
@@ -441,11 +448,12 @@ jobs:
         with:
           tag_name: ${{ needs.resolve-rc.outputs.tag }}
           files: compat-report/*
-      - name: Enforce Milestone 1 Required gate verdict
+      - name: Enforce Required compatibility gate verdict
         if: |
           steps.assemble.outcome != 'success' ||
           needs.sdk-consumer.result != 'success' ||
-          needs.plugin-lmflow-onnx.result != 'success'
+          needs.plugin-lmflow-onnx.result != 'success' ||
+          needs.official-plugins-required.result != 'success'
         run: |
-          echo "::error::One or more Required (Milestone 1) compatibility gates failed or did not complete cleanly (assemble=${{ steps.assemble.outcome }}, sdk-consumer=${{ needs.sdk-consumer.result }}, plugin-lmflow-onnx=${{ needs.plugin-lmflow-onnx.result }}). Release publishing is blocked; inspect compat-matrix-${{ needs.resolve-rc.outputs.tag }}.md for details."
+          echo "::error::One or more Required compatibility gates failed or did not complete cleanly (assemble=${{ steps.assemble.outcome }}, sdk-consumer=${{ needs.sdk-consumer.result }}, plugin-lmflow-onnx=${{ needs.plugin-lmflow-onnx.result }}, official-plugins-required=${{ needs.official-plugins-required.result }}). Release publishing is blocked; inspect compat-matrix-${{ needs.resolve-rc.outputs.tag }}.md for details."
           exit 1

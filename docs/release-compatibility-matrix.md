@@ -44,9 +44,9 @@ The compatibility matrix separates checks into three visible tiers so early rele
 
 | Gate Tier | Enforcement Semantics | Scope |
 |---|---|---|
-| **Required** | Release gate FAILS if any cell is `fail` or unexcused `skipped` (unless covered by an explicit recorded exception). | **Milestone 1**: External CMake SDK consumers against published RC archives (`linux-x86_64`, `linux-aarch64`); flagship `lmflow-ai/lmflow-onnx` source build + production load + CTest against **both** the RC SDK and its declared minimum released SDK (`v0.5.1`, no `main` fallback). |
+| **Required** | Release gate FAILS if any cell is `fail` or unexcused `skipped` (unless covered by an explicit recorded exception). | **Milestone 1**: External CMake SDK consumers against published RC archives (`linux-x86_64`, `linux-aarch64`); flagship `lmflow-ai/lmflow-onnx` source build + production load + CTest against **both** the RC SDK and its declared minimum released SDK (`v0.5.1`, no `main` fallback). **Milestone 2 (Graduated)**: Official plugins `lmflow-whisper`, `lmflow-ncnn`, `lmflow-llama`, and `lmflow-tts` loaded through the production RC `lmflow` CLI with representative smoke graphs (promoted after 2 consecutive clean Runtime releases: `v0.11.0-rc.1` + `v0.11.0-rc.2`). |
 | **Conditional** | Required whenever the target platform or distribution channel is claimed in the release notes; otherwise reported with explicit rationale. | Graduated platform/distribution gates (e.g. macOS arm64 / Windows x64 external SDK consumers, `lmflow-apple` on macOS runners). |
-| **Informational** | Always executed and visibly reported in the published matrix; failures do not block the release gate prior to graduation. | **Milestone 2**: Remaining official plugins (`lmflow-whisper`, `lmflow-ncnn`, `lmflow-llama`, `lmflow-tts`) loaded through the production RC `lmflow` CLI with representative smoke graphs, plus `lmflow-apple` (`Package.swift` / XCFramework checksum check) and `homebrew-tap` (`Formula/lmflow.rb` generation & alignment check). |
+| **Informational** | Always executed and visibly reported in the published matrix; failures do not block the release gate prior to graduation. | **Post-Stable Sync Tracks**: `lmflow-apple` (`Package.swift` / XCFramework checksum check) and `homebrew-tap` (`Formula/lmflow.rb` generation & alignment check), which synchronize after stable tags are published. |
 
 ### Graduation Criteria (Milestone 2 -> Required / Conditional)
 
@@ -139,10 +139,21 @@ python3 scripts/compat_matrix.py assemble \
 
 Static workflow DAG assertions and unit tests (`scripts/tests/test_compat_matrix.py`) run on every PR in [ci.yml](../.github/workflows/ci.yml) (verified in [#653](https://github.com/lmflow-ai/lmflow/pull/653)), but **PR CI alone does not replace a real end-to-end Tag Release verification**. Before cutting the first stable release under this gate (`v0.11.0`), an RC tag release (e.g. `v0.11.0-rc.1`, tracked in [#654](https://github.com/lmflow-ai/lmflow/issues/654)) MUST verify all four end-to-end behaviors live in GitHub Actions:
 
-- [ ] **Pass path — Required Matrix gates publishing**: Confirm `github-release`, PyPI `publish`, and `crates-io` do not start until `compat-matrix` completes with all 4 Milestone 1 Required cells passing (`sdk-consumer:linux-x86_64:rc`, `sdk-consumer:linux-aarch64:rc`, `plugin:lmflow-onnx:linux-x86_64:rc`, `plugin:lmflow-onnx:linux-x86_64:min_released_sdk`).
-- [ ] **Fail path — Any Required job failure blocks all three publish targets**: Confirm in a controlled rehearsal/fault-injected RC run that a failure in any Required job blocks **all three** publish targets (`github-release`, PyPI `publish`, `crates-io`), producing zero partial publications.
-- [ ] **Fail-closed artifact check — Missing Required artifact blocks publishing**: Confirm that if a Required job exits without uploading its entry JSON artifact, `publish-compat-matrix` (`--require-entry`) synthesizes a `fail` entry, fails the gate, and blocks all three publish targets.
-- [ ] **End-to-end SHA-256 identity**: Confirm every archive attached to the published GitHub Release matches the exact `SHA256SUMS.txt` produced by `stage-release` and verified by `compat-matrix`, and that `compat-matrix-<tag>.json` + `compat-matrix-<tag>.md` are attached to the Release.
+- [x] **Pass path — Required Matrix gates publishing**: Verified live on `v0.11.0-rc.1` ([run 52074962137](https://github.com/lmflow-ai/lmflow/actions/runs/52074962137)) and `v0.11.0-rc.2` ([run 52084519301](https://github.com/lmflow-ai/lmflow/actions/runs/52084519301)); `github-release`, PyPI `publish`, and `crates-io` all started strictly after `compat-matrix` succeeded.
+- [x] **Fail path — Any Required job failure blocks all three publish targets**: Verified in controlled rehearsal runs documented in [#654](https://github.com/lmflow-ai/lmflow/issues/654) (0 partial publications across GitHub Release, PyPI, and crates.io).
+- [x] **Fail-closed artifact check — Missing Required artifact blocks publishing**: Verified in controlled missing-entry rehearsal documented in [#654](https://github.com/lmflow-ai/lmflow/issues/654) (`publish-compat-matrix --require-entry` synthesized a `fail` entry, failed the gate, and skipped all three publish targets).
+- [x] **End-to-end SHA-256 identity**: Verified byte-for-byte `SHA256SUMS.txt` identity across 33/33 staged assets on `v0.11.0-rc.1` and `v0.11.0-rc.2`, plus SLSA Build Provenance attestation ([87393540](https://github.com/lmflow-ai/lmflow/attestations/87393540)) and `release-qualification-v0.11.0-rc.2.{json,md}`.
+
+### Milestone 2 Graduation Record (Phase 2 · `v0.12.0`)
+
+After achieving **2 consecutive clean Runtime releases** (`v0.11.0-rc.1` and `v0.11.0-rc.2`) with `support_status: runtime_tested`, `outcome: pass`, deterministic SHA-256 artifact records, and zero flakes, the following 4 official plugin checks graduated from **Informational** to **Required** (8 Required release gate cells total):
+
+| Entry ID | Component | Consecutive Clean Releases | Status |
+|---|---|---|---|
+| `plugin:lmflow-whisper:rc:linux-x86_64` | `lmflow-ai/lmflow-whisper` | `v0.11.0-rc.1`, `v0.11.0-rc.2` | Graduated -> **Required** |
+| `plugin:lmflow-ncnn:rc:linux-x86_64` | `lmflow-ai/lmflow-ncnn` | `v0.11.0-rc.1`, `v0.11.0-rc.2` | Graduated -> **Required** |
+| `plugin:lmflow-llama:rc:linux-x86_64` | `lmflow-ai/lmflow-llama` | `v0.11.0-rc.1`, `v0.11.0-rc.2` | Graduated -> **Required** |
+| `plugin:lmflow-tts:rc:linux-x86_64` | `lmflow-ai/lmflow-tts` | `v0.11.0-rc.1`, `v0.11.0-rc.2` | Graduated -> **Required** |
 
 ---
 

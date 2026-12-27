@@ -534,16 +534,58 @@ let package = Package(
         self.assertRegex(pypi_blk, r"needs:\s*\[[^\]]*\bcompat-matrix\b")
         self.assertRegex(crates_blk, r"needs:\s*\[[^\]]*\bcompat-matrix\b")
 
-        # compat-matrix.yml MUST enforce all 4 Milestone 1 Required entries and job results
+        # compat-matrix.yml MUST enforce all 8 Required entries (Milestone 1 + graduated Milestone 2 official plugins)
         for req_id in (
             "sdk-consumer:linux-x86_64:rc",
             "sdk-consumer:linux-aarch64:rc",
             "plugin:lmflow-onnx:rc:linux-x86_64",
             "plugin:lmflow-onnx:min-sdk:linux-x86_64",
+            "plugin:lmflow-whisper:rc:linux-x86_64",
+            "plugin:lmflow-ncnn:rc:linux-x86_64",
+            "plugin:lmflow-llama:rc:linux-x86_64",
+            "plugin:lmflow-tts:rc:linux-x86_64",
         ):
             self.assertIn(f"--require-entry {req_id}", compat_yml)
+        graduated_blk = job_block(compat_yml, "official-plugins-required")
+        self.assertIn("--gate-tier required", graduated_blk)
+        self.assertIn("--milestone 2", compat_yml)
         self.assertIn("needs.sdk-consumer.result != 'success'", compat_yml)
         self.assertIn("needs.plugin-lmflow-onnx.result != 'success'", compat_yml)
+        self.assertIn("needs.official-plugins-required.result != 'success'", compat_yml)
+
+    def test_milestone_2_graduated_plugins_render_and_block_on_failure(self) -> None:
+        m1_ok = make_entry(id="sdk-consumer:linux-x86_64:rc", gate_tier="required", milestone=1, outcome="pass")
+        m2_ok = make_entry(
+            id="plugin:lmflow-ncnn:rc:linux-x86_64",
+            component="lmflow-ai/lmflow-ncnn",
+            kind="official_plugin",
+            gate_tier="required",
+            milestone=2,
+            outcome="pass",
+        )
+        report_ok = cm.assemble_matrix(
+            tag="v0.12.0-rc.1",
+            runtime_version="0.12.0-rc.1",
+            source_commit=FAKE_COMMIT,
+            entries=[m1_ok, m2_ok],
+            required_entry_ids=["sdk-consumer:linux-x86_64:rc", "plugin:lmflow-ncnn:rc:linux-x86_64"],
+            active_milestone=2,
+        )
+        self.assertEqual(report_ok["summary"]["overall_gate_status"], "pass")
+        self.assertEqual(report_ok["gate_policy"]["active_milestone"], 2)
+        md = cm.render_markdown(report_ok)
+        self.assertIn("Required Gates (Milestone 1 + Graduated Official Plugins)", md)
+
+        report_missing = cm.assemble_matrix(
+            tag="v0.12.0-rc.1",
+            runtime_version="0.12.0-rc.1",
+            source_commit=FAKE_COMMIT,
+            entries=[m1_ok],
+            required_entry_ids=["sdk-consumer:linux-x86_64:rc", "plugin:lmflow-tts:rc:linux-x86_64"],
+            active_milestone=2,
+        )
+        self.assertEqual(report_missing["summary"]["overall_gate_status"], "fail")
+        self.assertEqual(report_missing["summary"]["required"]["failed"], 1)
 
     def test_schema_json_is_valid_json(self) -> None:
         schema_path = REPO_ROOT / "docs" / "release-compat-matrix.schema.json"
