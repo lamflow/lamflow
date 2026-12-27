@@ -111,6 +111,7 @@ pub mod mat;
 pub mod metadata;
 pub mod options_control;
 pub mod packet;
+pub mod plugin_compat;
 pub mod plugin_host;
 mod route;
 pub mod runtime;
@@ -136,9 +137,15 @@ pub use mat::{Mat, MatElement, MatView, MatViewMut, Roi};
 pub use metadata::{Metadata, MetadataPredicate, MetadataValue};
 pub use options_control::{NodeOptionsStatus, OptionsUpdateMode};
 pub use packet::{AlignedBytes, BufferData, Builtin, InteropType, Packet};
+pub use plugin_compat::{
+    host_feature_mask, host_runtime_version, host_supported_features, parse_plugin_yaml,
+    validate_plugin_manifest, validate_plugin_manifest_for_host, HostFeature, PluginAbiDeclaration,
+    PluginManifest, PluginManifestValidation, SemVer, HOST_RUNTIME_VERSION,
+    HOST_SUPPORTED_FEATURE_MASK, PLUGIN_MANIFEST_SCHEMA_VERSION,
+};
 pub use plugin_host::{
-    load_plugin, load_plugin_batch, verify_plugin, LoadPluginOptions, PluginAbiInfo,
-    PLUGIN_ABI_VERSION,
+    load_plugin, load_plugin_batch, probe_plugin_compat, verify_plugin, LoadPluginOptions,
+    PluginAbiInfo, PluginCompatInfo, PLUGIN_ABI_VERSION,
 };
 pub use status::{Error, Result};
 pub use timestamp::Timestamp;

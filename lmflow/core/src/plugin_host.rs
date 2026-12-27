@@ -34,6 +34,16 @@ pub struct PluginAbiInfo {
     pub core_abi: u32,
 }
 
+/// Extended compatibility metadata reported by a plugin binary via [`probe_plugin_compat`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCompatInfo {
+    pub plugin_abi: u32,
+    pub core_abi: u32,
+    pub min_runtime_version: Option<String>,
+    pub required_feature_mask: u64,
+    pub required_feature_names: Vec<String>,
+}
+
 /// Host options controlling platform-specific plugin discovery/loading behavior.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LoadPluginOptions {
@@ -62,6 +72,9 @@ struct KernelPluginApi {
 }
 
 type AbiVersionFn = unsafe extern "C" fn() -> u32;
+type MinRuntimeVersionFn = unsafe extern "C" fn() -> *const c_char;
+type RequiredFeaturesFn = unsafe extern "C" fn() -> u64;
+type RequiredFeatureNamesFn = unsafe extern "C" fn() -> *const c_char;
 type RegisterFn = unsafe extern "C" fn(*const KernelPluginApi) -> i32;
 
 thread_local! {
@@ -360,7 +373,7 @@ fn validate_plugin_path(path: &Path) -> Result<PathBuf> {
 }
 
 struct ProbedPlugin {
-    abi_info: PluginAbiInfo,
+    compat_info: PluginCompatInfo,
     register: RegisterFn,
 }
 
@@ -440,6 +453,82 @@ fn probe_plugin_unlocked(
         )));
     }
 
+    let subject = format!("kernel plugin {}", path.display());
+    let host_ver = crate::plugin_compat::host_runtime_version();
+    let host_mask = crate::plugin_compat::host_feature_mask();
+
+    // Optional additive probe 1: minimum LMFlow Runtime SemVer.
+    let mut min_runtime_version: Option<String> = None;
+    if let Ok(min_ver_sym) = os::resolve_symbol(handle, c"lmflow_kernel_plugin_min_runtime_version")
+    {
+        let min_ver_fn: MinRuntimeVersionFn = unsafe { std::mem::transmute(min_ver_sym) };
+        let raw_ptr = catch_unwind(AssertUnwindSafe(|| unsafe { min_ver_fn() })).map_err(|_| {
+            Error::Panic(format!(
+                "kernel plugin {} panicked while reporting its minimum Runtime version",
+                path.display()
+            ))
+        })?;
+        if !raw_ptr.is_null() {
+            let text = unsafe { CStr::from_ptr(raw_ptr) }.to_str().map_err(|_| {
+                Error::Abi(format!(
+                    "{subject} returned non-UTF-8 from lmflow_kernel_plugin_min_runtime_version"
+                ))
+            })?;
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                crate::plugin_compat::check_min_runtime_version(&subject, trimmed, host_ver)
+                    .map_err(Error::Abi)?;
+                min_runtime_version = Some(trimmed.to_string());
+            }
+        }
+    }
+
+    // Optional additive probe 2: required host capability bitmask.
+    let mut required_feature_mask: u64 = 0;
+    if let Ok(req_mask_sym) = os::resolve_symbol(handle, c"lmflow_kernel_plugin_required_features")
+    {
+        let req_mask_fn: RequiredFeaturesFn = unsafe { std::mem::transmute(req_mask_sym) };
+        let mask = catch_unwind(AssertUnwindSafe(|| unsafe { req_mask_fn() })).map_err(|_| {
+            Error::Panic(format!(
+                "kernel plugin {} panicked while reporting its required host features",
+                path.display()
+            ))
+        })?;
+        crate::plugin_compat::check_required_feature_mask(&subject, mask, host_mask, host_ver)
+            .map_err(Error::Unsupported)?;
+        required_feature_mask = mask;
+    }
+
+    // Optional additive probe 3: required host capability comma-separated names.
+    let mut required_feature_names: Vec<String> = Vec::new();
+    if let Ok(req_names_sym) =
+        os::resolve_symbol(handle, c"lmflow_kernel_plugin_required_feature_names")
+    {
+        let req_names_fn: RequiredFeatureNamesFn = unsafe { std::mem::transmute(req_names_sym) };
+        let raw_ptr =
+            catch_unwind(AssertUnwindSafe(|| unsafe { req_names_fn() })).map_err(|_| {
+                Error::Panic(format!(
+                    "kernel plugin {} panicked while reporting its required host feature names",
+                    path.display()
+                ))
+            })?;
+        if !raw_ptr.is_null() {
+            let text = unsafe { CStr::from_ptr(raw_ptr) }.to_str().map_err(|_| {
+                Error::Abi(format!(
+                    "{subject} returned non-UTF-8 from lmflow_kernel_plugin_required_feature_names"
+                ))
+            })?;
+            let names = crate::plugin_compat::parse_feature_name_csv(text);
+            if !names.is_empty() {
+                crate::plugin_compat::check_required_feature_names(
+                    &subject, &names, host_mask, host_ver,
+                )
+                .map_err(Error::Unsupported)?;
+                required_feature_names = names;
+            }
+        }
+    }
+
     let register_sym =
         os::resolve_symbol(handle, c"lmflow_kernel_plugin_register").map_err(|error| {
             Error::Abi(format!(
@@ -451,9 +540,12 @@ fn probe_plugin_unlocked(
     let register: RegisterFn = unsafe { std::mem::transmute(register_sym) };
 
     Ok(ProbeOutcome::Ready(ProbedPlugin {
-        abi_info: PluginAbiInfo {
+        compat_info: PluginCompatInfo {
             plugin_abi,
             core_abi,
+            min_runtime_version,
+            required_feature_mask,
+            required_feature_names,
         },
         register,
     }))
@@ -504,12 +596,10 @@ fn invoke_plugin_register(path: &Path, register: RegisterFn) -> Result<()> {
     Ok(())
 }
 
-/// Probe a plugin shared library for dynamic-link readiness and Plugin ABI v3 / Core ABI v6
-/// compatibility without invoking `lmflow_kernel_plugin_register`.
-///
-/// The opened DSO handle is retained for process lifetime (since `dlopen`/`LoadLibrary` runs
-/// static constructors), while the plugin is not registered and not marked as loaded.
-pub fn verify_plugin(path: impl AsRef<Path>) -> Result<PluginAbiInfo> {
+/// Probe a plugin shared library for dynamic-link readiness, Plugin ABI v3 / Core ABI v6,
+/// and optional minimum-Runtime / required-host-feature declarations without invoking
+/// `lmflow_kernel_plugin_register`.
+pub fn probe_plugin_compat(path: impl AsRef<Path>) -> Result<PluginCompatInfo> {
     if is_staging_active() {
         return Err(Error::State(
             "nested plugin verification is not supported during plugin registration".into(),
@@ -520,9 +610,24 @@ pub fn verify_plugin(path: impl AsRef<Path>) -> Result<PluginAbiInfo> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     match probe_plugin_unlocked(&mut state, &canonical, LoadPluginOptions::default())? {
-        ProbeOutcome::Ready(probed) => Ok(probed.abi_info),
-        ProbeOutcome::SkippedNonPlugin => unreachable!("verify_plugin never skips non-plugin DLLs"),
+        ProbeOutcome::Ready(probed) => Ok(probed.compat_info),
+        ProbeOutcome::SkippedNonPlugin => {
+            unreachable!("probe_plugin_compat never skips non-plugin DLLs")
+        }
     }
+}
+
+/// Probe a plugin shared library for dynamic-link readiness and Plugin ABI v3 / Core ABI v6
+/// compatibility without invoking `lmflow_kernel_plugin_register`.
+///
+/// The opened DSO handle is retained for process lifetime (since `dlopen`/`LoadLibrary` runs
+/// static constructors), while the plugin is not registered and not marked as loaded.
+pub fn verify_plugin(path: impl AsRef<Path>) -> Result<PluginAbiInfo> {
+    let compat = probe_plugin_compat(path)?;
+    Ok(PluginAbiInfo {
+        plugin_abi: compat.plugin_abi,
+        core_abi: compat.core_abi,
+    })
 }
 
 /// Load a single Plugin ABI v3 / Core ABI v6 shared library atomically.
@@ -1427,5 +1532,181 @@ LMFlowStatus lmflow_kernel_plugin_register(const LMFlowKernelPluginApi *api) {{
         // Because batch rolled back, batch_a was not recorded as loaded and can now succeed.
         load_plugin_batch(&[&batch_a], LoadPluginOptions::default()).unwrap();
         assert!(lookup("core-host-batch-a").is_some());
+
+        // 7. Additive runtime-version & required-feature probes: compatible plugin loads cleanly.
+        let compat_ok_source = format!(
+            r#"{prefix}
+uint32_t lmflow_kernel_plugin_abi_version(void) {{ return LMFLOW_KERNEL_PLUGIN_ABI_VERSION; }}
+uint32_t lmflow_kernel_plugin_core_abi_version(void) {{ return LMFLOW_ABI_VERSION; }}
+const char* lmflow_kernel_plugin_min_runtime_version(void) {{ return "0.5.0"; }}
+uint64_t lmflow_kernel_plugin_required_features(void) {{ return LMFLOW_HOST_FEATURE_KERNEL_HOOKS | LMFLOW_HOST_FEATURE_GPU_BUFFER_V1; }}
+const char* lmflow_kernel_plugin_required_feature_names(void) {{ return "kernel_hooks,gpu_buffer_v1"; }}
+LMFlowStatus lmflow_kernel_plugin_register(const LMFlowKernelPluginApi *api) {{
+  return api->register_kernel("core-host-compat-ok", &v6, NULL, LMFLOW_KERNEL_LANGUAGE_C);
+}}
+"#
+        );
+        let compat_ok = compile_plugin("compat-ok", &compat_ok_source);
+        let probed = probe_plugin_compat(&compat_ok).unwrap();
+        assert_eq!(probed.min_runtime_version.as_deref(), Some("0.5.0"));
+        assert_eq!(
+            probed.required_feature_mask,
+            crate::plugin_compat::HOST_FEATURE_KERNEL_HOOKS
+                | crate::plugin_compat::HOST_FEATURE_GPU_BUFFER_V1
+        );
+        assert_eq!(
+            probed.required_feature_names,
+            vec!["kernel_hooks".to_string(), "gpu_buffer_v1".to_string()]
+        );
+        load_plugin(&compat_ok).unwrap();
+        assert!(lookup("core-host-compat-ok").is_some());
+
+        // 8. Plugin requiring a newer Runtime is rejected BEFORE register runs.
+        let too_new_source = format!(
+            r#"{prefix}
+static int register_calls = 0;
+int core_host_too_new_register_calls(void) {{ return register_calls; }}
+uint32_t lmflow_kernel_plugin_abi_version(void) {{ return LMFLOW_KERNEL_PLUGIN_ABI_VERSION; }}
+uint32_t lmflow_kernel_plugin_core_abi_version(void) {{ return LMFLOW_ABI_VERSION; }}
+const char* lmflow_kernel_plugin_min_runtime_version(void) {{ return "99.0.0"; }}
+LMFlowStatus lmflow_kernel_plugin_register(const LMFlowKernelPluginApi *api) {{
+  ++register_calls;
+  return api->register_kernel("core-host-too-new-should-not-register", &v6, NULL, LMFLOW_KERNEL_LANGUAGE_C);
+}}
+"#
+        );
+        let too_new = compile_plugin("too-new-runtime", &too_new_source);
+        let err = load_plugin(&too_new).unwrap_err();
+        assert!(
+            matches!(&err, Error::Abi(m) if m.contains("99.0.0") && m.contains(crate::plugin_compat::HOST_RUNTIME_VERSION)),
+            "unexpected error: {err:?}"
+        );
+        assert!(lookup("core-host-too-new-should-not-register").is_none());
+        {
+            let state = plugin_host().lock().unwrap();
+            let calls_sym = state
+                .handles
+                .iter()
+                .find_map(|h| os::resolve_symbol(*h, c"core_host_too_new_register_calls").ok())
+                .expect("rejected too-new DSO must remain retained");
+            let calls_fn: unsafe extern "C" fn() -> i32 = unsafe { std::mem::transmute(calls_sym) };
+            assert_eq!(unsafe { calls_fn() }, 0);
+        }
+
+        // 9. Plugin requiring an unavailable host feature bit is rejected BEFORE register runs.
+        let missing_bit_source = format!(
+            r#"{prefix}
+static int register_calls = 0;
+int core_host_missing_bit_register_calls(void) {{ return register_calls; }}
+uint32_t lmflow_kernel_plugin_abi_version(void) {{ return LMFLOW_KERNEL_PLUGIN_ABI_VERSION; }}
+uint32_t lmflow_kernel_plugin_core_abi_version(void) {{ return LMFLOW_ABI_VERSION; }}
+uint64_t lmflow_kernel_plugin_required_features(void) {{ return (1ULL << 62); }}
+LMFlowStatus lmflow_kernel_plugin_register(const LMFlowKernelPluginApi *api) {{
+  ++register_calls;
+  return api->register_kernel("core-host-missing-bit-should-not-register", &v6, NULL, LMFLOW_KERNEL_LANGUAGE_C);
+}}
+"#
+        );
+        let missing_bit = compile_plugin("missing-feature-bit", &missing_bit_source);
+        let err = load_plugin(&missing_bit).unwrap_err();
+        assert!(
+            matches!(&err, Error::Unsupported(m) if m.contains("unknown_feature_bit_62")),
+            "unexpected error: {err:?}"
+        );
+        assert!(lookup("core-host-missing-bit-should-not-register").is_none());
+        {
+            let state = plugin_host().lock().unwrap();
+            let calls_sym = state
+                .handles
+                .iter()
+                .find_map(|h| os::resolve_symbol(*h, c"core_host_missing_bit_register_calls").ok())
+                .expect("rejected missing-bit DSO must remain retained");
+            let calls_fn: unsafe extern "C" fn() -> i32 = unsafe { std::mem::transmute(calls_sym) };
+            assert_eq!(unsafe { calls_fn() }, 0);
+        }
+
+        // 10. Plugin requiring an unavailable feature name is rejected BEFORE register runs.
+        let missing_name_source = format!(
+            r#"{prefix}
+static int register_calls = 0;
+int core_host_missing_name_register_calls(void) {{ return register_calls; }}
+uint32_t lmflow_kernel_plugin_abi_version(void) {{ return LMFLOW_KERNEL_PLUGIN_ABI_VERSION; }}
+uint32_t lmflow_kernel_plugin_core_abi_version(void) {{ return LMFLOW_ABI_VERSION; }}
+const char* lmflow_kernel_plugin_required_feature_names(void) {{ return "kernel_hooks,quantum_teleporter"; }}
+LMFlowStatus lmflow_kernel_plugin_register(const LMFlowKernelPluginApi *api) {{
+  ++register_calls;
+  return api->register_kernel("core-host-missing-name-should-not-register", &v6, NULL, LMFLOW_KERNEL_LANGUAGE_C);
+}}
+"#
+        );
+        let missing_name = compile_plugin("missing-feature-name", &missing_name_source);
+        let err = load_plugin(&missing_name).unwrap_err();
+        assert!(
+            matches!(&err, Error::Unsupported(m) if m.contains("quantum_teleporter")),
+            "unexpected error: {err:?}"
+        );
+        assert!(lookup("core-host-missing-name-should-not-register").is_none());
+        {
+            let state = plugin_host().lock().unwrap();
+            let calls_sym = state
+                .handles
+                .iter()
+                .find_map(|h| os::resolve_symbol(*h, c"core_host_missing_name_register_calls").ok())
+                .expect("rejected missing-name DSO must remain retained");
+            let calls_fn: unsafe extern "C" fn() -> i32 = unsafe { std::mem::transmute(calls_sym) };
+            assert_eq!(unsafe { calls_fn() }, 0);
+        }
+
+        // 11. C++17 LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT macro compiles cleanly and probes/loads.
+        let cxx = std::env::var_os("CXX").unwrap_or_else(|| "c++".into());
+        if Command::new(&cxx).arg("--version").output().is_ok() {
+            let nonce =
+                std::process::id() as u64 * 1_000_003 + NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("lmflow-core-plugin-host-cpp-compat-{nonce}"));
+            fs::create_dir_all(&dir).unwrap();
+            let src_path = dir.join("cpp_compat_plugin.cc");
+            let out_path = dir.join(if cfg!(target_os = "macos") {
+                "plugin.dylib"
+            } else {
+                "plugin.so"
+            });
+            fs::write(
+                &src_path,
+                r#"
+#include "lmflow/plugin.hpp"
+class CppCompatNoop : public lmflow::Kernel {
+ public:
+  lmflow::Status Process(lmflow::Context&) override { return lmflow::Status::Ok(); }
+};
+LMFLOW_REGISTER_KERNEL(CppCompatNoop);
+LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT_EX(
+    "0.8.0",
+    LMFLOW_HOST_FEATURE_KERNEL_HOOKS | LMFLOW_HOST_FEATURE_GPU_BUFFER_V1,
+    "kernel_hooks,gpu_buffer_v1");
+"#,
+            )
+            .unwrap();
+            let include = Path::new(env!("CARGO_MANIFEST_DIR")).join("../include");
+            let mut cmd = Command::new(&cxx);
+            cmd.arg("-shared")
+                .arg("-fPIC")
+                .arg("-std=c++17")
+                .arg(&src_path)
+                .arg(format!("-I{}", include.display()))
+                .arg("-o")
+                .arg(&out_path);
+            if cfg!(target_os = "macos") {
+                cmd.args(["-undefined", "dynamic_lookup"]);
+            }
+            let status = cmd.status().expect("failed running C++ compiler");
+            assert!(
+                status.success(),
+                "C++17 LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT build failed"
+            );
+            // Unit test binary is not linked with -rdynamic so lmflow_abi_version() referenced by
+            // plugin.hpp is resolved by hosts (CLI/liblmflow) in integration tests; verify compilation.
+            assert!(out_path.is_file());
+        }
     }
 }

@@ -101,4 +101,24 @@ inline LMFlowStatus RegisterKernelPlugin(const LMFlowKernelPluginApi* api) {
     return lmflow::RegisterKernelPlugin(api);                                            \
   }
 
+/* Additive Plugin ABI v3 macro: emits the three standard entry points plus optional
+ * minimum-Runtime and required-host-feature probes validated before registration. */
+#define LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT(MIN_RUNTIME_VERSION, REQUIRED_FEATURE_MASK)    \
+  LMFLOW_DEFINE_KERNEL_PLUGIN()                                                           \
+  extern "C" LMFLOW_PLUGIN_EXPORT const char* lmflow_kernel_plugin_min_runtime_version(   \
+      void) {                                                                             \
+    return (MIN_RUNTIME_VERSION);                                                         \
+  }                                                                                       \
+  extern "C" LMFLOW_PLUGIN_EXPORT uint64_t lmflow_kernel_plugin_required_features(void) { \
+    return static_cast<uint64_t>(REQUIRED_FEATURE_MASK);                                  \
+  }
+
+#define LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT_EX(                                            \
+    MIN_RUNTIME_VERSION, REQUIRED_FEATURE_MASK, REQUIRED_FEATURE_NAMES)                   \
+  LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT(MIN_RUNTIME_VERSION, REQUIRED_FEATURE_MASK)          \
+  extern "C" LMFLOW_PLUGIN_EXPORT const char*                                             \
+  lmflow_kernel_plugin_required_feature_names(void) {                                     \
+    return (REQUIRED_FEATURE_NAMES);                                                      \
+  }
+
 #endif /* LMFLOW_PLUGIN_HPP_ */

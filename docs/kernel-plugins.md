@@ -380,11 +380,43 @@ For a production release, retain the plugin's exact version, source repository a
 
 If a plugin is suspected compromised, stop deploying it, remove it from trusted plugin paths, block the affected version/artifact in deployment policy, preserve the artifact and logs for investigation, and roll hosts to a known-good release. Because loaded native libraries remain resident for process lifetime, revocation requires restarting affected host processes after removing the compromised plugin. Rebuild/redeploy only after verifying the replacement artifact and its provenance.
 
-### Manifest and release provenance
+### Manifest, compatibility enforcement, and release provenance
 
-The out-of-tree [`lmflow-plugin-template`](https://github.com/lmflow-ai/lmflow-plugin-template) already defines the `plugin.yaml` convention (schema version, plugin name/version/license, Core and Plugin ABI requirements, library target, kernel contracts, options, metadata, and counters). Use that file as the plugin's descriptive manifest; do not introduce a second manifest format or duplicate its options/README convention.
+The out-of-tree [`lmflow-plugin-template`](https://github.com/lmflow-ai/lmflow-plugin-template) defines the canonical `plugin.yaml` convention (`schema_version: 1`; formal schema in [`docs/plugin-manifest.schema.json`](plugin-manifest.schema.json)). Keep this single manifest format rather than introducing a competing manifest.
 
-The current template manifest does **not** establish publisher identity or artifact integrity, and the LMFlow loaders do not parse it or verify signatures/checksums. Keep provenance and integrity evidence in the release channel for now: publish from a controlled source repository, use immutable version tags/releases, provide checksums for downloadable artifacts, and publish signatures or build attestations when available. Operators should record the source commit and verify evidence independently. Any future addition of publisher/source/integrity fields to `plugin.yaml`, or any host-side verification, must be coordinated with issue #528 and separately reviewed; it must not be described as enforced until the loader actually implements and tests it.
+#### Enforced vs. informational metadata
+
+| Field | Enforcement | Where validated | Behavior |
+| --- | --- | --- | --- |
+| `schema_version` | **Enforced** | `lmflow plugin install` / `verify` | Must equal `1`. |
+| `abi.core_abi_version` | **Enforced** | Installer, verifier, & runtime DSO probe | Must equal host Core ABI (`6`). |
+| `abi.plugin_abi_version` | **Enforced** | Installer, verifier, & runtime DSO probe | Must equal host Plugin ABI (`3`). |
+| `abi.min_lmflow_version` *(alias `min_runtime_version`)* | **Enforced** | `lmflow plugin install`, `verify`, `verify --manifest`, & optional DSO probe | Rejected before install/registration when `min_lmflow_version > lmflow_runtime_version()`. |
+| `abi.required_features` | **Enforced** | `lmflow plugin install`, `verify`, `verify --manifest`, & optional DSO probe | Rejected before install/registration when any listed feature is absent on the host. |
+| `abi.optional_features` | **Informational** | `lmflow plugin verify --manifest` | Absent optional features are reported in diagnostics and **never** cause rejection. |
+| `platforms`, `sdk_provenance`, `dependencies`, `kernels` | **Informational** | Schema & structural checks (`platforms[].status` in `declared \| built \| runtime_tested`) | Recorded for CI/provenance; not enforced as OS-level package managers. |
+
+Validate any plugin repository's `plugin.yaml` in CI directly against the host binary:
+
+```bash
+lmflow plugin verify --manifest plugin.yaml --json
+```
+
+#### Optional runtime DSO compatibility probes (single-file loading)
+
+Direct shared-library loading (`kernels/`, `LMFLOW_KERNEL_PATH`, `lmflow.load_plugin(path)`, `lmflow_load_plugin(path)`) does **not** require a sidecar `plugin.yaml` on disk. To enforce minimum Runtime versions and required post-base host capabilities even when a standalone `.so`/`.dylib`/`.dll` is loaded directly, plugins may export up to three strictly additive, optional Plugin ABI v3 symbols (defined in `lmflow/plugin.h`):
+
+- `const char* lmflow_kernel_plugin_min_runtime_version(void);` — SemVer string (e.g. `"0.8.0"`).
+- `uint64_t lmflow_kernel_plugin_required_features(void);` — bitmask of `LMFLOW_HOST_FEATURE_*` bits.
+- `const char* lmflow_kernel_plugin_required_feature_names(void);` — comma-separated canonical feature names.
+
+C++ plugins can emit these in one line with `LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT("0.8.0", LMFLOW_HOST_FEATURE_KERNEL_HOOKS)` (in `lmflow/plugin.hpp`). Hosts also export `lmflow_runtime_version()` and `lmflow_host_features()` in `lmflow/flow.h`. When present, `lmflow::plugin_host` evaluates these probes **before** resolving or calling `lmflow_kernel_plugin_register()`, returning actionable diagnostics on mismatch.
+
+#### Legacy migration policy
+
+- Existing Plugin ABI v3 binaries compiled for `v0.5.0`–`v0.10.x` that omit the optional C compatibility probes continue loading unchanged under the additive-only ABI v3 guarantee.
+- Existing `plugin.yaml` manifests that omit `abi.min_lmflow_version` are accepted with an explicit warning (`Runtime version compatibility is unverified`) rather than silently treated as verified compatibility. Official plugins should declare `abi.min_lmflow_version` and any `abi.required_features` explicitly.
+- `plugin.yaml` still does **not** establish publisher identity or cryptographic artifact integrity: keep provenance and checksums/attestations in the release channel (`SHA256SUMS.txt`, immutable release tags, and build attestations).
 
 
 ## Cross-plugin GPU buffers (`LMFlowGpuBuffer`)

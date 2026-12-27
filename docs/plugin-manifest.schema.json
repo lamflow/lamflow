@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lmflow-ai.github.io/lmflow/schemas/plugin-manifest.schema.json",
+  "title": "LMFlow Out-of-Tree Kernel Plugin Manifest (plugin.yaml)",
+  "description": "Canonical machine-readable compatibility, metadata, and provenance manifest for out-of-tree LMFlow plugins (schema_version: 1). Fields under `abi` (except `optional_features`) are ENFORCED by `lmflow plugin install` / `lmflow plugin verify`; `optional_features`, `platforms`, `sdk_provenance`, `dependencies`, `upstream`, and `kernels` are INFORMATIONAL.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "name",
+    "abi"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "ENFORCED. Manifest schema version (must equal 1)."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$",
+      "description": "ENFORCED. Canonical plugin package identifier."
+    },
+    "version": {
+      "type": "string",
+      "description": "INFORMATIONAL. Plugin release SemVer string."
+    },
+    "license": {
+      "type": "string",
+      "description": "INFORMATIONAL. SPDX license identifier."
+    },
+    "repository": {
+      "type": "string",
+      "format": "uri",
+      "description": "INFORMATIONAL. Canonical source repository URL."
+    },
+    "description": {
+      "type": "string",
+      "description": "INFORMATIONAL. Concise human-readable plugin summary."
+    },
+    "abi": {
+      "type": "object",
+      "required": [
+        "core_abi_version",
+        "plugin_abi_version"
+      ],
+      "properties": {
+        "core_abi_version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "ENFORCED. Required LMFlow Core C ABI version (currently 6)."
+        },
+        "plugin_abi_version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "ENFORCED. Required LMFlow Plugin C ABI version (currently 3)."
+        },
+        "min_lmflow_version": {
+          "type": "string",
+          "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
+          "description": "ENFORCED. Lowest LMFlow Runtime SemVer actually tested and supported (e.g. \"0.8.0\"). Omitting this field triggers an explicit legacy-migration warning rather than claiming verified compatibility."
+        },
+        "min_runtime_version": {
+          "type": "string",
+          "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
+          "description": "ENFORCED alias for min_lmflow_version. If both are present they must resolve to equal SemVer values."
+        },
+        "required_features": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "kernel_hooks",
+              "streaming_continue",
+              "gpu_buffer_v1",
+              "sticky_inputs",
+              "deadline_batching",
+              "live_options",
+              "graph_reset",
+              "conditional_routing",
+              "back_edges",
+              "custom_type_registry"
+            ]
+          },
+          "uniqueItems": true,
+          "description": "ENFORCED. Host capabilities required for correct operation. Missing features reject install/verification before registration."
+        },
+        "optional_features": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "INFORMATIONAL. Host capabilities used opportunistically when present. Absent optional features never cause rejection."
+        }
+      }
+    },
+    "library_target": {
+      "type": "string",
+      "description": "INFORMATIONAL. Primary shared-library CMake target name."
+    },
+    "static_library_target": {
+      "type": "string",
+      "description": "INFORMATIONAL. Optional static-library CMake target name (e.g. mobile builds)."
+    },
+    "platforms": {
+      "type": "array",
+      "description": "INFORMATIONAL. Platform qualification claims distinguishing declared, built, and runtime_tested support.",
+      "items": {
+        "type": "object",
+        "required": [
+          "target"
+        ],
+        "properties": {
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "declared",
+              "built",
+              "runtime_tested"
+            ]
+          },
+          "toolchain": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "sdk_provenance": {
+      "type": "object",
+      "description": "INFORMATIONAL. SDK release, artifact, and source commit used to build release binaries.",
+      "properties": {
+        "sdk_version": {
+          "type": "string"
+        },
+        "sdk_artifact": {
+          "type": "string"
+        },
+        "source_commit": {
+          "type": "string"
+        }
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "description": "INFORMATIONAL. External runtime libraries and supported ABI/version ranges.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version_range": {
+            "type": "string"
+          },
+          "abi": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "upstream": {
+      "type": "object",
+      "description": "INFORMATIONAL. Upstream inference library metadata (e.g. llama.cpp tag)."
+    },
+    "kernels": {
+      "type": "array",
+      "description": "INFORMATIONAL. Descriptive inventory of kernels, ports, options, metadata, and counters.",
+      "items": {
+        "type": "object"
+      }
+    }
+  }
+}

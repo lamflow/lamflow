@@ -118,6 +118,12 @@ struct CatalogRelease {
     core_abi: Option<u32>,
     #[serde(default)]
     plugin_abi: Option<u32>,
+    #[serde(default, alias = "min_runtime_version")]
+    min_lmflow_version: Option<String>,
+    #[serde(default)]
+    required_features: Vec<String>,
+    #[serde(default)]
+    optional_features: Vec<String>,
     #[serde(default)]
     targets: BTreeMap<String, CatalogTarget>,
 }
@@ -148,6 +154,12 @@ struct BundleManifest {
     kind: String,
     core_abi: u32,
     plugin_abi: u32,
+    #[serde(default, alias = "min_runtime_version")]
+    min_lmflow_version: Option<String>,
+    #[serde(default)]
+    required_features: Vec<String>,
+    #[serde(default)]
+    optional_features: Vec<String>,
     #[serde(default)]
     entrypoint: Option<String>,
     #[serde(default)]
@@ -183,6 +195,12 @@ struct InstalledPlugin {
     kind: String,
     core_abi: u32,
     plugin_abi: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min_lmflow_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    required_features: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    optional_features: Vec<String>,
     #[serde(default)]
     entrypoint: Option<String>,
     #[serde(default)]
@@ -742,6 +760,76 @@ fn validate_bundle(bundle_dir: &Path) -> Result<BundleManifest, String> {
             plugin::PLUGIN_ABI_VERSION
         ));
     }
+    let mut manifest = manifest;
+    let subject = format!("plugin `{}`", manifest.name);
+    let host_ver = lmflow::host_runtime_version();
+    let host_mask = lmflow::host_feature_mask();
+    if let Some(min_ver) = manifest
+        .min_lmflow_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        lmflow::plugin_compat::check_min_runtime_version(&subject, min_ver, host_ver)?;
+    }
+    if !manifest.required_features.is_empty() {
+        lmflow::plugin_compat::check_required_feature_names(
+            &subject,
+            &manifest.required_features,
+            host_mask,
+            host_ver,
+        )?;
+    }
+    let yaml_path = bundle_dir.join("plugin.yaml");
+    if yaml_path.is_file() {
+        let yaml_raw = fs::read_to_string(&yaml_path)
+            .map_err(|error| format!("cannot read {}: {error}", yaml_path.display()))?;
+        let yaml_manifest = lmflow::parse_plugin_yaml(&yaml_raw)?;
+        let validated = lmflow::validate_plugin_manifest(&yaml_manifest)?;
+        if validated.plugin_name != manifest.name {
+            return Err(format!(
+                "plugin.yaml name `{}` does not match plugin.json name `{}`",
+                validated.plugin_name, manifest.name
+            ));
+        }
+        if let Some(yaml_min) = validated.min_lmflow_version {
+            if let Some(json_min) = manifest
+                .min_lmflow_version
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let a = lmflow::plugin_compat::parse_semver(json_min)?;
+                let b = lmflow::plugin_compat::parse_semver(&yaml_min)?;
+                if a != b {
+                    return Err(format!(
+                        "plugin `{}` declares conflicting min_lmflow_version between plugin.json (`{json_min}`) and plugin.yaml (`{yaml_min}`)",
+                        manifest.name
+                    ));
+                }
+            } else {
+                manifest.min_lmflow_version = Some(yaml_min);
+            }
+        }
+        for feat in validated.required_features {
+            if !manifest
+                .required_features
+                .iter()
+                .any(|existing| existing == &feat)
+            {
+                manifest.required_features.push(feat);
+            }
+        }
+        for feat in validated.optional_features {
+            if !manifest
+                .optional_features
+                .iter()
+                .any(|existing| existing == &feat)
+            {
+                manifest.optional_features.push(feat);
+            }
+        }
+    }
     match manifest.kind.as_str() {
         "shared_plugin" => {
             let entrypoint = manifest.entrypoint.as_deref().ok_or_else(|| {
@@ -976,6 +1064,27 @@ fn resolve_install_spec(
                 ));
             }
         }
+        let rel_subject = format!("plugin `{name}@{tag}`");
+        if let Some(min_ver) = release
+            .min_lmflow_version
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            lmflow::plugin_compat::check_min_runtime_version(
+                &rel_subject,
+                min_ver,
+                lmflow::host_runtime_version(),
+            )?;
+        }
+        if !release.required_features.is_empty() {
+            lmflow::plugin_compat::check_required_feature_names(
+                &rel_subject,
+                &release.required_features,
+                lmflow::host_feature_mask(),
+                lmflow::host_runtime_version(),
+            )?;
+        }
         let target_entry = release.targets.get(target).ok_or_else(|| {
             let supported: Vec<&str> = release.targets.keys().map(String::as_str).collect();
             format!(
@@ -1015,7 +1124,7 @@ pub fn plugin_usage() -> &'static str {
             lmflow plugin install <name[@tag]|github:owner/repo@tag|archive> [--json] [--registry <url-or-path>] [--target <target>] [--sha256 <hex>] [--force]
             lmflow plugin list [--json]
             lmflow plugin remove <name> [--json]
-            lmflow plugin verify [name] [--json]"
+            lmflow plugin verify [name] [--manifest <plugin.yaml>] [--json]"
 }
 
 fn emit_plugin_error(subcommand: &str, json_output: bool, message: &str, code: u8) -> ExitCode {
@@ -1404,6 +1513,9 @@ fn perform_install(
         kind: manifest.kind,
         core_abi: manifest.core_abi,
         plugin_abi: manifest.plugin_abi,
+        min_lmflow_version: manifest.min_lmflow_version,
+        required_features: manifest.required_features,
+        optional_features: manifest.optional_features,
         entrypoint: manifest.entrypoint,
         kernels: manifest.kernels,
         source: resolved.source_label,
@@ -1465,6 +1577,9 @@ fn cmd_list(args: &[String]) -> ExitCode {
                     "kind": p.kind,
                     "core_abi": p.core_abi,
                     "plugin_abi": p.plugin_abi,
+                    "min_lmflow_version": p.min_lmflow_version,
+                    "required_features": p.required_features,
+                    "optional_features": p.optional_features,
                     "entrypoint": p.entrypoint,
                     "kernels": p.kernels,
                     "source": p.source,
@@ -1587,10 +1702,24 @@ fn cmd_remove(args: &[String]) -> ExitCode {
 
 fn cmd_verify(args: &[String]) -> ExitCode {
     let mut filter_name: Option<String> = None;
+    let mut manifest_path_opt: Option<String> = None;
     let mut json_output = false;
-    for arg in args {
-        match arg.as_str() {
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
             "--json" if !json_output => json_output = true,
+            "--manifest" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("{}", plugin_usage());
+                    eprintln!("lmflow plugin verify: missing value for --manifest");
+                    return ExitCode::from(2);
+                };
+                manifest_path_opt = Some(val.clone());
+                i += 1;
+            }
+            a if a.starts_with("--manifest=") => {
+                manifest_path_opt = Some(a["--manifest=".len()..].to_string());
+            }
             a if a.starts_with('-') => {
                 eprintln!("{}", plugin_usage());
                 eprintln!("lmflow plugin verify: unexpected option `{a}`");
@@ -1603,6 +1732,17 @@ fn cmd_verify(args: &[String]) -> ExitCode {
                 return ExitCode::from(2);
             }
         }
+        i += 1;
+    }
+    if let Some(manifest_file) = manifest_path_opt {
+        if filter_name.is_some() {
+            eprintln!("{}", plugin_usage());
+            eprintln!(
+                "lmflow plugin verify: --manifest cannot be combined with an installed plugin name"
+            );
+            return ExitCode::from(2);
+        }
+        return cmd_verify_manifest(Path::new(&manifest_file), json_output);
     }
 
     let home = match plugin_home() {
@@ -1685,6 +1825,65 @@ fn cmd_verify(args: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_verify_manifest(manifest_file: &Path, json_output: bool) -> ExitCode {
+    let raw = match fs::read_to_string(manifest_file) {
+        Ok(raw) => raw,
+        Err(error) => {
+            return emit_plugin_error(
+                "verify",
+                json_output,
+                &format!("cannot read {}: {error}", manifest_file.display()),
+                1,
+            )
+        }
+    };
+    let parsed = match lmflow::parse_plugin_yaml(&raw) {
+        Ok(m) => m,
+        Err(error) => return emit_plugin_error("verify", json_output, &error, 1),
+    };
+    match lmflow::validate_plugin_manifest(&parsed) {
+        Ok(report) => {
+            if json_output {
+                println!(
+                    "{}",
+                    json!({
+                        "ok": true,
+                        "manifest": manifest_file.display().to_string(),
+                        "host": {
+                            "runtime_version": lmflow::host_runtime_version(),
+                            "core_abi": lmflow::ffi::ABI_VERSION,
+                            "plugin_abi": plugin::PLUGIN_ABI_VERSION,
+                            "feature_mask": lmflow::host_feature_mask(),
+                            "features": lmflow::plugin_compat::host_supported_feature_names(),
+                        },
+                        "report": report,
+                    })
+                );
+            } else {
+                println!(
+                    "ok: {} (ABI v{}/core v{}, min_runtime={}, required_features=[{}])",
+                    report.plugin_name,
+                    report.plugin_abi_version,
+                    report.core_abi_version,
+                    report.min_lmflow_version.as_deref().unwrap_or("unverified"),
+                    report.required_features.join(", ")
+                );
+                if !report.missing_optional_features.is_empty() {
+                    println!(
+                        "  info: optional host features absent: [{}]",
+                        report.missing_optional_features.join(", ")
+                    );
+                }
+                for warning in &report.warnings {
+                    eprintln!("  warning: {warning}");
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => emit_plugin_error("verify", json_output, &error, 1),
+    }
+}
+
 fn verify_installed_entry(
     dir: &Path,
     entry: &InstalledPlugin,
@@ -1695,6 +1894,27 @@ fn verify_installed_entry(
             "install directory {} does not exist",
             dir.display()
         ));
+    }
+    let subject = format!("installed plugin `{}`", entry.name);
+    if let Some(min_ver) = entry
+        .min_lmflow_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        lmflow::plugin_compat::check_min_runtime_version(
+            &subject,
+            min_ver,
+            lmflow::host_runtime_version(),
+        )?;
+    }
+    if !entry.required_features.is_empty() {
+        lmflow::plugin_compat::check_required_feature_names(
+            &subject,
+            &entry.required_features,
+            lmflow::host_feature_mask(),
+            lmflow::host_runtime_version(),
+        )?;
     }
     let manifest = validate_bundle(dir)?;
     if manifest.name != entry.name {
