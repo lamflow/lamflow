@@ -10,12 +10,38 @@ to each GitHub Release.
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-27
+
+Release Governance, Plugin Ecosystem Hardening, Production Runtime Readiness, WebAssembly SDK & LMFlow Studio Deep Integration built on **Core ABI v6** (`LMFLOW_ABI_VERSION == 6`) and **Plugin ABI v3** (`LMFLOW_KERNEL_PLUGIN_ABI_VERSION == 3`) with **zero ABI breaking changes** relative to `v0.5.0`–`v0.10.0`. All new C/C++ runtime/plugin compatibility probes and `lmflow studio` endpoints are strictly additive.
+
 ### Added
 
-- **Web / WebAssembly SDK (`lmflow/web` / `@lmflow/web`) & `lmflow/core` `wasm32` Clock Support:**
+- **Pre-Publish Cross-Repository Compatibility Gate, SLSA Provenance & Release Qualification Reports (#652, #653, #655, #657, #660, closes #650, #654):**
+  - Added `stage-release -> compat-matrix -> {github-release, publish, crates-io}` pre-publish gating in `.github/workflows/release.yml` and `.github/workflows/compat-matrix.yml` with fail-closed SHA-256 verification and 8 Required release gate cells (external CMake SDK consumers on `linux-x86_64`/`linux-aarch64`, `lmflow-onnx` against both RC SDK and declared minimum SDK `v0.5.1`, plus graduated official plugins `lmflow-whisper`, `lmflow-ncnn`, `lmflow-llama`, and `lmflow-tts`).
+  - Added GitHub OIDC **SLSA Build Provenance v1** attestations (`actions/attest-build-provenance@v4`) for all release archives, wheels, mobile packages, checksums, and matrix artifacts.
+  - Added automated per-release qualification report generation (`scripts/release_qualification.py`, attaching `release-qualification-<tag>.{md,json}` to every GitHub Release) and formal support-tier / compatibility-matrix documentation (`docs/release-compatibility-matrix.md`, `docs/release-compat-matrix.schema.json`, `docs/support-tiers.md`).
+- **End-to-End Runtime & Feature Compatibility Enforcement for Plugins (#651, #653, #657, #659, #661, closes #649):**
+  - Implemented strict SemVer 2.0.0 validation and host feature compatibility checks (`lmflow/core/src/plugin_compat.rs`, `docs/plugin-manifest.schema.json`).
+  - Added additive Core ABI v6 / Plugin ABI v3 C/C++ compatibility probes (`lmflow_runtime_version`, `lmflow_host_features`, `LMFLOW_HOST_FEATURE_*`, optional `lmflow_kernel_plugin_min_runtime_version` / `lmflow_kernel_plugin_required_features` / `lmflow_kernel_plugin_required_feature_names`, and `LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT[_EX]`) enforced in `plugin_host.rs` **before** calling `lmflow_kernel_plugin_register`.
+  - Added `lmflow plugin upgrade [<name>|--all] [--dry-run]`, offline bidirectional `lmflow plugin rollback`, `lmflow plugin doctor`, `lmflow plugin verify --manifest <plugin.yaml> [--json]`, and `--probe-abi --json`.
+  - Synced `required_features` and `optional_features` across all official releases in `docs/web/plugins.json` and indexed `lmflow-onnx v0.8.0` / `v0.9.0` and `lmflow-llama v0.2.2` (#638, #643, #645, #661).
+- **Production Runtime Telemetry, Soak Certification & Capture Resilience (#662, #663, #664):**
+  - Added `/healthz` and `/readyz` probes, aligned Prometheus & OTLP/JSON (`/api/otlp/metrics`) telemetry, `--metrics-out`, and clean `SIGTERM` graceful shutdown in `lmflow-cli`, with updated single-host deployment templates (`deploy/single-host/`, `docs/production-readiness.md`).
+  - Added 6 RSS-curve soak tests (`lmflow/core/tests/soak.rs`) and 4 TSan/ASan concurrency stress tests (`lmflow/core/tests/production_stress.rs`) covering backpressure, lossy drop-oldest, fault isolation, graph reset, and Scheduler v2.
+  - Added opt-in `max_reconnects` / `reconnect_delay_ms` resilience to FFmpeg `VideoCapture` / `AudioCapture`, fixed `MediaMux` `POST_STREAM` composition, certified sustained dual A/V `lavfi` capture+mux soak under Release and ASan+UBSan, and added `route_metadata` benchmarks to CI (`docs/qualification-report.md`).
+- **`lmflow studio` Local Companion Protocol v1.1.0 & Live UI Previews (#637, #648, #665):**
+  - Added built-in live media/text preview and `--ui-keep-open` to `lmflow run --ui` (#637).
+  - Added the `lmflow studio` local/remote HTTP+SSE companion bridge (#648) and formalized **Protocol v1.1.0** (`docs/studio-protocol.md`, `docs/studio-protocol.schema.json`, #665) with version-range negotiation, Core/Plugin ABI and sandbox capability discovery, static kernel port contracts (`GET /v1/kernels`), installed plugin compatibility inventory (`GET /v1/plugins`), `POST /v1/check-config` Graphviz DOT + sandbox path auditing, per-job Prometheus metrics & reproducible CLI YAML (`GET /v1/jobs/:id/{metrics,yaml}`), `DELETE /v1/uploads/:id`, and SSE `Last-Event-ID` / `after_event_id` resume for deep integration with [LMFlow Studio](https://github.com/lmflow-ai/studio).
+- **Web / WebAssembly SDK (`lmflow/web` / `@lmflow/web`) & `lmflow/core` `wasm32` Clock Support (#641):**
   - Added target-gated `web-time` monotonic `Instant` support (`lmflow/core/src/time.rs`) so `lmflow/core` compiles and runs on `wasm32-unknown-unknown` without panicking and with zero impact on native targets.
   - Added pure-Rust WASM bindings and ESM/TypeScript Web SDK (`lmflow/web`, `@lmflow/web`) exposing the LMFlow graph engine with zero new built-in Rust business kernels: dynamic JS kernel registration (`registerKernel`) with scoped RAII handle safety, zero-copy WASM linear memory views and CoW in-place mutation (`WasmLinearBuffer`, `viewPacket*`, `withMutablePacketView`), Dedicated Web Worker / Node `worker_threads` async driver with `Transferable ArrayBuffer` support (`WorkerGraphClient`), browser `getUserMedia` / `VideoFrame` / Canvas adapters (`CameraStream`, `videoFrameToPacket`, `renderPacketToCanvas`), and async ONNX Runtime Web / WebGPU stage bridging (`AsyncStagePipeline`, `createOnnxStage`, `createWebGpuStage`).
   - Added an interactive pure-JS browser demo (`lmflow/examples/web/browser_demo`) and Tier 2 Web/WASM platform documentation in `docs/support-tiers.md`.
+- **Image Processing Kernels in `plugins/lmflow-image` (#642, #644):**
+  - Added `GuidedFilter`, `GaussianBlur`, 3-input `AlphaCompose` background compositing, and `Unletterbox` kernels.
+
+### Changed
+
+- **CI & Docs Pipeline Optimization (#639, #646, #647):** Split GitHub Pages docs deployment into dedicated build/deploy jobs, parallelized Windows MSVC and ASan/Miri CI gates, and eliminated redundant CI rebuilds.
 
 ## [0.10.0] — 2026-12-24
 

@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "lmflow"
-version = "0.11.0-rc.2"
+version = "0.11.0"
 dependencies = [
  "serde",
  "serde_json",
