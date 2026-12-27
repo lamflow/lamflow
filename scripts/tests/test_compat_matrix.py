@@ -597,12 +597,27 @@ let package = Package(
     def test_plugin_catalog_metadata_and_strict_validator(self) -> None:
         catalog = json.loads((REPO_ROOT / "docs" / "web" / "plugins.json").read_text(encoding="utf-8"))
         self.assertEqual(cm.validate_plugin_catalog(catalog), [])
+        manifest_schema = json.loads(
+            (REPO_ROOT / "docs" / "plugin-manifest.schema.json").read_text(encoding="utf-8")
+        )
+        known_features = set(
+            manifest_schema["properties"]["abi"]["properties"]["required_features"]["items"]["enum"]
+        )
         for plugin in catalog["plugins"]:
             for tag, rel in plugin["releases"].items():
                 self.assertTrue(
                     cm.is_strict_semver(rel["min_lmflow_version"]),
                     f"{plugin['name']}@{tag} invalid min_lmflow_version: {rel.get('min_lmflow_version')!r}",
                 )
+                for field in ("required_features", "optional_features"):
+                    self.assertIn(field, rel, f"{plugin['name']}@{tag} missing {field}")
+                    self.assertIsInstance(rel[field], list)
+                    for feat in rel[field]:
+                        self.assertIn(
+                            feat,
+                            known_features,
+                            f"{plugin['name']}@{tag} {field} has unknown feature {feat!r}",
+                        )
 
         bad_catalog = json.loads(json.dumps(catalog))
         bad_catalog["plugins"][0]["releases"][bad_catalog["plugins"][0]["latest"]]["min_lmflow_version"] = "v0.5.1"
