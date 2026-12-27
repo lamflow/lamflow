@@ -516,10 +516,59 @@ jobs:
             dist/apple/CLmFlow-*.xcframework.zip.sha256
             dist/apple/lmflow-*-apple-swiftpm.zip
 
-  # 打 tag 时:把原生 SDK、移动端 SDK (AAR / XCFramework) 与 Python wheel 挂到 GitHub Release。
-  github-release:
+  # 阶段 1：汇总所有候选构建产物并生成权威 SHA256SUMS.txt，供发布前兼容性矩阵门禁消费。
+  stage-release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [native, wheels, android-aar, apple-xcframework]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          pattern: sdk-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          pattern: wheels-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          pattern: mobile-*
+          merge-multiple: true
+      - name: 生成候选发布 SHA-256 校验清单
+        working-directory: assets
+        run: |
+          LC_ALL=C sha256sum *.tar.gz *.whl *.aar *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-checksums
+          path: assets/SHA256SUMS.txt
+
+  # 阶段 2：发布前跨仓库兼容性矩阵阻断门禁（Issue #650）：消费 stage-release 产出的候选
+  # SDK 归档与 SHA256SUMS.txt 以及官方下游仓库。任一 Required 门禁失败或缺失都会直接阻断
+  # github-release、PyPI publish 与 crates.io 发布。
+  compat-matrix:
+    name: compat-matrix
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [stage-release]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/compat-matrix.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+      source_commit: ${{ github.sha }}
+      candidate_sdk_source: artifact
+      attach_to_release: false
+
+  # 阶段 3：仅当 Required 兼容性矩阵门禁通过后，原子发布 GitHub Release（含校验清单与矩阵报告）。
+  github-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [stage-release, compat-matrix]
     runs-on: ubuntu-latest
     permissions:
       contents: write        # 创建/更新 Release 并上传资产
@@ -539,35 +588,31 @@ jobs:
           path: assets
           pattern: mobile-*
           merge-multiple: true
-      - name: 生成 SHA-256 校验清单
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-checksums
+          path: assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: compat-matrix-${{ github.ref_name }}
+          path: assets
+      - name: 校验待发布产物与门禁阶段 SHA256SUMS.txt 一致
         working-directory: assets
         run: |
-          LC_ALL=C sha256sum *.tar.gz *.whl *.aar *.zip > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          test -s "compat-matrix-${{ github.ref_name }}.json"
+          test -s "compat-matrix-${{ github.ref_name }}.md"
       - uses: softprops/action-gh-release@v3.0.2
         with:
           files: assets/*
           generate_release_notes: true
 
-  # 跨仓库兼容性矩阵门禁（Issue #650）：消费刚发布的候选 SDK 产物与官方下游仓库，
-  # 生成 compat-matrix-<tag>.json / .md 并直接附到 GitHub Release。
-  compat-matrix:
-    name: compat-matrix
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [github-release]
-    permissions:
-      contents: write
-    uses: ./.github/workflows/compat-matrix.yml
-    with:
-      release_tag: ${{ github.ref_name }}
-      source_commit: ${{ github.sha }}
-      attach_to_release: true
-
   publish:
-    # 只有打了 tag 才真正发布;workflow_dispatch 只到构建为止(便于验证不误发)。
+    # 只有打了 tag 且通过 Required 兼容性矩阵门禁才真正发布;workflow_dispatch 只到构建为止。
     # 只发 wheel(不含 sdist),从源头杜绝 pip 源码编译安装。
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [wheels]
+    needs: [wheels, compat-matrix]
     runs-on: ubuntu-latest
     permissions:
       id-token: write        # 可信发布(OIDC),不用 token
@@ -584,8 +629,9 @@ jobs:
   crates-io:
     # crates.io Trusted Publishing：在 crate 设置中信任本仓库的 release.yml，
     # GitHub Actions 通过 OIDC 换取短期 token，不保存长期 API token。
+    # 仅在 Required 兼容性矩阵门禁通过后发布。
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [wheels, native]
+    needs: [wheels, native, compat-matrix]
     runs-on: ubuntu-latest
     permissions:
       id-token: write

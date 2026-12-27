@@ -474,11 +474,10 @@ fn probe_plugin_unlocked(
                     "{subject} returned non-UTF-8 from lmflow_kernel_plugin_min_runtime_version"
                 ))
             })?;
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                crate::plugin_compat::check_min_runtime_version(&subject, trimmed, host_ver)
+            if !text.is_empty() {
+                crate::plugin_compat::check_min_runtime_version(&subject, text, host_ver)
                     .map_err(Error::Abi)?;
-                min_runtime_version = Some(trimmed.to_string());
+                min_runtime_version = Some(text.to_string());
             }
         }
     }

@@ -764,12 +764,7 @@ fn validate_bundle(bundle_dir: &Path) -> Result<BundleManifest, String> {
     let subject = format!("plugin `{}`", manifest.name);
     let host_ver = lmflow::host_runtime_version();
     let host_mask = lmflow::host_feature_mask();
-    if let Some(min_ver) = manifest
-        .min_lmflow_version
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(min_ver) = manifest.min_lmflow_version.as_deref() {
         lmflow::plugin_compat::check_min_runtime_version(&subject, min_ver, host_ver)?;
     }
     if !manifest.required_features.is_empty() {
@@ -793,12 +788,7 @@ fn validate_bundle(bundle_dir: &Path) -> Result<BundleManifest, String> {
             ));
         }
         if let Some(yaml_min) = validated.min_lmflow_version {
-            if let Some(json_min) = manifest
-                .min_lmflow_version
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            if let Some(json_min) = manifest.min_lmflow_version.as_deref() {
                 let a = lmflow::plugin_compat::parse_semver(json_min)?;
                 let b = lmflow::plugin_compat::parse_semver(&yaml_min)?;
                 if a != b {
@@ -1065,12 +1055,7 @@ fn resolve_install_spec(
             }
         }
         let rel_subject = format!("plugin `{name}@{tag}`");
-        if let Some(min_ver) = release
-            .min_lmflow_version
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        if let Some(min_ver) = release.min_lmflow_version.as_deref() {
             lmflow::plugin_compat::check_min_runtime_version(
                 &rel_subject,
                 min_ver,
@@ -1896,12 +1881,7 @@ fn verify_installed_entry(
         ));
     }
     let subject = format!("installed plugin `{}`", entry.name);
-    if let Some(min_ver) = entry
-        .min_lmflow_version
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(min_ver) = entry.min_lmflow_version.as_deref() {
         lmflow::plugin_compat::check_min_runtime_version(
             &subject,
             min_ver,

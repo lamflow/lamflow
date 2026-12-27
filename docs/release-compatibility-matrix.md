@@ -2,7 +2,7 @@
 
 LMFlow publishes its Runtime, native C/C++ SDK, Python wheels, Apple XCFramework, official out-of-tree kernel plugins, and Homebrew formulas across multiple repositories under `lmflow-ai`. Green CI in each repository independently does not prove that a new Runtime release candidate (RC) remains compatible with published SDK consumers and official downstream repositories.
 
-Starting with `v0.11.0` (tracked in [#650](https://github.com/lmflow-ai/lmflow/issues/650)), every Runtime release / RC runs the repeatable cross-repository compatibility workflow ([compat-matrix.yml](../.github/workflows/compat-matrix.yml)) and attaches two evidence artifacts directly to the GitHub Release:
+Starting with `v0.11.0` (tracked in [#650](https://github.com/lmflow-ai/lmflow/issues/650)), every Runtime release / RC runs the repeatable cross-repository compatibility workflow ([compat-matrix.yml](../.github/workflows/compat-matrix.yml)) **as a blocking pre-publish gate** in [release.yml](../.github/workflows/release.yml) (`stage-release` → `compat-matrix` → `github-release` / PyPI `publish` / `crates-io`). Any unexcused failure or missing Milestone 1 Required entry blocks all official publishing targets. Once the Required gate passes, `github-release` verifies `sha256sum -c SHA256SUMS.txt` and publishes the verified archives alongside two evidence artifacts atomically:
 
 - `compat-matrix-<tag>.json` — machine-readable evidence validated against [release-compat-matrix.schema.json](release-compat-matrix.schema.json)
 - `compat-matrix-<tag>.md` — human-readable release gate summary
@@ -12,7 +12,7 @@ Starting with `v0.11.0` (tracked in [#650](https://github.com/lmflow-ai/lmflow/i
 ## Core ABI & Governance Invariants
 
 - **Additive-only ABI preservation**: This release gate validates **Core ABI v6** and **Plugin ABI v3** compatibility (`0.5.x`–`0.10.x` and onward). It never authorizes ABI breaks.
-- **Published candidate artifacts, not workspace shortcuts**: External SDK consumer checks download and extract the exact packaged RC archive (e.g. `lmflow-<tag>-linux-x86_64.tar.gz`), verify its SHA-256 against `SHA256SUMS.txt`, and build/link/run an out-of-tree `find_package(lmflow CONFIG REQUIRED)` consumer against it.
+- **Packaged candidate artifacts verified before publishing, not workspace shortcuts**: During tag releases, `stage-release` generates `SHA256SUMS.txt` over the exact packaged candidate archives (`lmflow-<tag>-<target>.tar.gz`), `compat-matrix` consumes those staged archives and verifies their SHA-256 against `SHA256SUMS.txt` to build/link/run out-of-tree `find_package(lmflow CONFIG REQUIRED)` consumers, and `github-release` / PyPI / crates.io only publish after the Required gate passes.
 - **No silent `main` fallback for minimum-supported SDK tests**: When verifying a plugin against its declared `abi.min_lmflow_version` (from `plugin.yaml`), the harness MUST consume that exact published GitHub Release SDK archive (e.g. `v0.5.1`). Falling back to `main`, `master`, `HEAD`, or an unpinned branch is rejected as a hard failure.
 - **Honest verification boundaries**:
   - Cross-compilation, packaging, or metadata-only checks MUST NOT claim `runtime_tested`. Physical device qualification remains tracked separately in [#534](https://github.com/lmflow-ai/lmflow/issues/534) and [support-tiers.md](support-tiers.md).

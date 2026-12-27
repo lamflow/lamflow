@@ -406,7 +406,7 @@ lmflow plugin verify --manifest plugin.yaml --json
 
 Direct shared-library loading (`kernels/`, `LMFLOW_KERNEL_PATH`, `lmflow.load_plugin(path)`, `lmflow_load_plugin(path)`) does **not** require a sidecar `plugin.yaml` on disk. To enforce minimum Runtime versions and required post-base host capabilities even when a standalone `.so`/`.dylib`/`.dll` is loaded directly, plugins may export up to three strictly additive, optional Plugin ABI v3 symbols (defined in `lmflow/plugin.h`):
 
-- `const char* lmflow_kernel_plugin_min_runtime_version(void);` — SemVer string (e.g. `"0.8.0"`).
+- `const char* lmflow_kernel_plugin_min_runtime_version(void);` — strict SemVer 2.0.0 string without leading `v` (e.g. `"0.8.0"`).
 - `uint64_t lmflow_kernel_plugin_required_features(void);` — bitmask of `LMFLOW_HOST_FEATURE_*` bits.
 - `const char* lmflow_kernel_plugin_required_feature_names(void);` — comma-separated canonical feature names.
 

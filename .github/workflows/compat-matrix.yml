@@ -1,9 +1,16 @@
 # Evidence-backed cross-repository compatibility matrix for LMFlow releases (Issue #650).
 #
+# Pre-publish release gate:
+#   - Called by release.yml with candidate_sdk_source=artifact AFTER stage-release generates
+#     SHA256SUMS.txt and BEFORE github-release, PyPI publish, and crates.io publish run.
+#   - Any unexcused failure, crash, or missing Milestone 1 Required entry fails this workflow
+#     and blocks all official release publishing jobs.
+#
 # Staged rollout:
 #   - Milestone 1 (Required):
 #       * External CMake find_package(lmflow) + lmflow_add_plugin() consumers consuming
-#         the ACTUAL published candidate SDK archives (linux-x86_64, linux-aarch64).
+#         the ACTUAL candidate SDK archives (linux-x86_64, linux-aarch64) verified against
+#         SHA256SUMS.txt.
 #       * Flagship official plugin lmflow-ai/lmflow-onnx built from source, loaded through
 #         the production lmflow CLI, and tested via CTest against BOTH:
 #           1) the candidate RC SDK archive, AND
@@ -33,8 +40,13 @@ on:
         required: false
         type: string
         default: "v0.9.0"
+      candidate_sdk_source:
+        description: "Candidate RC SDK source: 'artifact' (pre-publish workflow artifact) or 'release' (published GitHub Release)"
+        required: false
+        type: string
+        default: "release"
       attach_to_release:
-        description: "Attach compat-matrix-<tag>.json and .md to the GitHub Release"
+        description: "Attach compat-matrix-<tag>.json and .md directly to an existing GitHub Release"
         required: false
         type: boolean
         default: true
@@ -70,6 +82,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       commit: ${{ steps.meta.outputs.commit }}
       onnx_ref: ${{ steps.meta.outputs.onnx_ref }}
+      sdk_source: ${{ steps.meta.outputs.sdk_source }}
       attach: ${{ steps.meta.outputs.attach }}
     steps:
       - uses: actions/checkout@v7
@@ -81,9 +94,14 @@ jobs:
           TAG: ${{ inputs.release_tag }}
           COMMIT_IN: ${{ inputs.source_commit }}
           ONNX_REF: ${{ inputs.onnx_ref || 'v0.9.0' }}
+          SDK_SOURCE: ${{ inputs.candidate_sdk_source || 'release' }}
           ATTACH: ${{ inputs.attach_to_release }}
         run: |
           set -euo pipefail
+          if [ "$SDK_SOURCE" != "artifact" ] && [ "$SDK_SOURCE" != "release" ]; then
+            echo "::error::Invalid candidate_sdk_source '$SDK_SOURCE' (expected 'artifact' or 'release')"
+            exit 1
+          fi
           if [ -n "$COMMIT_IN" ]; then
             COMMIT="$COMMIT_IN"
           else
@@ -93,10 +111,11 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
           echo "onnx_ref=${ONNX_REF}" >> "$GITHUB_OUTPUT"
+          echo "sdk_source=${SDK_SOURCE}" >> "$GITHUB_OUTPUT"
           echo "attach=${ATTACH}" >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------
-  # Milestone 1 (Required): External consumers against published RC SDK archives
+  # Milestone 1 (Required): External consumers against candidate RC SDK archives
   # ---------------------------------------------------------------------------
   sdk-consumer:
     name: required · sdk consumer (${{ matrix.target }})
@@ -110,19 +129,44 @@ jobs:
           - { target: linux-aarch64, os: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@v7
+      - name: Download staged candidate SDK artifact
+        if: needs.resolve-rc.outputs.sdk_source == 'artifact'
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk-${{ matrix.target }}
+          path: staged-sdk
+      - name: Download staged release checksums
+        if: needs.resolve-rc.outputs.sdk_source == 'artifact'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-checksums
+          path: staged-checksums
       - name: Run external find_package(lmflow) + lmflow_add_plugin consumer against RC archive
         id: verify
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve-rc.outputs.tag }}
+          SDK_SOURCE: ${{ needs.resolve-rc.outputs.sdk_source }}
+          TARGET: ${{ matrix.target }}
         run: |
-          python3 scripts/compat_matrix.py verify-sdk-consumer \
-            --sdk-tag "${{ needs.resolve-rc.outputs.tag }}" \
-            --source-commit "${{ needs.resolve-rc.outputs.commit }}" \
-            --target "${{ matrix.target }}" \
-            --gate-tier required \
-            --milestone 1 \
-            --out "compat-entries/sdk-consumer-${{ matrix.target }}.json"
+          set -euo pipefail
+          ARGS=(
+            scripts/compat_matrix.py verify-sdk-consumer
+            --sdk-tag "$TAG"
+            --source-commit "${{ needs.resolve-rc.outputs.commit }}"
+            --target "$TARGET"
+            --gate-tier required
+            --milestone 1
+            --out "compat-entries/sdk-consumer-${TARGET}.json"
+          )
+          if [ "$SDK_SOURCE" = "artifact" ]; then
+            ARGS+=(
+              --sdk-archive "staged-sdk/lmflow-${TAG}-${TARGET}.tar.gz"
+              --checksums "staged-checksums/SHA256SUMS.txt"
+            )
+          fi
+          python3 "${ARGS[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -144,6 +188,18 @@ jobs:
           - { label: min-sdk, sdk_mode: min_released_sdk, use_rc_tag: false }
     steps:
       - uses: actions/checkout@v7
+      - name: Download staged candidate SDK artifact (RC mode)
+        if: needs.resolve-rc.outputs.sdk_source == 'artifact' && matrix.use_rc_tag
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk-linux-x86_64
+          path: staged-sdk
+      - name: Download staged release checksums (RC mode)
+        if: needs.resolve-rc.outputs.sdk_source == 'artifact' && matrix.use_rc_tag
+        uses: actions/download-artifact@v8
+        with:
+          name: release-checksums
+          path: staged-checksums
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -168,7 +224,10 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve-rc.outputs.tag }}
+          SDK_SOURCE: ${{ needs.resolve-rc.outputs.sdk_source }}
         run: |
+          set -euo pipefail
           ARGS=(
             scripts/compat_matrix.py verify-plugin-source
             --plugin-repo lmflow-ai/lmflow-onnx
@@ -181,7 +240,13 @@ jobs:
             --out "compat-entries/plugin-lmflow-onnx-${{ matrix.label }}.json"
           )
           if [ "${{ matrix.use_rc_tag }}" = "true" ]; then
-            ARGS+=(--sdk-tag "${{ needs.resolve-rc.outputs.tag }}")
+            ARGS+=(--sdk-tag "$TAG")
+            if [ "$SDK_SOURCE" = "artifact" ]; then
+              ARGS+=(
+                --sdk-archive "staged-sdk/lmflow-${TAG}-linux-x86_64.tar.gz"
+                --checksums "staged-checksums/SHA256SUMS.txt"
+              )
+            fi
           fi
           python3 "${ARGS[@]}"
       - uses: actions/upload-artifact@v7
@@ -207,19 +272,43 @@ jobs:
           - lmflow-tts
     steps:
       - uses: actions/checkout@v7
+      - name: Download staged candidate SDK artifact
+        if: needs.resolve-rc.outputs.sdk_source == 'artifact'
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk-linux-x86_64
+          path: staged-sdk
+      - name: Download staged release checksums
+        if: needs.resolve-rc.outputs.sdk_source == 'artifact'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-checksums
+          path: staged-checksums
       - name: Load published ${{ matrix.plugin }} archive through production RC lmflow CLI
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve-rc.outputs.tag }}
+          SDK_SOURCE: ${{ needs.resolve-rc.outputs.sdk_source }}
         run: |
-          python3 scripts/compat_matrix.py verify-plugin-artifact \
-            --plugin-name "${{ matrix.plugin }}" \
-            --catalog docs/web/plugins.json \
-            --sdk-tag "${{ needs.resolve-rc.outputs.tag }}" \
-            --target linux-x86_64 \
-            --gate-tier informational \
-            --milestone 2 \
+          set -euo pipefail
+          ARGS=(
+            scripts/compat_matrix.py verify-plugin-artifact
+            --plugin-name "${{ matrix.plugin }}"
+            --catalog docs/web/plugins.json
+            --sdk-tag "$TAG"
+            --target linux-x86_64
+            --gate-tier informational
+            --milestone 2
             --out "compat-entries/plugin-${{ matrix.plugin }}.json"
+          )
+          if [ "$SDK_SOURCE" = "artifact" ]; then
+            ARGS+=(
+              --sdk-archive "staged-sdk/lmflow-${TAG}-linux-x86_64.tar.gz"
+              --checksums "staged-checksums/SHA256SUMS.txt"
+            )
+          fi
+          python3 "${ARGS[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -235,27 +324,51 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Download staged release checksums
+        if: needs.resolve-rc.outputs.sdk_source == 'artifact'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-checksums
+          path: staged-checksums
       - name: Verify lmflow-apple Package.swift / XCFramework checksums
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve-rc.outputs.tag }}
+          SDK_SOURCE: ${{ needs.resolve-rc.outputs.sdk_source }}
         run: |
-          python3 scripts/compat_matrix.py verify-apple-sdk \
-            --rc-tag "${{ needs.resolve-rc.outputs.tag }}" \
-            --gate-tier informational \
-            --milestone 2 \
+          set -euo pipefail
+          ARGS=(
+            scripts/compat_matrix.py verify-apple-sdk
+            --rc-tag "$TAG"
+            --gate-tier informational
+            --milestone 2
             --out compat-entries/apple-sdk.json
+          )
+          if [ "$SDK_SOURCE" = "artifact" ]; then
+            ARGS+=(--checksums "staged-checksums/SHA256SUMS.txt")
+          fi
+          python3 "${ARGS[@]}"
       - name: Verify homebrew-tap formula generation & alignment
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve-rc.outputs.tag }}
+          SDK_SOURCE: ${{ needs.resolve-rc.outputs.sdk_source }}
         run: |
-          python3 scripts/compat_matrix.py verify-homebrew-tap \
-            --rc-tag "${{ needs.resolve-rc.outputs.tag }}" \
-            --generator-script scripts/generate_homebrew_formula.py \
-            --gate-tier informational \
-            --milestone 2 \
+          set -euo pipefail
+          ARGS=(
+            scripts/compat_matrix.py verify-homebrew-tap
+            --rc-tag "$TAG"
+            --generator-script scripts/generate_homebrew_formula.py
+            --gate-tier informational
+            --milestone 2
             --out compat-entries/homebrew-tap.json
+          )
+          if [ "$SDK_SOURCE" = "artifact" ]; then
+            ARGS+=(--checksums "staged-checksums/SHA256SUMS.txt")
+          fi
+          python3 "${ARGS[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -263,7 +376,7 @@ jobs:
           path: compat-entries/*.json
 
   # ---------------------------------------------------------------------------
-  # Assemble matrix, attach to GitHub Release, and enforce Required gate
+  # Assemble matrix, publish report artifact, and enforce Required release gate
   # ---------------------------------------------------------------------------
   publish-compat-matrix:
     name: assemble & enforce compatibility gate
@@ -279,7 +392,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - name: Download collected compatibility entries
+        continue-on-error: true
+        uses: actions/download-artifact@v8
         with:
           path: collected-entries
           pattern: compat-entry-*
@@ -290,11 +405,15 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${{ needs.resolve-rc.outputs.tag }}"
-          mkdir -p compat-report
+          mkdir -p collected-entries compat-report
           python3 scripts/compat_matrix.py assemble \
             --tag "$TAG" \
             --commit "${{ needs.resolve-rc.outputs.commit }}" \
             --entries-dir collected-entries \
+            --require-entry sdk-consumer:linux-x86_64:rc \
+            --require-entry sdk-consumer:linux-aarch64:rc \
+            --require-entry plugin:lmflow-onnx:rc:linux-x86_64 \
+            --require-entry plugin:lmflow-onnx:min-sdk:linux-x86_64 \
             --out-json "compat-report/compat-matrix-${TAG}.json" \
             --out-md "compat-report/compat-matrix-${TAG}.md" \
             --strict-gate
@@ -317,7 +436,10 @@ jobs:
           tag_name: ${{ needs.resolve-rc.outputs.tag }}
           files: compat-report/*
       - name: Enforce Milestone 1 Required gate verdict
-        if: steps.assemble.outcome != 'success'
+        if: |
+          steps.assemble.outcome != 'success' ||
+          needs.sdk-consumer.result != 'success' ||
+          needs.plugin-lmflow-onnx.result != 'success'
         run: |
-          echo "::error::One or more Required (Milestone 1) compatibility gates failed. Inspect compat-matrix-${{ needs.resolve-rc.outputs.tag }}.md for details."
+          echo "::error::One or more Required (Milestone 1) compatibility gates failed or did not complete cleanly (assemble=${{ steps.assemble.outcome }}, sdk-consumer=${{ needs.sdk-consumer.result }}, plugin-lmflow-onnx=${{ needs.plugin-lmflow-onnx.result }}). Release publishing is blocked; inspect compat-matrix-${{ needs.resolve-rc.outputs.tag }}.md for details."
           exit 1
