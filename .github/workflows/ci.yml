@@ -59,6 +59,9 @@ jobs:
         run: |
           printf '#include "lmflow/flow_platform_log.hpp"\nint main(){ lmflow::InstallPlatformLogSink(); }\n' > /tmp/plog.cc
           g++ -std=c++17 -Wall -Wextra -Werror -Iinclude -c /tmp/plog.cc -o /tmp/plog.o
+      - name: Release compatibility matrix tooling unit tests
+        working-directory: .
+        run: python3 -m unittest discover -s scripts/tests -v
 
   rust:
     name: build · rust (fmt/clippy/test)

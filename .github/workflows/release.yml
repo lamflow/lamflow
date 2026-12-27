@@ -549,6 +549,20 @@ jobs:
           files: assets/*
           generate_release_notes: true
 
+  # 跨仓库兼容性矩阵门禁（Issue #650）：消费刚发布的候选 SDK 产物与官方下游仓库，
+  # 生成 compat-matrix-<tag>.json / .md 并直接附到 GitHub Release。
+  compat-matrix:
+    name: compat-matrix
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [github-release]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/compat-matrix.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+      source_commit: ${{ github.sha }}
+      attach_to_release: true
+
   publish:
     # 只有打了 tag 才真正发布;workflow_dispatch 只到构建为止(便于验证不误发)。
     # 只发 wheel(不含 sdist),从源头杜绝 pip 源码编译安装。

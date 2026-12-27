@@ -1,0 +1,460 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lmflow-ai.github.io/lmflow/schemas/release-compat-matrix.schema.json",
+  "title": "LMFlow Cross-Repository Release Compatibility Matrix",
+  "description": "Machine-readable evidence report recording cross-repository compatibility between an LMFlow Runtime release candidate, its published SDK artifacts, official out-of-tree plugins, lmflow-apple, and homebrew-tap.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "release_candidate",
+    "gate_policy",
+    "entries",
+    "exceptions",
+    "summary"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Compatibility matrix schema version."
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC ISO-8601 timestamp when the report was assembled."
+    },
+    "release_candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "tag",
+        "runtime_version",
+        "source_commit",
+        "core_abi",
+        "plugin_abi",
+        "ci_run_url"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+          "description": "Canonical GitHub repository slug (e.g. lmflow-ai/lmflow)."
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$",
+          "description": "Release or release-candidate git tag (e.g. v0.11.0-rc.1 or v0.10.0)."
+        },
+        "runtime_version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$",
+          "description": "Runtime SemVer without leading v."
+        },
+        "source_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "Immutable 40-character lowercase Git commit SHA of the tested Runtime."
+        },
+        "core_abi": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "LMFlow Core ABI version (currently 6)."
+        },
+        "plugin_abi": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "LMFlow Kernel Plugin ABI version (currently 3)."
+        },
+        "is_prerelease": {
+          "type": "boolean",
+          "default": false
+        },
+        "ci_run_url": {
+          "type": "string",
+          "minLength": 1,
+          "description": "CI workflow run URL (or local invocation URI for offline verification)."
+        }
+      }
+    },
+    "gate_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "active_milestone",
+        "graduation_rule",
+        "tiers"
+      ],
+      "properties": {
+        "active_milestone": {
+          "type": "integer",
+          "enum": [
+            1,
+            2
+          ],
+          "description": "Staged rollout milestone active for this release gate."
+        },
+        "graduation_rule": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Criteria for graduating Informational checks to Conditional or Required."
+        },
+        "tiers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "required",
+            "conditional",
+            "informational"
+          ],
+          "properties": {
+            "required": {
+              "type": "string",
+              "minLength": 1
+            },
+            "conditional": {
+              "type": "string",
+              "minLength": 1
+            },
+            "informational": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/matrixEntry"
+      }
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/gateException"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "overall_gate_status",
+        "required",
+        "conditional",
+        "informational"
+      ],
+      "properties": {
+        "overall_gate_status": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail"
+          ],
+          "description": "Aggregate release gate verdict derived strictly from Required (and enforced Conditional) checks."
+        },
+        "required": {
+          "$ref": "#/$defs/tierSummary"
+        },
+        "conditional": {
+          "$ref": "#/$defs/tierSummary"
+        },
+        "informational": {
+          "$ref": "#/$defs/tierSummary"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "checkResult": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "fail",
+        "skipped",
+        "not_applicable"
+      ],
+      "description": "Outcome of an individual verification stage. Skipped or unavailable stages MUST report skipped, never pass."
+    },
+    "artifactRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256",
+        "size_bytes"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source_url": {
+          "type": "string"
+        }
+      }
+    },
+    "matrixEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "component",
+        "kind",
+        "gate_tier",
+        "milestone",
+        "sdk_mode",
+        "sdk_version",
+        "sdk_artifact",
+        "sdk_artifact_sha256",
+        "component_ref",
+        "component_commit",
+        "declared_min_lmflow_version",
+        "declared_required_features",
+        "platform",
+        "support_status",
+        "checks",
+        "outcome",
+        "artifacts",
+        "ci_run_url",
+        "notes"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._:-]*$"
+        },
+        "component": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "sdk_consumer",
+            "official_plugin",
+            "apple_sdk",
+            "homebrew_tap"
+          ]
+        },
+        "gate_tier": {
+          "type": "string",
+          "enum": [
+            "required",
+            "conditional",
+            "informational"
+          ]
+        },
+        "milestone": {
+          "type": "integer",
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "sdk_mode": {
+          "type": "string",
+          "enum": [
+            "rc_artifact",
+            "min_released_sdk",
+            "release_metadata"
+          ]
+        },
+        "sdk_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sdk_artifact": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sdk_artifact_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "component_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "component_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "declared_min_lmflow_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "declared_required_features": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "platform": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "target",
+            "os",
+            "arch",
+            "toolchain"
+          ],
+          "properties": {
+            "target": {
+              "type": "string",
+              "minLength": 1
+            },
+            "os": {
+              "type": "string",
+              "minLength": 1
+            },
+            "arch": {
+              "type": "string",
+              "minLength": 1
+            },
+            "toolchain": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "support_status": {
+          "type": "string",
+          "enum": [
+            "declared",
+            "built",
+            "runtime_tested",
+            "skipped",
+            "failed"
+          ]
+        },
+        "checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "build",
+            "production_load",
+            "representative_runtime_test"
+          ],
+          "properties": {
+            "build": {
+              "$ref": "#/$defs/checkResult"
+            },
+            "production_load": {
+              "$ref": "#/$defs/checkResult"
+            },
+            "representative_runtime_test": {
+              "$ref": "#/$defs/checkResult"
+            }
+          }
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail",
+            "skipped"
+          ]
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/artifactRecord"
+          }
+        },
+        "ci_run_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "gateException": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entry_id",
+        "rationale",
+        "owner",
+        "impact",
+        "followup_issue"
+      ],
+      "properties": {
+        "entry_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "impact": {
+          "type": "string",
+          "minLength": 1
+        },
+        "followup_issue": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "tierSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "passed",
+        "failed",
+        "skipped",
+        "excused"
+      ],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "excused": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}
