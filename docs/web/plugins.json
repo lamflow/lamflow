@@ -22,6 +22,10 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.5.1",
+          "required_features": [],
+          "optional_features": [
+            "gpu_buffer_v1"
+          ],
           "targets": {
             "linux-aarch64": {
               "kind": "shared_plugin",
@@ -53,6 +57,10 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.5.1",
+          "required_features": [],
+          "optional_features": [
+            "gpu_buffer_v1"
+          ],
           "targets": {
             "linux-aarch64": {
               "kind": "shared_plugin",
@@ -84,6 +92,10 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.5.1",
+          "required_features": [],
+          "optional_features": [
+            "gpu_buffer_v1"
+          ],
           "targets": {
             "linux-aarch64": {
               "kind": "shared_plugin",
@@ -115,6 +127,10 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.5.1",
+          "required_features": [],
+          "optional_features": [
+            "gpu_buffer_v1"
+          ],
           "targets": {
             "linux-x86_64": {
               "kind": "shared_plugin",
@@ -134,6 +150,10 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.5.1",
+          "required_features": [],
+          "optional_features": [
+            "gpu_buffer_v1"
+          ],
           "targets": {
             "linux-x86_64": {
               "kind": "shared_plugin",
@@ -167,6 +187,11 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.7.0",
+          "required_features": [],
+          "optional_features": [
+            "gpu_buffer_v1",
+            "graph_reset"
+          ],
           "targets": {
             "android-arm64": {
               "kind": "static_lib",
@@ -204,6 +229,11 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.7.0",
+          "required_features": [],
+          "optional_features": [
+            "gpu_buffer_v1",
+            "graph_reset"
+          ],
           "targets": {
             "android-arm64": {
               "kind": "static_lib",
@@ -229,6 +259,11 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.7.0",
+          "required_features": [],
+          "optional_features": [
+            "gpu_buffer_v1",
+            "graph_reset"
+          ],
           "targets": {
             "linux-x86_64": {
               "kind": "shared_plugin",
@@ -269,6 +304,12 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.7.0",
+          "required_features": [
+            "kernel_hooks"
+          ],
+          "optional_features": [
+            "graph_reset"
+          ],
           "targets": {
             "linux-aarch64": {
               "kind": "shared_plugin",
@@ -300,6 +341,12 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.7.0",
+          "required_features": [
+            "kernel_hooks"
+          ],
+          "optional_features": [
+            "graph_reset"
+          ],
           "targets": {
             "linux-x86_64": {
               "kind": "shared_plugin",
@@ -319,6 +366,12 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.7.0",
+          "required_features": [
+            "kernel_hooks"
+          ],
+          "optional_features": [
+            "graph_reset"
+          ],
           "targets": {
             "linux-x86_64": {
               "kind": "shared_plugin",
@@ -353,6 +406,13 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.7.0",
+          "required_features": [],
+          "optional_features": [
+            "streaming_continue",
+            "gpu_buffer_v1",
+            "graph_reset",
+            "sticky_inputs"
+          ],
           "targets": {
             "android-arm64": {
               "kind": "static_lib",
@@ -390,6 +450,13 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.7.0",
+          "required_features": [],
+          "optional_features": [
+            "streaming_continue",
+            "gpu_buffer_v1",
+            "graph_reset",
+            "sticky_inputs"
+          ],
           "targets": {
             "android-arm64": {
               "kind": "static_lib",
@@ -427,6 +494,13 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.7.0",
+          "required_features": [],
+          "optional_features": [
+            "streaming_continue",
+            "gpu_buffer_v1",
+            "graph_reset",
+            "sticky_inputs"
+          ],
           "targets": {
             "android-arm64": {
               "kind": "static_lib",
@@ -452,6 +526,13 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.7.0",
+          "required_features": [],
+          "optional_features": [
+            "streaming_continue",
+            "gpu_buffer_v1",
+            "graph_reset",
+            "sticky_inputs"
+          ],
           "targets": {
             "linux-x86_64": {
               "kind": "shared_plugin",
@@ -491,6 +572,14 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.9.0",
+          "required_features": [
+            "kernel_hooks",
+            "streaming_continue",
+            "live_options"
+          ],
+          "optional_features": [
+            "graph_reset"
+          ],
           "targets": {
             "linux-aarch64": {
               "kind": "shared_plugin",
@@ -522,6 +611,14 @@
           "core_abi": 6,
           "plugin_abi": 3,
           "min_lmflow_version": "0.9.0",
+          "required_features": [
+            "kernel_hooks",
+            "streaming_continue",
+            "live_options"
+          ],
+          "optional_features": [
+            "graph_reset"
+          ],
           "targets": {
             "linux-aarch64": {
               "kind": "shared_plugin",
