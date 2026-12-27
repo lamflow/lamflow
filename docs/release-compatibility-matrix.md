@@ -133,6 +133,17 @@ python3 scripts/compat_matrix.py assemble \
 
 ---
 
+## First-RC Tag Release Verification Checklist (Pre-Stable Gate)
+
+Static workflow DAG assertions and unit tests (`scripts/tests/test_compat_matrix.py`) run on every PR in [ci.yml](../.github/workflows/ci.yml) (verified in [#653](https://github.com/lmflow-ai/lmflow/pull/653)), but **PR CI alone does not replace a real end-to-end Tag Release verification**. Before cutting the first stable release under this gate (`v0.11.0`), an RC tag release (e.g. `v0.11.0-rc.1`, tracked in [#654](https://github.com/lmflow-ai/lmflow/issues/654)) MUST verify all four end-to-end behaviors live in GitHub Actions:
+
+- [ ] **Pass path — Required Matrix gates publishing**: Confirm `github-release`, PyPI `publish`, and `crates-io` do not start until `compat-matrix` completes with all 4 Milestone 1 Required cells passing (`sdk-consumer:linux-x86_64:rc`, `sdk-consumer:linux-aarch64:rc`, `plugin:lmflow-onnx:linux-x86_64:rc`, `plugin:lmflow-onnx:linux-x86_64:min_released_sdk`).
+- [ ] **Fail path — Any Required job failure blocks all three publish targets**: Confirm in a controlled rehearsal/fault-injected RC run that a failure in any Required job blocks **all three** publish targets (`github-release`, PyPI `publish`, `crates-io`), producing zero partial publications.
+- [ ] **Fail-closed artifact check — Missing Required artifact blocks publishing**: Confirm that if a Required job exits without uploading its entry JSON artifact, `publish-compat-matrix` (`--require-entry`) synthesizes a `fail` entry, fails the gate, and blocks all three publish targets.
+- [ ] **End-to-end SHA-256 identity**: Confirm every archive attached to the published GitHub Release matches the exact `SHA256SUMS.txt` produced by `stage-release` and verified by `compat-matrix`, and that `compat-matrix-<tag>.json` + `compat-matrix-<tag>.md` are attached to the Release.
+
+---
+
 ## References
 
 - [Organization Engineering Governance](https://github.com/lmflow-ai/.github/blob/main/docs/ENGINEERING_GOVERNANCE.md)
@@ -144,3 +155,5 @@ python3 scripts/compat_matrix.py assemble \
 - [#566 — v0.7.0 release gates](https://github.com/lmflow-ai/lmflow/issues/566)
 - [#649 — Runtime & required-feature compatibility enforcement](https://github.com/lmflow-ai/lmflow/issues/649)
 - [#650 — Cross-repository compatibility matrix](https://github.com/lmflow-ai/lmflow/issues/650)
+- [#653 — Blocking pre-publish compatibility gate & strict SemVer 2.0.0](https://github.com/lmflow-ai/lmflow/pull/653)
+- [#654 — First-RC end-to-end Tag Release verification tracker](https://github.com/lmflow-ai/lmflow/issues/654)
