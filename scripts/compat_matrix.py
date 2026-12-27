@@ -1828,10 +1828,21 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Tier | Total | Passed | Failed | Skipped | Excused |",
         "|---|---:|---:|---:|---:|---:|",
     ]
+    active_milestone = int(report.get("gate_policy", {}).get("active_milestone", 1))
+    req_tier_label = (
+        "Required (Milestone 1 + Graduated Official Plugins)"
+        if active_milestone >= 2
+        else "Required (Milestone 1)"
+    )
+    info_tier_label = (
+        "Informational (Post-Stable Ecosystem Sync)"
+        if active_milestone >= 2
+        else "Informational (Milestone 2)"
+    )
     for tier_label, tier_key in (
-        ("Required (Milestone 1)", "required"),
+        (req_tier_label, "required"),
         ("Conditional", "conditional"),
-        ("Informational (Milestone 2)", "informational"),
+        (info_tier_label, "informational"),
     ):
         t = summary[tier_key]
         lines.append(
@@ -1872,11 +1883,18 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"| {note} |"
             )
 
-    render_section(
-        "Required Gates (Milestone 1)",
-        "Blocking release checks: published candidate SDK external consumers and flagship lmflow-onnx against both RC SDK and declared minimum released SDK (no main fallback).",
-        "required",
-    )
+    if active_milestone >= 2:
+        render_section(
+            "Required Gates (Milestone 1 + Graduated Official Plugins)",
+            "Blocking release checks: published candidate SDK external consumers, flagship lmflow-onnx against RC + declared minimum released SDK (no main fallback), and graduated official plugins (lmflow-whisper, lmflow-ncnn, lmflow-llama, lmflow-tts) via production RC CLI.",
+            "required",
+        )
+    else:
+        render_section(
+            "Required Gates (Milestone 1)",
+            "Blocking release checks: published candidate SDK external consumers and flagship lmflow-onnx against both RC SDK and declared minimum released SDK (no main fallback).",
+            "required",
+        )
     render_section(
         "Conditional Gates",
         "Checks enforced whenever the corresponding platform or distribution channel is claimed for the release.",
