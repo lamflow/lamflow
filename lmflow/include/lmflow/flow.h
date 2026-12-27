@@ -30,6 +30,9 @@ extern "C" {
  * lmflow_graph_new 内部亦会校验,不匹配返回 NULL 并置错误。 */
 #define LMFLOW_ABI_VERSION 6u
 uint32_t lmflow_abi_version(void);
+/* Additive host Runtime identity & capability queries (Core ABI v6, v0.10.x+). */
+const char* lmflow_runtime_version(void);
+uint64_t lmflow_host_features(void);
 
 /* ---------- 状态码 ---------- */
 typedef int32_t LMFlowStatus; /* 0 = OK */

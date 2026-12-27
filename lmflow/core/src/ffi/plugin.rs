@@ -7,6 +7,7 @@
 use std::ffi::{c_char, CStr};
 use std::path::Path;
 
+use crate::plugin_compat::{self, HOST_RUNTIME_VERSION};
 use crate::plugin_host::{self, LoadPluginOptions};
 use crate::status::{code, Error};
 
@@ -47,6 +48,24 @@ unsafe fn plugin_path<'a>(path: *const c_char) -> Result<&'a Path, Error> {
         }
         Ok(Path::new(text))
     }
+}
+
+const HOST_RUNTIME_VERSION_CSTR: &CStr = {
+    match CStr::from_bytes_with_nul(concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes()) {
+        Ok(c) => c,
+        Err(_) => panic!("CARGO_PKG_VERSION must not contain NUL bytes"),
+    }
+};
+
+#[no_mangle]
+pub extern "C" fn lmflow_runtime_version() -> *const c_char {
+    let _ = HOST_RUNTIME_VERSION;
+    HOST_RUNTIME_VERSION_CSTR.as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn lmflow_host_features() -> u64 {
+    plugin_compat::host_feature_mask()
 }
 
 #[no_mangle]
@@ -125,5 +144,25 @@ mod tests {
         assert_eq!(rc, code::INVALID_ARG);
         assert_eq!(plugin_abi, 99);
         assert_eq!(core_abi, 99);
+    }
+
+    #[test]
+    fn c_abi_runtime_version_and_host_features_match_core_compat() {
+        let ver = unsafe { CStr::from_ptr(lmflow_runtime_version()) }
+            .to_str()
+            .unwrap();
+        assert_eq!(ver, crate::plugin_compat::HOST_RUNTIME_VERSION);
+        assert_eq!(
+            lmflow_host_features(),
+            crate::plugin_compat::HOST_SUPPORTED_FEATURE_MASK
+        );
+        assert_ne!(
+            lmflow_host_features() & crate::plugin_compat::HOST_FEATURE_KERNEL_HOOKS,
+            0
+        );
+        assert_ne!(
+            lmflow_host_features() & crate::plugin_compat::HOST_FEATURE_GPU_BUFFER_V1,
+            0
+        );
     }
 }

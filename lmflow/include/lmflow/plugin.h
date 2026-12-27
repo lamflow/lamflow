@@ -31,6 +31,20 @@ extern "C" {
 
 #define LMFLOW_KERNEL_PLUGIN_ABI_VERSION 3u
 
+/* Additive host capability feature bits (strictly additive; bit positions are never reused).
+ * Plugins may query lmflow_host_features() or declare required bits via the optional
+ * lmflow_kernel_plugin_required_features() probe checked before registration. */
+#define LMFLOW_HOST_FEATURE_KERNEL_HOOKS         (1ULL << 0)
+#define LMFLOW_HOST_FEATURE_STREAMING_CONTINUE   (1ULL << 1)
+#define LMFLOW_HOST_FEATURE_GPU_BUFFER_V1        (1ULL << 2)
+#define LMFLOW_HOST_FEATURE_STICKY_INPUTS        (1ULL << 3)
+#define LMFLOW_HOST_FEATURE_DEADLINE_BATCHING    (1ULL << 4)
+#define LMFLOW_HOST_FEATURE_LIVE_OPTIONS         (1ULL << 5)
+#define LMFLOW_HOST_FEATURE_GRAPH_RESET          (1ULL << 6)
+#define LMFLOW_HOST_FEATURE_CONDITIONAL_ROUTING  (1ULL << 7)
+#define LMFLOW_HOST_FEATURE_BACK_EDGES           (1ULL << 8)
+#define LMFLOW_HOST_FEATURE_CUSTOM_TYPE_REGISTRY (1ULL << 9)
+
 /* Plugin ABI and core ABI versions are independent. The host calls the plugin's
  * lmflow_kernel_plugin_core_abi_version() export and requires LMFLOW_ABI_VERSION before
  * resolving or calling register. The api->core_abi_version field remains a host-owned marker
@@ -62,6 +76,17 @@ LMFLOW_PLUGIN_EXPORT uint32_t lmflow_kernel_plugin_abi_version(void);
 LMFLOW_PLUGIN_EXPORT uint32_t lmflow_kernel_plugin_core_abi_version(void);
 LMFLOW_PLUGIN_EXPORT LMFlowStatus lmflow_kernel_plugin_register(
     const LMFlowKernelPluginApi* api);
+
+/* Optional additive compatibility probes (Plugin ABI v3, v0.10.x+).
+ * When exported, the loader evaluates them BEFORE resolving or invoking
+ * lmflow_kernel_plugin_register() and rejects incompatible plugins before registration:
+ *   - lmflow_kernel_plugin_min_runtime_version(): NUL-terminated SemVer (e.g. "0.8.0"), or NULL.
+ *   - lmflow_kernel_plugin_required_features(): bitmask of LMFLOW_HOST_FEATURE_* bits.
+ *   - lmflow_kernel_plugin_required_feature_names(): comma-separated canonical feature names, or NULL.
+ * Existing Plugin ABI v3 binaries that omit these exports continue loading unchanged. */
+LMFLOW_PLUGIN_EXPORT const char* lmflow_kernel_plugin_min_runtime_version(void);
+LMFLOW_PLUGIN_EXPORT uint64_t lmflow_kernel_plugin_required_features(void);
+LMFLOW_PLUGIN_EXPORT const char* lmflow_kernel_plugin_required_feature_names(void);
 
 #ifdef __cplusplus
 }

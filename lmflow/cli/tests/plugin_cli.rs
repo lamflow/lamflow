@@ -574,3 +574,515 @@ fn plugin_cli_installs_and_verifies_local_zip_static_bundle() {
     assert!(out.status.success(), "{out:?}");
     let _ = fs::remove_dir_all(&work);
 }
+
+#[cfg(unix)]
+fn compile_c_plugin_with_probes(
+    dir: &Path,
+    lib_name: &str,
+    kernel_name: &str,
+    min_runtime: Option<&str>,
+    required_mask: Option<u64>,
+    required_names: Option<&str>,
+) -> PathBuf {
+    let src_path = dir.join(format!("{lib_name}.c"));
+    let out_path = dir.join(lib_name);
+    let mut extra = String::new();
+    if let Some(ver) = min_runtime {
+        extra.push_str(&format!(
+            "const char* lmflow_kernel_plugin_min_runtime_version(void) {{ return \"{ver}\"; }}\n"
+        ));
+    }
+    if let Some(mask) = required_mask {
+        extra.push_str(&format!(
+            "uint64_t lmflow_kernel_plugin_required_features(void) {{ return {mask}ULL; }}\n"
+        ));
+    }
+    if let Some(names) = required_names {
+        extra.push_str(&format!(
+            "const char* lmflow_kernel_plugin_required_feature_names(void) {{ return \"{names}\"; }}\n"
+        ));
+    }
+    let source = format!(
+        "#include \"lmflow/flow.h\"\n\
+         #include \"lmflow/plugin.h\"\n\
+         static LMFlowStatus process(void *self, LMFlowContext *ctx) {{ (void)self; (void)ctx; return LMFLOW_OK; }}\n\
+         static LMFlowKernelVTable vtable = {{ NULL, NULL, NULL, NULL, process, NULL, NULL, NULL }};\n\
+         uint32_t lmflow_kernel_plugin_abi_version(void) {{ return LMFLOW_KERNEL_PLUGIN_ABI_VERSION; }}\n\
+         uint32_t lmflow_kernel_plugin_core_abi_version(void) {{ return LMFLOW_ABI_VERSION; }}\n\
+         {extra}\
+         LMFlowStatus lmflow_kernel_plugin_register(const LMFlowKernelPluginApi *api) {{\n\
+           if (api == NULL || api->struct_size < sizeof(*api)) return LMFLOW_ERR_ABI;\n\
+           return api->register_kernel(\"{kernel_name}\", &vtable, NULL, LMFLOW_KERNEL_LANGUAGE_C);\n\
+         }}\n"
+    );
+    fs::write(&src_path, source).unwrap();
+    let include = Path::new(env!("CARGO_MANIFEST_DIR")).join("../include");
+    let status = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        .arg("-shared")
+        .arg("-fPIC")
+        .arg("-std=c11")
+        .arg(&src_path)
+        .arg(format!("-I{}", include.display()))
+        .arg("-o")
+        .arg(&out_path)
+        .status()
+        .expect("system C compiler required");
+    assert!(status.success(), "failed compiling test plugin C DSO");
+    out_path
+}
+
+#[test]
+fn plugin_cli_verify_manifest_enforces_runtime_and_required_features() {
+    let work = temp_dir("plugin-manifest-verify");
+    let exe = env!("CARGO_BIN_EXE_lmflow");
+
+    let ok_yaml = work.join("ok-plugin.yaml");
+    fs::write(
+        &ok_yaml,
+        concat!(
+            "schema_version: 1\n",
+            "name: compat-ok\n",
+            "version: 0.9.0\n",
+            "abi:\n",
+            "  core_abi_version: 6\n",
+            "  plugin_abi_version: 3\n",
+            "  min_lmflow_version: \"0.7.0\"\n",
+            "  required_features:\n",
+            "    - kernel_hooks\n",
+            "    - gpu_buffer_v1\n",
+            "  optional_features:\n",
+            "    - future_unimplemented_opt\n",
+        ),
+    )
+    .unwrap();
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "verify",
+            "--manifest",
+            ok_yaml.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(val["ok"], true);
+    assert_eq!(val["report"]["min_lmflow_version"], "0.7.0");
+    assert_eq!(
+        val["report"]["missing_optional_features"],
+        json!(["future_unimplemented_opt"])
+    );
+
+    let newer_yaml = work.join("newer-plugin.yaml");
+    fs::write(
+        &newer_yaml,
+        concat!(
+            "schema_version: 1\n",
+            "name: future-plugin\n",
+            "abi:\n",
+            "  core_abi_version: 6\n",
+            "  plugin_abi_version: 3\n",
+            "  min_lmflow_version: \"99.0.0\"\n",
+        ),
+    )
+    .unwrap();
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "verify",
+            "--manifest",
+            newer_yaml.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "expected failure for min_lmflow_version 99.0.0"
+    );
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(val["ok"], false);
+    assert!(val["error"].as_str().unwrap().contains("99.0.0"));
+
+    let missing_feat_yaml = work.join("missing-feat.yaml");
+    fs::write(
+        &missing_feat_yaml,
+        concat!(
+            "schema_version: 1\n",
+            "name: needs-magic\n",
+            "abi:\n",
+            "  core_abi_version: 6\n",
+            "  plugin_abi_version: 3\n",
+            "  min_lmflow_version: \"0.5.0\"\n",
+            "  required_features:\n",
+            "    - warp_drive_v9\n",
+        ),
+    )
+    .unwrap();
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "verify",
+            "--manifest",
+            missing_feat_yaml.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "expected failure for missing required feature"
+    );
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(val["ok"], false);
+    assert!(val["error"].as_str().unwrap().contains("warp_drive_v9"));
+
+    let legacy_yaml = work.join("legacy.yaml");
+    fs::write(
+        &legacy_yaml,
+        concat!(
+            "schema_version: 1\n",
+            "name: legacy-plugin\n",
+            "abi:\n",
+            "  core_abi_version: 6\n",
+            "  plugin_abi_version: 3\n",
+        ),
+    )
+    .unwrap();
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "verify",
+            "--manifest",
+            legacy_yaml.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(val["report"]["warnings"].as_array().unwrap().len(), 1);
+
+    let _ = fs::remove_dir_all(&work);
+}
+
+#[cfg(unix)]
+#[test]
+fn plugin_cli_install_enforces_manifest_and_binary_runtime_compat_probes() {
+    let work = temp_dir("plugin-cli-compat");
+    let home = work.join("plugin-home");
+    let build_dir = work.join("build");
+    fs::create_dir_all(&build_dir).unwrap();
+    let target = host_target();
+    let lib_ext = if cfg!(target_os = "macos") {
+        "dylib"
+    } else {
+        "so"
+    };
+    let exe = env!("CARGO_BIN_EXE_lmflow");
+
+    let ok_lib = format!("libcompat_ok.{lib_ext}");
+    let ok_dso = compile_c_plugin_with_probes(
+        &build_dir,
+        &ok_lib,
+        "CompatCliKernel",
+        Some("0.5.0"),
+        Some(1u64 << 0),
+        Some("kernel_hooks"),
+    );
+    let ok_bytes = fs::read(&ok_dso).unwrap();
+    let ok_yaml = concat!(
+        "schema_version: 1\n",
+        "name: compat-ok-pkg\n",
+        "version: 1.0.0\n",
+        "abi:\n",
+        "  core_abi_version: 6\n",
+        "  plugin_abi_version: 3\n",
+        "  min_lmflow_version: \"0.5.0\"\n",
+        "  required_features:\n",
+        "    - kernel_hooks\n",
+        "  optional_features:\n",
+        "    - hypothetical_future_opt\n",
+    );
+    let ok_archive = work.join("compat-ok.tar.gz");
+    build_tar_gz_bundle(
+        &ok_archive,
+        "compat-ok-pkg-v1.0.0",
+        &json!({
+            "schema_version": 1,
+            "name": "compat-ok-pkg",
+            "version": "1.0.0",
+            "tag": "v1.0.0",
+            "target": target,
+            "kind": "shared_plugin",
+            "core_abi": 6,
+            "plugin_abi": 3,
+            "entrypoint": ok_lib,
+            "kernels": ["CompatCliKernel"]
+        }),
+        &[(&ok_lib, &ok_bytes), ("plugin.yaml", ok_yaml.as_bytes())],
+    );
+    let out = Command::new(exe)
+        .args(["plugin", "install", ok_archive.to_str().unwrap(), "--json"])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(val["plugin"]["min_lmflow_version"], "0.5.0");
+    assert_eq!(val["plugin"]["required_features"], json!(["kernel_hooks"]));
+
+    let bad_yaml = concat!(
+        "schema_version: 1\n",
+        "name: too-new-pkg\n",
+        "abi:\n",
+        "  core_abi_version: 6\n",
+        "  plugin_abi_version: 3\n",
+        "  min_lmflow_version: \"99.0.0\"\n",
+    );
+    let bad_yaml_archive = work.join("too-new-yaml.tar.gz");
+    build_tar_gz_bundle(
+        &bad_yaml_archive,
+        "too-new-pkg-v1.0.0",
+        &json!({
+            "schema_version": 1,
+            "name": "too-new-pkg",
+            "version": "1.0.0",
+            "tag": "v1.0.0",
+            "target": target,
+            "kind": "shared_plugin",
+            "core_abi": 6,
+            "plugin_abi": 3,
+            "entrypoint": ok_lib,
+            "kernels": ["CompatCliKernel"]
+        }),
+        &[(&ok_lib, &ok_bytes), ("plugin.yaml", bad_yaml.as_bytes())],
+    );
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "install",
+            bad_yaml_archive.to_str().unwrap(),
+            "--json",
+        ])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "bundle with min_lmflow_version 99.0.0 must be rejected"
+    );
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(val["error"].as_str().unwrap().contains("99.0.0"));
+
+    let bad_bin_lib = format!("libcompat_bad_feat.{lib_ext}");
+    let bad_bin_dso = compile_c_plugin_with_probes(
+        &build_dir,
+        &bad_bin_lib,
+        "BadFeatKernel",
+        Some("0.5.0"),
+        Some(1u64 << 61),
+        None,
+    );
+    let bad_bin_bytes = fs::read(&bad_bin_dso).unwrap();
+    let bad_bin_archive = work.join("bad-bin-feat.tar.gz");
+    build_tar_gz_bundle(
+        &bad_bin_archive,
+        "bad-bin-feat-v1.0.0",
+        &json!({
+            "schema_version": 1,
+            "name": "bad-bin-feat",
+            "version": "1.0.0",
+            "tag": "v1.0.0",
+            "target": target,
+            "kind": "shared_plugin",
+            "core_abi": 6,
+            "plugin_abi": 3,
+            "entrypoint": bad_bin_lib,
+            "kernels": ["BadFeatKernel"]
+        }),
+        &[(&bad_bin_lib, &bad_bin_bytes)],
+    );
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "install",
+            bad_bin_archive.to_str().unwrap(),
+            "--json",
+        ])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "DSO requiring unknown bit 61 must fail install probe"
+    );
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(val["error"]
+        .as_str()
+        .unwrap()
+        .contains("unknown_feature_bit_61"));
+
+    let bad_dir = work.join("bad-kernel-dir");
+    fs::create_dir_all(&bad_dir).unwrap();
+    fs::copy(&bad_bin_dso, bad_dir.join(&bad_bin_lib)).unwrap();
+    let out = Command::new(exe)
+        .args(["kernels", "--json"])
+        .env("LMFLOW_PLUGIN_HOME", work.join("empty-home"))
+        .env("LMFLOW_KERNEL_PATH", &bad_dir)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "direct LMFLOW_KERNEL_PATH load must reject bad DSO"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("unknown_feature_bit_61"), "stderr={stderr}");
+
+    // Case E: Catalog release metadata (plugins.json) rejects incompatible min_lmflow_version
+    // and unavailable required_features BEFORE downloading any archive.
+    let catalog_path = work.join("compat-catalog.json");
+    fs::write(
+        &catalog_path,
+        serde_json::to_vec_pretty(&json!({
+            "schema_version": 1,
+            "core_abi": 6,
+            "plugin_abi": 3,
+            "plugins": [
+                {
+                    "name": "future-runtime-cat",
+                    "repo": "lmflow-ai/future-runtime-cat",
+                    "latest": "v1.0.0",
+                    "releases": {
+                        "v1.0.0": {
+                            "core_abi": 6,
+                            "plugin_abi": 3,
+                            "min_lmflow_version": "99.0.0",
+                            "targets": {
+                                &target: {
+                                    "kind": "shared_plugin",
+                                    "url": "http://127.0.0.1:1/never-fetched.tar.gz",
+                                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "missing-feat-cat",
+                    "repo": "lmflow-ai/missing-feat-cat",
+                    "latest": "v1.0.0",
+                    "releases": {
+                        "v1.0.0": {
+                            "core_abi": 6,
+                            "plugin_abi": 3,
+                            "min_lmflow_version": "0.5.0",
+                            "required_features": ["nonexistent_catalog_feature"],
+                            "targets": {
+                                &target: {
+                                    "kind": "shared_plugin",
+                                    "url": "http://127.0.0.1:1/never-fetched.tar.gz",
+                                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "install",
+            "future-runtime-cat",
+            "--registry",
+            catalog_path.to_str().unwrap(),
+            "--json",
+        ])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(val["error"].as_str().unwrap().contains("99.0.0"));
+
+    let out = Command::new(exe)
+        .args([
+            "plugin",
+            "install",
+            "missing-feat-cat",
+            "--registry",
+            catalog_path.to_str().unwrap(),
+            "--json",
+        ])
+        .env("LMFLOW_PLUGIN_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(val["error"]
+        .as_str()
+        .unwrap()
+        .contains("nonexistent_catalog_feature"));
+
+    // Case F: Real C++17 plugin built with LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT_EX loads
+    // end-to-end into the real `lmflow` CLI binary and registers its kernel.
+    let cxx = std::env::var_os("CXX").unwrap_or_else(|| "c++".into());
+    if Command::new(&cxx).arg("--version").output().is_ok() {
+        let cpp_dir = work.join("cpp-compat-plugin");
+        fs::create_dir_all(&cpp_dir).unwrap();
+        let cpp_src = cpp_dir.join("cpp_compat.cc");
+        let cpp_so = cpp_dir.join(format!("libcpp_compat.{lib_ext}"));
+        fs::write(
+            &cpp_src,
+            concat!(
+                "#include \"lmflow/plugin.hpp\"\n",
+                "class CppCompatCliKernel : public lmflow::Kernel {\n",
+                " public:\n",
+                "  lmflow::Status Process(lmflow::Context&) override { return lmflow::Status::Ok(); }\n",
+                "};\n",
+                "LMFLOW_REGISTER_KERNEL(CppCompatCliKernel);\n",
+                "LMFLOW_DEFINE_KERNEL_PLUGIN_COMPAT_EX(\"0.8.0\", LMFLOW_HOST_FEATURE_KERNEL_HOOKS | LMFLOW_HOST_FEATURE_GPU_BUFFER_V1, \"kernel_hooks,gpu_buffer_v1\");\n",
+            ),
+        )
+        .unwrap();
+        let include = Path::new(env!("CARGO_MANIFEST_DIR")).join("../include");
+        let mut cmd = Command::new(&cxx);
+        cmd.arg("-shared")
+            .arg("-fPIC")
+            .arg("-std=c++17")
+            .arg(&cpp_src)
+            .arg(format!("-I{}", include.display()))
+            .arg("-o")
+            .arg(&cpp_so);
+        if cfg!(target_os = "macos") {
+            cmd.args(["-undefined", "dynamic_lookup"]);
+        }
+        assert!(
+            cmd.status().unwrap().success(),
+            "C++17 compat plugin compile failed"
+        );
+        let out = Command::new(exe)
+            .args(["kernels", "--json"])
+            .env("LMFLOW_PLUGIN_HOME", work.join("empty-home"))
+            .env("LMFLOW_KERNEL_PATH", &cpp_dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(
+            val["kernels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|k| k["name"] == "CppCompatCliKernel"),
+            "kernels={val}"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&work);
+}
