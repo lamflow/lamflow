@@ -210,25 +210,76 @@ struct InstalledPlugin {
     install_dir: String,
 }
 
-/// Returns host-compatible shared-plugin library paths from `$LMFLOW_PLUGIN_HOME/installed.json`.
-///
-/// Purely local: if the store or `installed.json` does not exist, returns an empty list without
-/// creating directories or performing network access.
-pub fn installed_shared_plugin_paths() -> Result<Vec<PathBuf>, String> {
-    let Ok(home) = plugin_home() else {
-        return Ok(Vec::new());
-    };
-    let path = manifest_path(&home);
+fn check_installed_plugin_runtime_compat(
+    entry: &InstalledPlugin,
+    host_ver: &str,
+    host_mask: u64,
+) -> Result<(), String> {
+    if entry.core_abi != lmflow::ffi::ABI_VERSION {
+        return Err(format!(
+            "installed plugin `{}` targets core ABI {} but this lmflow runtime uses core ABI {}; run `lmflow plugin verify {}` or `lmflow plugin remove {}`",
+            entry.name,
+            entry.core_abi,
+            lmflow::ffi::ABI_VERSION,
+            entry.name,
+            entry.name
+        ));
+    }
+    if entry.plugin_abi != plugin::PLUGIN_ABI_VERSION {
+        return Err(format!(
+            "installed plugin `{}` targets plugin ABI {} but this lmflow runtime requires plugin ABI {}; run `lmflow plugin verify {}` or `lmflow plugin remove {}`",
+            entry.name,
+            entry.plugin_abi,
+            plugin::PLUGIN_ABI_VERSION,
+            entry.name,
+            entry.name
+        ));
+    }
+    let subject = format!("installed plugin `{}`", entry.name);
+    if let Some(min_ver) = entry.min_lmflow_version.as_deref() {
+        lmflow::plugin_compat::check_min_runtime_version(&subject, min_ver, host_ver).map_err(
+            |err| {
+                format!(
+                    "{err}; run `lmflow plugin verify {}` or `lmflow plugin remove {}`",
+                    entry.name, entry.name
+                )
+            },
+        )?;
+    }
+    if !entry.required_features.is_empty() {
+        lmflow::plugin_compat::check_required_feature_names(
+            &subject,
+            &entry.required_features,
+            host_mask,
+            host_ver,
+        )
+        .map_err(|err| {
+            format!(
+                "{err}; run `lmflow plugin verify {}` or `lmflow plugin remove {}`",
+                entry.name, entry.name
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn collect_installed_shared_plugin_paths(
+    home: &Path,
+    current_target: &str,
+    host_ver: &str,
+    host_mask: u64,
+) -> Result<Vec<PathBuf>, String> {
+    let path = manifest_path(home);
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let store = load_store(&home)?;
-    let current_target = host_target();
+    let store = load_store(home)?;
     let mut results = Vec::new();
     for entry in store.plugins.values() {
         if entry.kind != "shared_plugin" || entry.target != current_target {
             continue;
         }
+        check_installed_plugin_runtime_compat(entry, host_ver, host_mask)?;
         let Some(entrypoint) = &entry.entrypoint else {
             return Err(format!(
                 "installed plugin `{}` is missing an entrypoint in {}; run `lmflow plugin remove {}` or reinstall",
@@ -253,6 +304,24 @@ pub fn installed_shared_plugin_paths() -> Result<Vec<PathBuf>, String> {
         results.push(lib_path);
     }
     Ok(results)
+}
+
+/// Returns host-compatible shared-plugin library paths from `$LMFLOW_PLUGIN_HOME/installed.json`.
+///
+/// Purely local: if the store or `installed.json` does not exist, returns an empty list without
+/// creating directories or performing network access. Enforces declared ABI version,
+/// `min_lmflow_version`, and `required_features` from `installed.json` before `dlopen`.
+pub fn installed_shared_plugin_paths() -> Result<Vec<PathBuf>, String> {
+    let Ok(home) = plugin_home() else {
+        return Ok(Vec::new());
+    };
+    let current_target = host_target();
+    collect_installed_shared_plugin_paths(
+        &home,
+        &current_target,
+        lmflow::host_runtime_version(),
+        lmflow::host_feature_mask(),
+    )
 }
 
 fn load_store(home: &Path) -> Result<InstalledStore, String> {
@@ -849,6 +918,47 @@ fn validate_bundle(bundle_dir: &Path) -> Result<BundleManifest, String> {
     Ok(manifest)
 }
 
+fn merge_catalog_compat_constraints(
+    manifest: &mut BundleManifest,
+    catalog_min_ver: Option<&str>,
+    catalog_required_features: &[String],
+    catalog_optional_features: &[String],
+) -> Result<(), String> {
+    if let Some(cat_min) = catalog_min_ver {
+        if let Some(bundle_min) = manifest.min_lmflow_version.as_deref() {
+            let a = lmflow::plugin_compat::parse_semver(bundle_min)?;
+            let b = lmflow::plugin_compat::parse_semver(cat_min)?;
+            if a != b {
+                return Err(format!(
+                    "plugin `{}` declares conflicting min_lmflow_version between bundle (`{bundle_min}`) and catalog (`{cat_min}`)",
+                    manifest.name
+                ));
+            }
+        } else {
+            manifest.min_lmflow_version = Some(cat_min.to_string());
+        }
+    }
+    for feat in catalog_required_features {
+        if !manifest
+            .required_features
+            .iter()
+            .any(|existing| existing == feat)
+        {
+            manifest.required_features.push(feat.clone());
+        }
+    }
+    for feat in catalog_optional_features {
+        if !manifest
+            .optional_features
+            .iter()
+            .any(|existing| existing == feat)
+        {
+            manifest.optional_features.push(feat.clone());
+        }
+    }
+    Ok(())
+}
+
 fn probe_plugin_abi_isolated(entrypoint: &Path) -> Result<(), String> {
     let exe = env::current_exe()
         .map_err(|error| format!("cannot locate lmflow executable for ABI probe: {error}"))?;
@@ -910,6 +1020,9 @@ struct ResolvedInstallSource {
     source_label: String,
     expected_name: Option<String>,
     expected_tag: Option<String>,
+    catalog_min_lmflow_version: Option<String>,
+    catalog_required_features: Vec<String>,
+    catalog_optional_features: Vec<String>,
 }
 
 fn resolve_github_spec(spec: &str, target: &str) -> Result<ResolvedInstallSource, String> {
@@ -956,6 +1069,9 @@ fn resolve_github_spec(spec: &str, target: &str) -> Result<ResolvedInstallSource
                 source_label: format!("github:{owner}/{repo}@{tag}"),
                 expected_name: Some(repo.to_string()),
                 expected_tag: Some(tag.to_string()),
+                catalog_min_lmflow_version: None,
+                catalog_required_features: Vec::new(),
+                catalog_optional_features: Vec::new(),
             });
         }
     }
@@ -1013,6 +1129,9 @@ fn resolve_install_spec(
             source_label: format!("file:{}", canonical.display()),
             expected_name: None,
             expected_tag: None,
+            catalog_min_lmflow_version: None,
+            catalog_required_features: Vec::new(),
+            catalog_optional_features: Vec::new(),
         });
     }
 
@@ -1096,6 +1215,9 @@ fn resolve_install_spec(
             source_label: format!("registry:{name}@{tag}"),
             expected_name: Some(plugin.name.clone()),
             expected_tag: Some(tag.to_string()),
+            catalog_min_lmflow_version: release.min_lmflow_version.clone(),
+            catalog_required_features: release.required_features.clone(),
+            catalog_optional_features: release.optional_features.clone(),
         });
     }
 
@@ -1230,9 +1352,8 @@ fn cmd_search(args: &[String]) -> ExitCode {
         let items: Vec<Value> = matches
             .iter()
             .map(|p| {
-                let targets: Vec<String> = p
-                    .releases
-                    .get(&p.latest)
+                let latest_rel = p.releases.get(&p.latest);
+                let targets: Vec<String> = latest_rel
                     .map(|rel| rel.targets.keys().cloned().collect())
                     .unwrap_or_default();
                 let host_supported = targets.iter().any(|t| t == &current_target);
@@ -1243,6 +1364,10 @@ fn cmd_search(args: &[String]) -> ExitCode {
                     "description": p.description,
                     "license": p.license,
                     "kernels": p.kernels,
+                    "min_lmflow_version": latest_rel.and_then(|rel| rel.min_lmflow_version.clone()),
+                    "required_features": latest_rel
+                        .map(|rel| rel.required_features.clone())
+                        .unwrap_or_default(),
                     "targets": targets,
                     "host_supported": host_supported,
                 })
@@ -1425,7 +1550,13 @@ fn perform_install(
 
     let extract_dir = staging.path.join("extracted");
     let bundle_root = extract_archive(&archive_file, &resolved.archive_url, &extract_dir)?;
-    let manifest = validate_bundle(&bundle_root)?;
+    let mut manifest = validate_bundle(&bundle_root)?;
+    merge_catalog_compat_constraints(
+        &mut manifest,
+        resolved.catalog_min_lmflow_version.as_deref(),
+        &resolved.catalog_required_features,
+        &resolved.catalog_optional_features,
+    )?;
 
     if let Some(expected_name) = &resolved.expected_name {
         if manifest.name != *expected_name {
@@ -1880,22 +2011,11 @@ fn verify_installed_entry(
             dir.display()
         ));
     }
-    let subject = format!("installed plugin `{}`", entry.name);
-    if let Some(min_ver) = entry.min_lmflow_version.as_deref() {
-        lmflow::plugin_compat::check_min_runtime_version(
-            &subject,
-            min_ver,
-            lmflow::host_runtime_version(),
-        )?;
-    }
-    if !entry.required_features.is_empty() {
-        lmflow::plugin_compat::check_required_feature_names(
-            &subject,
-            &entry.required_features,
-            lmflow::host_feature_mask(),
-            lmflow::host_runtime_version(),
-        )?;
-    }
+    check_installed_plugin_runtime_compat(
+        entry,
+        lmflow::host_runtime_version(),
+        lmflow::host_feature_mask(),
+    )?;
     let manifest = validate_bundle(dir)?;
     if manifest.name != entry.name {
         return Err(format!(
@@ -2025,5 +2145,162 @@ mod tests {
         assert!(err.contains("rejected") || err.contains("unsafe"), "{err}");
         assert!(!dir.join("evil.txt").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn installed_shared_plugin_paths_enforces_abi_runtime_and_features_before_dlopen() {
+        let nonce = STAGING_NONCE.fetch_add(1, Ordering::Relaxed);
+        let home = env::temp_dir().join(format!(
+            "lmflow-installed-compat-test-{}-{nonce}",
+            std::process::id()
+        ));
+        let plugin_dir = home.join("demo-plugin/v0.1.0");
+        fs::create_dir_all(&plugin_dir).unwrap();
+        let fake_so = plugin_dir.join("libdemo.so");
+        fs::write(&fake_so, b"not-an-elf").unwrap();
+
+        let make_entry =
+            |core_abi, plugin_abi, min_ver: Option<&str>, req_feats: Vec<String>| InstalledPlugin {
+                name: "demo-plugin".into(),
+                version: "0.1.0".into(),
+                tag: "v0.1.0".into(),
+                target: "linux-x86_64".into(),
+                kind: "shared_plugin".into(),
+                core_abi,
+                plugin_abi,
+                min_lmflow_version: min_ver.map(str::to_string),
+                required_features: req_feats,
+                optional_features: Vec::new(),
+                entrypoint: Some("libdemo.so".into()),
+                kernels: vec!["DemoKernel".into()],
+                source: "registry:demo-plugin@v0.1.0".into(),
+                sha256: "a".repeat(64),
+                install_dir: "demo-plugin/v0.1.0".into(),
+            };
+
+        // 1. Compatible entry passes discovery.
+        let mut store = InstalledStore::default();
+        store.plugins.insert(
+            "demo-plugin".into(),
+            make_entry(
+                lmflow::ffi::ABI_VERSION,
+                plugin::PLUGIN_ABI_VERSION,
+                Some("0.9.0"),
+                vec!["gpu_buffer_v1".into()],
+            ),
+        );
+        save_store_atomic(&home, &store).unwrap();
+        let paths = collect_installed_shared_plugin_paths(
+            &home,
+            "linux-x86_64",
+            "0.11.0-rc.1",
+            lmflow::host_feature_mask(),
+        )
+        .unwrap();
+        assert_eq!(paths, vec![fake_so.clone()]);
+
+        // 2. Newer min_lmflow_version fails closed before dlopen.
+        store.plugins.insert(
+            "demo-plugin".into(),
+            make_entry(
+                lmflow::ffi::ABI_VERSION,
+                plugin::PLUGIN_ABI_VERSION,
+                Some("0.12.0"),
+                Vec::new(),
+            ),
+        );
+        save_store_atomic(&home, &store).unwrap();
+        let err = collect_installed_shared_plugin_paths(
+            &home,
+            "linux-x86_64",
+            "0.11.0-rc.1",
+            lmflow::host_feature_mask(),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("requires minimum LMFlow Runtime 0.12.0"),
+            "{err}"
+        );
+
+        // 3. Unknown / missing required feature fails closed before dlopen.
+        store.plugins.insert(
+            "demo-plugin".into(),
+            make_entry(
+                lmflow::ffi::ABI_VERSION,
+                plugin::PLUGIN_ABI_VERSION,
+                Some("0.9.0"),
+                vec!["quantum_tensor_v9".into()],
+            ),
+        );
+        save_store_atomic(&home, &store).unwrap();
+        let err = collect_installed_shared_plugin_paths(
+            &home,
+            "linux-x86_64",
+            "0.11.0-rc.1",
+            lmflow::host_feature_mask(),
+        )
+        .unwrap_err();
+        assert!(err.contains("quantum_tensor_v9"), "{err}");
+
+        // 4. Core ABI mismatch fails closed before dlopen.
+        store.plugins.insert(
+            "demo-plugin".into(),
+            make_entry(
+                lmflow::ffi::ABI_VERSION + 1,
+                plugin::PLUGIN_ABI_VERSION,
+                None,
+                Vec::new(),
+            ),
+        );
+        save_store_atomic(&home, &store).unwrap();
+        let err = collect_installed_shared_plugin_paths(
+            &home,
+            "linux-x86_64",
+            "0.11.0-rc.1",
+            lmflow::host_feature_mask(),
+        )
+        .unwrap_err();
+        assert!(err.contains("targets core ABI"), "{err}");
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn merge_catalog_compat_constraints_preserves_legacy_and_rejects_conflicts() {
+        let mut legacy_bundle = BundleManifest {
+            schema_version: STORE_SCHEMA_VERSION,
+            name: "lmflow-tts".into(),
+            version: "0.1.2".into(),
+            tag: "v0.1.2".into(),
+            target: "linux-x86_64".into(),
+            kind: "shared_plugin".into(),
+            core_abi: lmflow::ffi::ABI_VERSION,
+            plugin_abi: plugin::PLUGIN_ABI_VERSION,
+            min_lmflow_version: None,
+            required_features: Vec::new(),
+            optional_features: Vec::new(),
+            entrypoint: Some("liblmflow_tts.so".into()),
+            kernels: vec!["TtsSynthesize".into()],
+            description: String::new(),
+            license: String::new(),
+        };
+        merge_catalog_compat_constraints(
+            &mut legacy_bundle,
+            Some("0.9.0"),
+            &["gpu_buffer".into()],
+            &["live_options".into()],
+        )
+        .unwrap();
+        assert_eq!(legacy_bundle.min_lmflow_version.as_deref(), Some("0.9.0"));
+        assert_eq!(legacy_bundle.required_features, vec!["gpu_buffer"]);
+        assert_eq!(legacy_bundle.optional_features, vec!["live_options"]);
+
+        // Same version from catalog + bundle succeeds.
+        merge_catalog_compat_constraints(&mut legacy_bundle, Some("0.9.0"), &[], &[]).unwrap();
+
+        // Conflicting version between bundle and catalog fails closed.
+        let err = merge_catalog_compat_constraints(&mut legacy_bundle, Some("0.10.0"), &[], &[])
+            .unwrap_err();
+        assert!(err.contains("conflicting min_lmflow_version"), "{err}");
     }
 }

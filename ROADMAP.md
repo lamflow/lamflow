@@ -1,6 +1,6 @@
 # LMFlow Roadmap
 
-This roadmap defines where **lm-flow** is headed from `v0.5.0` through `v0.11.x` (ahead of `v1.0.0`), which architectural boundaries stay fixed, how platforms and backends are tiered, and where external contributors can make the highest impact.
+This roadmap defines where **lm-flow** is headed from `v0.5.0` through `v1.0.0`, which architectural boundaries stay fixed, how platforms and backends are tiered, and where external contributors can make the highest impact.
 
 ## Product Thesis
 
@@ -18,7 +18,7 @@ The project focuses on a dual-track wedge:
 
 ## Architectural Guardrails
 
-- **Core ABI v6 & Plugin ABI v3 stability (`0.5.x` – `0.11.x`):** Core ABI v6 and Plugin ABI v3 remain strictly backwards-compatible (additive-only extensions via versioned C API additions and `LMFlowKernelPluginApi.struct_size`). Plugins compiled against `v0.5–v0.8` continue loading without recompilation; any breaking ABI cleanup (if ever required) is deferred to `v1.0.0`.
+- **Core ABI v6 & Plugin ABI v3 stability (`0.5.x` – `0.14.x`):** Core ABI v6 and Plugin ABI v3 remain strictly backwards-compatible (additive-only extensions via versioned C API additions and `LMFlowKernelPluginApi.struct_size`). Plugins compiled against `v0.5–v0.10` continue loading without recompilation; any breaking ABI cleanup (if ever required) is deferred to `v1.0.0`.
 - **Lean core & zero-async CLI:** `lmflow-core` takes no network/HTTP dependencies. `lmflow-cli` stays free of async runtimes (`tokio`/`axum`): live `--ui` uses `std::net::TcpListener` with a single embedded zero-CDN page (strictly read-only by default; any future live control requires explicit opt-in), and `lmflow plugin` uses minimal synchronous pure-Rust crates exclusively inside `lmflow-cli`.
 - **Thin core, out-of-tree heavy plugins:** The main repository keeps the pure-Rust core, C/C++ SDK headers, Python bindings, CLI, minimal zero-dependency plugins (`plugins/`), FFmpeg plugins, and GPU/OpenCV adapters. Heavy ML runtimes (`lmflow-onnx`, `lmflow-ncnn`, `lmflow-whisper`, `lmflow-llama`, `lmflow-tts`) live **out-of-tree** as Plugin ABI v3 shared/static libraries so contributors never need to compile the full monorepo to build or ship kernels.
 - **Plugin authoring as the primary contributor runway:** Writing an out-of-tree kernel plugin with `KernelRunner` tests and the `lmflow-dev` skill is the fastest, lowest-friction way to contribute to LMFlow.
@@ -39,11 +39,19 @@ To maintain high reliability with a lean core team and give contributors clear o
 
 ---
 
-## Active Pre-`v1.0.0` Track
+## Active 5-Phase Track to `v1.0.0`
 
-Live progress is tracked in [GitHub Milestones](https://github.com/lmflow-ai/lmflow/milestones).
+Live progress is tracked in [GitHub Milestones](https://github.com/lmflow-ai/lmflow/milestones) and governed by [`lmflow-ai/.github/docs/ENGINEERING_GOVERNANCE.md`](https://github.com/lmflow-ai/.github/blob/main/docs/ENGINEERING_GOVERNANCE.md).
 
-- **Production qualification & hardware soak gate** ([#534](https://github.com/lmflow-ai/lmflow/issues/534)): physical 4-GPU qualification, YAML/FFmpeg malformed fuzz corpora, calibrated benchmark gating, and required ASan/Miri + TSan gates are in place ([`docs/qualification-report.md`](docs/qualification-report.md)); remaining pre-`v1.0.0` hardware items cover physical Apple/HarmonyOS camera soak and native audio/video capture soak across V4L2/CoreAudio/WASAPI/AVFoundation.
+| Phase | Target Version | Milestone | Focus & Exit Criteria |
+|---|---|---|---|
+| **Phase 1** *(Current)* | `v0.11.x` | [Milestone #9 — Stability & Release Governance](https://github.com/lmflow-ai/lmflow/milestone/9) | Pre-publish Required compatibility gate (`stage-release -> compat-matrix -> publish`, [#650](https://github.com/lmflow-ai/lmflow/issues/650)), live RC pass/failure/missing-artifact drills ([#654](https://github.com/lmflow-ai/lmflow/issues/654)), SLSA Build Provenance attestations, strict SemVer 2.0.0 & end-to-end plugin compatibility enforcement ([#649](https://github.com/lmflow-ai/lmflow/issues/649)), and automated per-release qualification reports (`release-qualification-<tag>.md`). |
+| **Phase 2** | `v0.12.0` | [Milestone #10 — Plugin Ecosystem](https://github.com/lmflow-ai/lmflow/milestone/10) | Graduate official plugins (`lmflow-ncnn`, `lmflow-whisper`, `lmflow-llama`, `lmflow-tts`) to Required release checks after two consecutive clean releases, adopt optional C ABI compatibility probes across official plugins & `lmflow-plugin-template`, and add `lmflow plugin` upgrade/rollback/doctor ergonomics. |
+| **Phase 3** | `v0.13.0` | [Milestone #11 — Runtime Production Ready](https://github.com/lmflow-ai/lmflow/milestone/11) | Close physical Apple/HarmonyOS camera soak and native audio/video capture soak across V4L2/CoreAudio/WASAPI/AVFoundation ([#534](https://github.com/lmflow-ai/lmflow/issues/534)), strengthen backpressure/recovery stress certification, and unify production telemetry. |
+| **Phase 4** | `v0.14.0` | [Milestone #12 — Studio & Runtime Deep Integration](https://github.com/lmflow-ai/lmflow/milestone/12) | Formalize `lmflow studio` local companion protocol negotiation & capability discovery so [LMFlow Studio](https://github.com/lmflow-ai/studio) shares declarative YAML graphs, kernel discovery, and trace diagnostics seamlessly between Browser WASM and native CLI runtimes. |
+| **Phase 5** | `v1.0.0` | [Milestone #13 — Ecosystem & Long-Term Compatibility](https://github.com/lmflow-ai/lmflow/milestone/13) | Lock LTS ABI & support-tier commitments, finalize deprecation/migration policy, complete ecosystem plugin certification, and ship `v1.0.0` General Availability. |
+
+- **Production qualification & hardware soak gate** ([#534](https://github.com/lmflow-ai/lmflow/issues/534)): physical 4-GPU qualification, YAML/FFmpeg malformed fuzz corpora, calibrated benchmark gating, and required ASan/Miri + TSan gates are in place ([`docs/qualification-report.md`](docs/qualification-report.md)); remaining hardware soak items are scheduled under Phase 3 (`v0.13.0`).
 
 ---
 
@@ -65,5 +73,5 @@ To stay fast, deterministic, and maintainable, LMFlow explicitly avoids:
 
 - **Distributed / multi-process cluster orchestration** — LMFlow is a single-process, multi-threaded embedded dataflow engine (see [`docs/design.md`](docs/design.md)).
 - **Bundling heavy ML runtimes into the core repository** — inference backends belong in out-of-tree plugins speaking Plugin ABI v3.
-- **Breaking Core ABI v6 during `0.5.x` – `0.11.x`** — binary stability is a prerequisite for a healthy external plugin ecosystem.
+- **Breaking Core ABI v6 during `0.5.x` – `0.14.x`** — binary stability is a prerequisite for a healthy external plugin ecosystem.
 - **Pulling async runtimes (`tokio`/`axum`) or implicit network calls on `lmflow run` into the CLI** — runtime execution stays deterministic, lean, and offline-safe.

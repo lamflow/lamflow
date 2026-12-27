@@ -21,6 +21,7 @@
         "v0.9.0": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.5.1",
           "targets": {
             "linux-aarch64": {
               "kind": "shared_plugin",
@@ -51,6 +52,7 @@
         "v0.8.0": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.5.1",
           "targets": {
             "linux-aarch64": {
               "kind": "shared_plugin",
@@ -81,6 +83,7 @@
         "v0.7.1": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.5.1",
           "targets": {
             "linux-aarch64": {
               "kind": "shared_plugin",
@@ -111,6 +114,7 @@
         "v0.7.0": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.5.1",
           "targets": {
             "linux-x86_64": {
               "kind": "shared_plugin",
@@ -129,6 +133,7 @@
         "v0.6.0": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.5.1",
           "targets": {
             "linux-x86_64": {
               "kind": "shared_plugin",
@@ -161,6 +166,7 @@
         "v0.2.1": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.7.0",
           "targets": {
             "android-arm64": {
               "kind": "static_lib",
@@ -197,6 +203,7 @@
         "v0.2.0": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.7.0",
           "targets": {
             "android-arm64": {
               "kind": "static_lib",
@@ -221,6 +228,7 @@
         "v0.1.0": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.7.0",
           "targets": {
             "linux-x86_64": {
               "kind": "shared_plugin",
@@ -260,6 +268,7 @@
         "v0.7.2": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.7.0",
           "targets": {
             "linux-aarch64": {
               "kind": "shared_plugin",
@@ -290,6 +299,7 @@
         "v0.7.1": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.7.0",
           "targets": {
             "linux-x86_64": {
               "kind": "shared_plugin",
@@ -308,6 +318,7 @@
         "v0.7.0": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.7.0",
           "targets": {
             "linux-x86_64": {
               "kind": "shared_plugin",
@@ -341,6 +352,7 @@
         "v0.2.2": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.7.0",
           "targets": {
             "android-arm64": {
               "kind": "static_lib",
@@ -377,6 +389,7 @@
         "v0.2.1": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.7.0",
           "targets": {
             "android-arm64": {
               "kind": "static_lib",
@@ -413,6 +426,7 @@
         "v0.2.0": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.7.0",
           "targets": {
             "android-arm64": {
               "kind": "static_lib",
@@ -437,6 +451,7 @@
         "v0.1.0": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.7.0",
           "targets": {
             "linux-x86_64": {
               "kind": "shared_plugin",
@@ -475,6 +490,7 @@
         "v0.1.2": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.9.0",
           "targets": {
             "linux-aarch64": {
               "kind": "shared_plugin",
@@ -505,6 +521,7 @@
         "v0.1.1": {
           "core_abi": 6,
           "plugin_abi": 3,
+          "min_lmflow_version": "0.9.0",
           "targets": {
             "linux-aarch64": {
               "kind": "shared_plugin",

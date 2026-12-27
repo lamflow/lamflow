@@ -347,6 +347,9 @@ jobs:
           )
           if [ "$SDK_SOURCE" = "artifact" ]; then
             ARGS+=(--checksums "staged-checksums/SHA256SUMS.txt")
+            if [ -f "staged-checksums/ASSET_SIZES.json" ]; then
+              ARGS+=(--asset-sizes "staged-checksums/ASSET_SIZES.json")
+            fi
           fi
           python3 "${ARGS[@]}"
       - name: Verify homebrew-tap formula generation & alignment
@@ -367,6 +370,9 @@ jobs:
           )
           if [ "$SDK_SOURCE" = "artifact" ]; then
             ARGS+=(--checksums "staged-checksums/SHA256SUMS.txt")
+            if [ -f "staged-checksums/ASSET_SIZES.json" ]; then
+              ARGS+=(--asset-sizes "staged-checksums/ASSET_SIZES.json")
+            fi
           fi
           python3 "${ARGS[@]}"
       - uses: actions/upload-artifact@v7
