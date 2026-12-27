@@ -11,22 +11,25 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import hashlib
+import http.client
 import json
 import os
 import platform
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import wave
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 SCHEMA_VERSION = 1
 DEFAULT_CORE_ABI = 6
@@ -299,36 +302,203 @@ def github_headers() -> dict[str, str]:
     return headers
 
 
-def download_url(url: str, dest: Path, *, expected_sha256: str | None = None) -> tuple[str, int]:
+_T = TypeVar("_T")
+RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+DEFAULT_HTTP_RETRIES = 4
+DEFAULT_HTTP_BACKOFF_S = 2.0
+DEFAULT_HTTP_MAX_BACKOFF_S = 20.0
+
+
+def _is_retryable_network_error(exc: BaseException) -> bool:
+    """Return True only for transient transport/server failures worth retrying."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in RETRYABLE_HTTP_STATUSES
+    return isinstance(
+        exc,
+        (
+            http.client.HTTPException,
+            urllib.error.URLError,
+            TimeoutError,
+            socket.timeout,
+            ConnectionError,
+            OSError,
+        ),
+    )
+
+
+def _retry_network_call(
+    op_name: str,
+    fn: Callable[[], _T],
+    *,
+    retries: int = DEFAULT_HTTP_RETRIES,
+    backoff_s: float = DEFAULT_HTTP_BACKOFF_S,
+    max_backoff_s: float = DEFAULT_HTTP_MAX_BACKOFF_S,
+) -> _T:
+    attempts = max(1, int(retries))
+    for attempt in range(1, attempts + 1):
+        try:
+            return fn()
+        except Exception as exc:
+            if attempt >= attempts or not _is_retryable_network_error(exc):
+                raise
+            delay = min(max_backoff_s, backoff_s * (2 ** (attempt - 1)))
+            print(
+                f"[compat-matrix] transient error during {op_name} "
+                f"(attempt {attempt}/{attempts}): {exc}; retrying in {delay:.1f}s",
+                file=sys.stderr,
+                flush=True,
+            )
+            if delay > 0:
+                time.sleep(delay)
+    raise AssertionError("unreachable")
+
+
+def download_url(
+    url: str,
+    dest: Path,
+    *,
+    expected_sha256: str | None = None,
+    retries: int = DEFAULT_HTTP_RETRIES,
+    backoff_s: float = DEFAULT_HTTP_BACKOFF_S,
+) -> tuple[str, int]:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers=github_headers())
-    with urllib.request.urlopen(req, timeout=180) as resp, dest.open("wb") as out:
-        shutil.copyfileobj(resp, out)
-    digest, size = sha256_file(dest)
-    if expected_sha256 and digest != expected_sha256.lower():
-        raise RuntimeError(
-            f"SHA-256 mismatch for {dest.name}: expected {expected_sha256.lower()}, got {digest}"
-        )
-    return digest, size
+    tmp_dest = dest.with_name(f"{dest.name}.part")
+
+    def _download_once() -> tuple[str, int]:
+        try:
+            req = urllib.request.Request(url, headers=github_headers())
+            with urllib.request.urlopen(req, timeout=180) as resp, tmp_dest.open("wb") as out:
+                shutil.copyfileobj(resp, out)
+            digest, size = sha256_file(tmp_dest)
+            if expected_sha256 and digest != expected_sha256.lower():
+                raise RuntimeError(
+                    f"SHA-256 mismatch for {dest.name}: expected {expected_sha256.lower()}, got {digest}"
+                )
+            os.replace(tmp_dest, dest)
+            return digest, size
+        except BaseException:
+            try:
+                tmp_dest.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+    return _retry_network_call(
+        f"download {dest.name}",
+        _download_once,
+        retries=retries,
+        backoff_s=backoff_s,
+    )
 
 
-def fetch_text(url: str) -> str:
-    req = urllib.request.Request(url, headers=github_headers())
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return resp.read().decode("utf-8")
+def fetch_text(
+    url: str,
+    *,
+    retries: int = DEFAULT_HTTP_RETRIES,
+    backoff_s: float = DEFAULT_HTTP_BACKOFF_S,
+) -> str:
+    def _fetch_once() -> str:
+        req = urllib.request.Request(url, headers=github_headers())
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return resp.read().decode("utf-8")
+
+    return _retry_network_call(
+        f"fetch {url}",
+        _fetch_once,
+        retries=retries,
+        backoff_s=backoff_s,
+    )
 
 
-def resolve_remote_commit(repo: str, ref: str) -> str:
+def clone_repo_shallow(
+    clone_url: str,
+    ref: str,
+    dest: Path,
+    *,
+    retries: int = 3,
+    backoff_s: float = 2.0,
+) -> None:
+    """Shallow-clone a pinned ref/tag with retry on transient Git/network failures."""
+    attempts = max(1, int(retries))
+    last_err: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        if dest.exists():
+            shutil.rmtree(dest, ignore_errors=True)
+        try:
+            run_cmd(
+                ["git", "clone", "--depth", "1", "--branch", ref, clone_url, str(dest)],
+                timeout=180,
+                check=True,
+            )
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            last_err = exc
+            stderr_text = ""
+            if isinstance(exc, subprocess.CalledProcessError):
+                stderr_text = (exc.stderr or "") + (exc.stdout or "")
+            if "not found in upstream origin" in stderr_text or "Could not find remote branch" in stderr_text:
+                raise
+            if attempt >= attempts:
+                raise
+            delay = min(DEFAULT_HTTP_MAX_BACKOFF_S, backoff_s * (2 ** (attempt - 1)))
+            print(
+                f"[compat-matrix] transient git clone failure for {clone_url}@{ref} "
+                f"(attempt {attempt}/{attempts}): {exc}; retrying in {delay:.1f}s",
+                file=sys.stderr,
+                flush=True,
+            )
+            if delay > 0:
+                time.sleep(delay)
+    if last_err is not None:
+        raise last_err
+
+
+def resolve_remote_commit(
+    repo: str,
+    ref: str,
+    *,
+    retries: int = 3,
+    backoff_s: float = 1.5,
+) -> str:
     """Resolve an immutable 40-char commit SHA for a remote GitHub ref/tag."""
     if HEX40_RE.match(ref):
         return ref.lower()
     url = f"https://github.com/{repo}.git"
+    attempts = max(1, int(retries))
     for candidate in (f"refs/tags/{ref}^{{}}", f"refs/tags/{ref}", f"refs/heads/{ref}", ref):
-        proc = run_cmd(["git", "ls-remote", url, candidate], timeout=30)
-        if proc.returncode == 0 and proc.stdout.strip():
-            sha = proc.stdout.strip().splitlines()[0].split()[0].lower()
-            if HEX40_RE.match(sha):
-                return sha
+        for attempt in range(1, attempts + 1):
+            try:
+                proc = run_cmd(["git", "ls-remote", url, candidate], timeout=30)
+            except subprocess.TimeoutExpired as exc:
+                if attempt < attempts:
+                    delay = min(DEFAULT_HTTP_MAX_BACKOFF_S, backoff_s * (2 ** (attempt - 1)))
+                    print(
+                        f"[compat-matrix] transient git ls-remote timeout for {repo}@{candidate} "
+                        f"(attempt {attempt}/{attempts}): {exc}; retrying in {delay:.1f}s",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    if delay > 0:
+                        time.sleep(delay)
+                    continue
+                break
+            if proc.returncode == 0:
+                if proc.stdout.strip():
+                    sha = proc.stdout.strip().splitlines()[0].split()[0].lower()
+                    if HEX40_RE.match(sha):
+                        return sha
+                # Clean exit with empty stdout means this ref candidate does not exist; try next.
+                break
+            if attempt < attempts:
+                delay = min(DEFAULT_HTTP_MAX_BACKOFF_S, backoff_s * (2 ** (attempt - 1)))
+                print(
+                    f"[compat-matrix] transient git ls-remote error for {repo}@{candidate} "
+                    f"(attempt {attempt}/{attempts}, rc={proc.returncode}); retrying in {delay:.1f}s",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                if delay > 0:
+                    time.sleep(delay)
     api_url = f"https://api.github.com/repos/{repo}/commits/{ref}"
     data = json.loads(fetch_text(api_url))
     sha = str(data.get("sha", "")).lower()
@@ -749,11 +919,7 @@ def cmd_verify_plugin_source(args: argparse.Namespace) -> int:
             else:
                 plugin_src = work / plugin_slug
                 clone_url = f"https://github.com/{args.plugin_repo}.git"
-                run_cmd(
-                    ["git", "clone", "--depth", "1", "--branch", args.plugin_ref, clone_url, str(plugin_src)],
-                    timeout=180,
-                    check=True,
-                )
+                clone_repo_shallow(clone_url, args.plugin_ref, plugin_src)
                 proc = run_cmd(["git", "-C", str(plugin_src), "rev-parse", "HEAD"], timeout=30, check=True)
                 component_commit = proc.stdout.strip().lower()
 

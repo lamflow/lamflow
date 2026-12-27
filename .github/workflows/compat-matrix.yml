@@ -173,6 +173,7 @@ jobs:
         with:
           name: compat-entry-sdk-${{ matrix.target }}
           path: compat-entries/*.json
+          overwrite: true
 
   # ---------------------------------------------------------------------------
   # Milestone 1 (Required): Flagship lmflow-onnx against RC SDK and declared min SDK
@@ -255,6 +256,7 @@ jobs:
         with:
           name: compat-entry-onnx-${{ matrix.label }}
           path: compat-entries/*.json
+          overwrite: true
 
   # ---------------------------------------------------------------------------
   # Milestone 2 (Graduated to Required): Official plugins via production RC CLI
@@ -316,6 +318,7 @@ jobs:
         with:
           name: compat-entry-plugin-${{ matrix.plugin }}
           path: compat-entries/*.json
+          overwrite: true
 
   # ---------------------------------------------------------------------------
   # Milestone 2 (Informational): lmflow-apple and homebrew-tap metadata checks
@@ -382,6 +385,7 @@ jobs:
         with:
           name: compat-entry-ecosystem-metadata
           path: compat-entries/*.json
+          overwrite: true
 
   # ---------------------------------------------------------------------------
   # Assemble matrix, publish report artifact, and enforce Required release gate
@@ -442,6 +446,7 @@ jobs:
         with:
           name: compat-matrix-${{ needs.resolve-rc.outputs.tag }}
           path: compat-report/*
+          overwrite: true
       - name: Attach compatibility matrix to GitHub Release
         if: always() && needs.resolve-rc.outputs.attach == 'true' && hashFiles('compat-report/compat-matrix-*.json') != ''
         uses: softprops/action-gh-release@v3.0.2
