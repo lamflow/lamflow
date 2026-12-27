@@ -82,7 +82,7 @@ docker run -d --name lmflow-service \
 
 Ensure mounted state/output directories are writable by UID/GID 10001, and keep the plugin directory administrator-owned and non-writable by the workload. Docker's stop timeout is a hard upper bound: if the graph does not finish cleanup in time, the container runtime may force-kill it.
 
-The image sets `STOPSIGNAL SIGINT` to match the CLI's installed Ctrl-C handler. The handler requests graph cancellation; the CLI waits for graph completion and runs shutdown cleanup before returning. Note that the current CLI handles `SIGINT` (not `SIGTERM`), so orchestrators or scripts that send `SIGTERM` directly will terminate the process immediately without invoking `cancel()` / `shutdown()`. Do not assume cancellation can interrupt a kernel callback that never returns.
+The image sets `STOPSIGNAL SIGTERM` (the CLI handles `SIGTERM`, `SIGINT`, and `SIGHUP` via graceful signal cancellation). Receiving a termination signal requests graph cancellation, waits for in-flight callbacks to drain, runs shutdown cleanup, and exports any requested `--trace` / `--diag-dot` / `--metrics-out` artifacts before exiting with code `130`. Do not assume cancellation can interrupt a native kernel callback that never returns.
 
 ## 4. systemd
 
@@ -128,7 +128,7 @@ sudo systemctl restart lmflow.service
 
 For a container running a persistent graph, use `docker stop lmflow-service`, `docker start lmflow-service`, and `docker restart lmflow-service` to exercise the same lifecycle operations. Use `docker logs -f lmflow-service` to follow stdout/stderr.
 
-The unit uses `KillSignal=SIGINT` and a bounded `TimeoutStopSec=30s`. A normal stop requests cancellation and lets the CLI run its graph shutdown path. If that grace period expires, systemd may send SIGKILL; no cleanup guarantee is possible after forced termination. Increase the timeout only after measuring the graph's real shutdown behavior.
+The unit uses `KillSignal=SIGTERM` and a bounded `TimeoutStopSec=30s`. A normal stop requests cancellation and lets the CLI run its graph shutdown path. If that grace period expires, systemd may send SIGKILL; no cleanup guarantee is possible after forced termination. Increase the timeout only after measuring the graph's real shutdown behavior.
 
 ## 5. Exit status, logs, diagnostics, and health
 
@@ -139,15 +139,22 @@ The CLI documents these exit codes:
 | 0 | Success | The graph completed normally; a finite graph may exit immediately. |
 | 1 | Configuration or runtime failure | Inspect stderr/journal and graph/plugin configuration. |
 | 2 | Usage error | Fix the command or service configuration. |
-| 130 | Interrupted | The CLI observed cancellation / Ctrl-C. |
+| 130 | Interrupted | The CLI observed cancellation (`SIGTERM` / `SIGINT` / Ctrl-C). |
 
 The CLI writes engine and kernel logs to stderr. With `--json`, the result summary is written to stdout; systemd captures both streams in journald. Docker captures both streams through its logging driver. Avoid sending secrets in task parameters because command lines and service definitions may be visible to operators.
 
-For a canary or diagnostic run, add `--trace /var/lib/lmflow/trace.json --diag-dot /var/lib/lmflow/diag.dot`. Trace storage is bounded by the CLI default when `trace_capacity` is unset; diagnostic DOT enables full timing statistics when no stats level is configured. These are diagnostic aids, not recommended defaults for every steady-state workload.
+For a canary or diagnostic run, add `--trace /var/lib/lmflow/trace.json --diag-dot /var/lib/lmflow/diag.dot --metrics-out /var/lib/lmflow/metrics.prom`. Trace storage is bounded by the CLI default when `trace_capacity` is unset; `--diag-dot` and `--metrics-out` enable full timing statistics when no stats level is configured. All three artifacts are also exported on controlled runtime failures or `SIGTERM`/`SIGINT` cancellation.
 
-**Liveness is not readiness.** A running systemd unit or container process indicates only that the process exists. `lmflow check-config graph.yaml --json` is a static preflight: it checks graph configuration but does not prove that a live source, external service, device, or graph is ready. The current CLI does not expose a live HTTP health/readiness endpoint. Do not configure `lmflow run` as a health check: it starts another graph execution rather than probing the existing one.
+**Liveness is not readiness.** A running systemd unit or container process indicates only that the process exists. `lmflow check-config graph.yaml --json` is a static preflight: it checks graph configuration but does not prove that a live source, external service, device, or graph is ready. Do not configure `lmflow run` as a health check: it starts another graph execution rather than probing the existing one.
 
-For an embedding host, expose health/readiness at the host layer using its own lifecycle and diagnostics. Keep that contract aligned with [issue #559](https://github.com/lmflow-ai/lmflow/issues/559); metrics export remains tracked separately by [issue #553](https://github.com/lmflow-ai/lmflow/issues/553).
+When running a long-lived CLI graph with `--ui 127.0.0.1:8080` (read-only by default), the CLI exposes live HTTP probes and pull-based telemetry on the same loopback listener:
+
+- `GET /healthz` — process/inspector liveness (`200 OK` JSON)
+- `GET /readyz` — graph readiness (`200 OK` only when `state == "running"` and `last_error == null`; `503 Service Unavailable` while initializing, draining, terminated, or failed)
+- `GET /metrics` — Prometheus text exposition v0.0.4
+- `GET /api/otlp/metrics` — OpenTelemetry OTLP/JSON v1 metrics snapshot
+
+For an embedding host (Rust/C/C++/Python), expose health/readiness at the host layer using its own lifecycle and diagnostics (or Python's `lmflow.metrics.PrometheusExporter`, which serves `/metrics`, `/healthz`, `/readyz`, and `/api/otlp/metrics`). Keep that contract aligned with [docs/production-readiness.md](../../docs/production-readiness.md).
 
 ## 6. Operational checklist
 

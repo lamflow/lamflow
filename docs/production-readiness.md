@@ -53,13 +53,13 @@ lmflow check-config graph.yaml --json
 lmflow check-config graph.yaml --dot > plan.dot
 ```
 
-For self-contained CLI runs, export runtime diagnostic DOT and a Chrome Trace directly from `lmflow run`:
+For self-contained CLI runs, export runtime diagnostic DOT, Prometheus metrics, and a Chrome Trace directly from `lmflow run`:
 
 ```sh
-lmflow run graph.yaml --trace trace.json --diag-dot diag.dot --json
+lmflow run graph.yaml --trace trace.json --diag-dot diag.dot --metrics-out metrics.prom --json
 ```
 
-`--trace <path>` automatically enables a bounded trace ring (`65536` entries) when `trace_capacity` is unset in YAML (or preserves an explicit `trace_capacity`), and both `--trace` and `--diag-dot` are still written on controlled runtime failures so you can inspect failure timelines and backpressure state.
+`--trace <path>` automatically enables a bounded trace ring (`65536` entries) when `trace_capacity` is unset in YAML (or preserves an explicit `trace_capacity`); `--diag-dot <path>` and `--metrics-out <path>` automatically enable `stats: full` when no stats level is configured. All three artifacts are still written on controlled runtime failures and `SIGTERM`/`SIGINT` cancellation so you can inspect failure timelines, backpressure, and termination state.
 
 Use runtime diagnostics from host code during a canary run:
 
@@ -114,7 +114,7 @@ Recommended production checks:
 
 ## Single-host deployment
 
-Maintained Docker and systemd reference files, a finite smoke-test graph, and a deterministic static validation script are available in [`deploy/single-host/`](../deploy/single-host/README.md). The examples preserve the in-process Runtime model and keep process supervision in the host/container layer. They explicitly distinguish process liveness from graph readiness; the current CLI does not provide a live health endpoint.
+Maintained Docker and systemd reference files, a finite smoke-test graph, and a deterministic static validation script are available in [`deploy/single-host/`](../deploy/single-host/README.md). The examples preserve the in-process Runtime model, use standard `SIGTERM` graceful shutdown (`cancel()` + drain + `shutdown()`), and keep process supervision in the host/container layer. When live HTTP probes and metrics scraping are desired on a long-running CLI workload, pass `--ui 127.0.0.1:8080` (read-only by default) to expose `/healthz`, `/readyz`, `/metrics`, and `/api/otlp/metrics`.
 
 
 ## Host-facing health and readiness contract
@@ -203,8 +203,12 @@ fn graph_condition(graph: &Graph) -> &'static str {
 //    as separate fields.
 ```
 
-### CLI boundary and metrics ownership
+### CLI boundary and telemetry endpoints
 
-`lmflow check-config graph.yaml --json` is a static preflight, not a live readiness probe. `lmflow run graph.yaml --json` reports the outcome of one self-contained execution after it finishes; it does not expose a continuously queryable service state. Do not use a second `lmflow run` invocation as a health check for an already-running graph.
+`lmflow check-config graph.yaml --json` is a static preflight, not a live readiness probe. `lmflow run graph.yaml --json` reports the outcome of one self-contained execution after it finishes (including separate `summary.termination` and `summary.cleanup_failures` fields); do not use a second `lmflow run` invocation as a health check for an already-running graph.
 
-Prometheus / OpenTelemetry export remains owned by [issue #553](https://github.com/lmflow-ai/lmflow/issues/553). This contract defines lifecycle/readiness semantics only and adds no metrics pipeline, HTTP server, daemon, or Core API.
+Pull-based Prometheus and OpenTelemetry OTLP/JSON metrics plus liveness/readiness probes are provided without adding any hot-path scheduler overhead:
+
+- **CLI live server (`lmflow run --ui [addr]`):** read-only by default, serving `GET/HEAD /healthz` (`200 OK` liveness), `GET/HEAD /readyz` (`200 OK` only when `state == "running"` and `last_error == null`, otherwise `503 Service Unavailable`), `GET/HEAD /metrics` (Prometheus exposition v0.0.4), and `GET/HEAD /api/otlp/metrics` (OpenTelemetry OTLP/HTTP JSON v1).
+- **CLI one-shot export (`lmflow run --metrics-out <path>`):** writes the final Prometheus v0.0.4 snapshot at run completion, failure, or `SIGTERM`/`SIGINT` cancellation.
+- **Python embedding host (`lmflow.metrics`):** `render_prometheus()`, `render_otlp_metrics()`, and `PrometheusExporter.serve()` serving `/metrics`, `/api/otlp/metrics`, `/healthz`, and `/readyz`.
