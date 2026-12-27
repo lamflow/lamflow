@@ -155,7 +155,41 @@ Audited the last **50** CI workflow runs (`.github/workflows/ci.yml`) on `lmflow
 
 ---
 
-## 7. Remaining Scope Tracked in #534
+## 7. Phase 3 (`v0.13.0`) Runtime Production Certification
+
+Completed under [Milestone #11 — Runtime Production Ready](https://github.com/lmflow-ai/lmflow/milestone/11) to close production observability, graceful shutdown, multi-scenario soak/stress memory bounds, and native A/V capture resilience:
+
+### 7.1 Production Telemetry, Health Probes & Graceful Shutdown (PR #662)
+
+- **Liveness / readiness probes**: `lmflow run --ui` and Python `MetricsServer` expose `GET/HEAD /healthz` (200 OK) and `GET/HEAD /readyz` (200 OK while `Running` with `last_error == null`, 503 otherwise) with separated `termination` (`normal` / `error` / `cancelled`) and `cleanup_failures`.
+- **Unified Prometheus & OTLP/JSON export**: CLI `/metrics` now aligns with Python `lmflow.metrics` (`lmflow_graph_run_status`, `lmflow_graph_termination_status`, `lmflow_graph_cleanup_failures`, `lmflow_graph_backpressured`, `lmflow_node_running`, `lmflow_node_process_seconds_total/max`, `lmflow_input_queue_depth/capacity/queued_bytes/peak_*/blocked*`, route & executor metrics) while preserving legacy CLI gauges; added zero-dependency OTLP/HTTP JSON v1 (`/api/otlp/metrics`) and offline `--metrics-out <path>`.
+- **`SIGTERM` graceful shutdown**: enabled `ctrlc` `termination` feature in `lmflow-cli`, updated `deploy/single-host/` Docker `STOPSIGNAL SIGTERM` and systemd `KillSignal=SIGTERM`, and added live Unix `SIGTERM` integration tests (exit `130`, clean `EndRun`/`Shutdown`, `--metrics-out` flush).
+
+### 7.2 Backpressure, Fault Isolation, Reset & Scheduler v2 Soak / Concurrency Certification (PR #663)
+
+Executed all 6 ignored RSS-curve soak scenarios in [`lmflow/core/tests/soak.rs`](../lmflow/core/tests/soak.rs) at `LMFLOW_SOAK_PACKETS=8000` (Linux x86_64, `--test-threads=1`, total 26.47s) plus the non-ignored [`lmflow/core/tests/production_stress.rs`](../lmflow/core/tests/production_stress.rs) concurrency stress suite (4/4 passing under CI TSan/ASan):
+
+| Soak Scenario (`LMFLOW_SOAK_PACKETS=8000`) | Throughput / Volume | Verified Outcome | RSS Delta (Warm -> End) |
+|---|---|---|---|
+| Linear slow consumer backpressure | 8,000 × 128 KiB (1,000 MiB) | Bounded queue, 0 drops | Bounded (< 32 MiB ceiling) |
+| Diamond 2-branch `sync` join | 8,000 × 2 × 64 KiB (1,000 MiB) | Exact timestamp alignment | Bounded (< 32 MiB ceiling) |
+| Lossy `fixed_size` drop-oldest overdrive | 8,000 × 128 KiB (1,000 MiB) | `processed=197`, `dropped=7803`, `non_monotonic=0` | **+640 KiB** |
+| `on_error: skip` + kernel panic + `route` branching | 4,000 × 128 KiB (500 MiB) | `high=1584`, `low=1583`, `errors=833`, `last_error=None` | **+8,664 KiB** |
+| 25-cycle `reset()` / `cancel()` + live options churn | 25 cycles (983 MiB) | 12 normal + 13 cancelled cycles, clean recovery | **+0 KiB** |
+| Scheduler v2 (`batch` + `sticky_inputs` + `continue_streaming` + barge-in) | 2,000 × 128 KiB (250 MiB) | `batches=500`, `sticky_hits=500`, `chunks=1500`, clean post-barge-in reset | **+1,116 KiB** |
+
+### 7.3 Native A/V Capture Resilience, Benchmark Smoke & Real Defects Caught
+
+- **Capture reconnect resilience**: added opt-in `max_reconnects` (default `0`) and `reconnect_delay_ms` (default `100`) with monotonic timestamp continuity and `video.reconnects` / `audio.reconnects` counters to `VideoCapture` and `AudioCapture`.
+- **Sustained A/V capture + mux soak & unbounded cancel/reset recovery**: added `TestCaptureReconnectOptionsAndValidation`, `TestCaptureUnboundedCancelAndResetRecovery`, and `TestCaptureSustainedAvMuxSoak` (2 cycles × simultaneous 90-frame 30 fps `VideoCapture -> VideoEncode (H.264)` + 48,000-sample 16 kHz `AudioCapture -> AudioEncode (MP3)` -> `MediaMux (MP4)` -> `VideoFileWrite` under `ThreadPoolExecutor` backpressure) to [`lmflow/cpp/tests/ffmpeg_graph_test.cc`](../lmflow/cpp/tests/ffmpeg_graph_test.cc), verified in both Release and ASan+UBSan builds.
+- **Full Rust core benchmark smoke in CI**: added `cargo bench --bench route_metadata -- --test` alongside `dispatch`, `throughput`, and `packet` in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
+- **Two real defects caught & fixed during Phase 3 certification**:
+  1. **Silent `lavfi` capture test skip** ([`ffmpeg_graph_test.cc`](../lmflow/cpp/tests/ffmpeg_graph_test.cc)): `av_find_input_format("lavfi")` was called before `avdevice_register_all()`, always returning `nullptr` and silently skipping `TestCaptureGraphResetReuse()` in CI. Fixed via `HasLavfiInput()` calling `avdevice_register_all()` once, activating all 4 capture tests in Linux and Windows FFmpeg CI.
+  2. **`MediaMux` `POST_STREAM` composition failure with `VideoEncode` + `AudioEncode`** ([`media_mux.cc`](../lmflow/cpp/kernels/video/media_mux.cc)): `VideoEncode` and `AudioEncode` emit container bytes in `EndRun()` at `LMFLOW_TS_POST_STREAM`; returning from `MediaMux::Process()` without emitting advanced the `muxed` output bound to `OneOverPostStream`, causing `MediaMux::EndRun()` to fail with `emitted timestamp PostStream behind published bound OneOverPostStream`. Fixed `MediaMuxKernel` to mux and emit directly in `Process()` once both streams are buffered at the `LMFLOW_TS_POST_STREAM` barrier while preserving chunked `VideoFileRead`/`AudioFileRead` `EndRun()` behavior.
+
+---
+
+## 8. Remaining Scope Tracked in #534
 
 - **Apple physical devices (iOS / macOS Apple Silicon)** and **HarmonyOS physical devices**: not present in the local test lab; cross-compilation, XCFramework/SwiftPM packaging, and macOS FFmpeg runtime isolation remain covered by CI/release workflows.
 - **Physical V4L2 / CoreAudio / WASAPI / AVFoundation camera & microphone soak tests**: this headless Linux host has no attached `/dev/video*` or capture devices; synthetic capture & real-device CameraX/RTSP soak remains tracked in [#534](https://github.com/lmflow-ai/lmflow/issues/534).
