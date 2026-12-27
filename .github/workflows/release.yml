@@ -123,6 +123,7 @@ jobs:
         with:
           name: wheels-${{ matrix.name }}
           path: ./wheelhouse/*.whl
+          overwrite: true
 
   # 原生 SDK:头文件 + 编译好的库(.a/.lib 静态 / .so|.dylib|.dll 动态)。
   # 这才是 C/C++/移动端宿主真正要的产物 —— 直接 include flow.h、链 liblmflow。
@@ -432,6 +433,7 @@ jobs:
           path: |
             *.tar.gz
             *.zip
+          overwrite: true
 
   # Android Prefab AAR + Maven 仓库包（复用 native job 产出的 android-arm64 静态 SDK）
   android-aar:
@@ -473,6 +475,7 @@ jobs:
           path: |
             dist/android/*.aar
             dist/android/*-maven.zip
+          overwrite: true
 
   # Apple XCFramework (ios-arm64 + ios-arm64-simulator + macos-arm64) + SwiftPM 包
   apple-xcframework:
@@ -515,6 +518,7 @@ jobs:
             dist/apple/CLmFlow-*.xcframework.zip
             dist/apple/CLmFlow-*.xcframework.zip.sha256
             dist/apple/lmflow-*-apple-swiftpm.zip
+          overwrite: true
 
   # 阶段 1：汇总所有候选构建产物并生成权威 SHA256SUMS.txt，供发布前兼容性矩阵门禁消费。
   stage-release:
@@ -551,6 +555,7 @@ jobs:
           path: |
             assets/SHA256SUMS.txt
             assets/ASSET_SIZES.json
+          overwrite: true
 
   # 阶段 2：发布前跨仓库兼容性矩阵阻断门禁（Issue #650）：消费 stage-release 产出的候选
   # SDK 归档与 SHA256SUMS.txt 以及官方下游仓库。任一 Required 门禁失败或缺失都会直接阻断

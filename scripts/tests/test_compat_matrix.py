@@ -4,11 +4,16 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
+import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = SCRIPTS_DIR.parent
@@ -626,6 +631,210 @@ let package = Package(
 
         build_py_text = (REPO_ROOT / "docs" / "web" / "build.py").read_text(encoding="utf-8")
         self.assertIn("compat_matrix.validate_plugin_catalog", build_py_text)
+
+    def test_download_url_retries_transient_errors_and_writes_atomically(self) -> None:
+        payload = b"lmflow-sdk-payload-bytes"
+        expected_sha = hashlib.sha256(payload).hexdigest()
+        attempts = {"count": 0}
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                self.close()
+                return False
+
+        def fake_urlopen(_req, timeout=0):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise http.client.RemoteDisconnected("Remote end closed connection without response")
+            if attempts["count"] == 2:
+                raise urllib.error.HTTPError(
+                    url="https://example.invalid/sdk.tar.gz",
+                    code=503,
+                    msg="Service Unavailable",
+                    hdrs=None,
+                    fp=None,
+                )
+            return _FakeResp(payload)
+
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "lmflow-v0.11.0-linux-x86_64.tar.gz"
+            with mock.patch.object(cm.urllib.request, "urlopen", side_effect=fake_urlopen), mock.patch.object(
+                cm.time, "sleep"
+            ) as sleep_mock:
+                digest, size = cm.download_url(
+                    "https://example.invalid/sdk.tar.gz",
+                    dest,
+                    expected_sha256=expected_sha,
+                    retries=4,
+                    backoff_s=1.0,
+                )
+            self.assertEqual(attempts["count"], 3)
+            self.assertEqual(digest, expected_sha)
+            self.assertEqual(size, len(payload))
+            self.assertEqual(dest.read_bytes(), payload)
+            self.assertFalse(dest.with_name(f"{dest.name}.part").exists())
+            self.assertEqual([c.args[0] for c in sleep_mock.call_args_list], [1.0, 2.0])
+
+    def test_download_url_does_not_retry_404_or_sha_mismatch(self) -> None:
+        calls = {"404": 0, "sha": 0}
+
+        def fake_404(_req, timeout=0):
+            calls["404"] += 1
+            raise urllib.error.HTTPError(
+                url="https://example.invalid/missing.tar.gz",
+                code=404,
+                msg="Not Found",
+                hdrs=None,
+                fp=None,
+            )
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                self.close()
+                return False
+
+        def fake_bad_sha(_req, timeout=0):
+            calls["sha"] += 1
+            return _FakeResp(b"tampered-bytes")
+
+        with tempfile.TemporaryDirectory() as td:
+            dest_404 = Path(td) / "missing.tar.gz"
+            with mock.patch.object(cm.urllib.request, "urlopen", side_effect=fake_404), mock.patch.object(
+                cm.time, "sleep"
+            ) as sleep_mock:
+                with self.assertRaises(urllib.error.HTTPError):
+                    cm.download_url("https://example.invalid/missing.tar.gz", dest_404, retries=4, backoff_s=1.0)
+            self.assertEqual(calls["404"], 1)
+            self.assertEqual(sleep_mock.call_count, 0)
+            self.assertFalse(dest_404.exists())
+
+            dest_sha = Path(td) / "bad.tar.gz"
+            with mock.patch.object(cm.urllib.request, "urlopen", side_effect=fake_bad_sha), mock.patch.object(
+                cm.time, "sleep"
+            ) as sleep_mock:
+                with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                    cm.download_url(
+                        "https://example.invalid/bad.tar.gz",
+                        dest_sha,
+                        expected_sha256="0" * 64,
+                        retries=4,
+                        backoff_s=1.0,
+                    )
+            self.assertEqual(calls["sha"], 1)
+            self.assertEqual(sleep_mock.call_count, 0)
+            self.assertFalse(dest_sha.exists())
+            self.assertFalse(dest_sha.with_name(f"{dest_sha.name}.part").exists())
+
+    def test_fetch_text_retries_urlerror_and_502(self) -> None:
+        calls = {"count": 0}
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                self.close()
+                return False
+
+        def fake_urlopen(_req, timeout=0):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise urllib.error.URLError("temporary DNS failure")
+            if calls["count"] == 2:
+                raise urllib.error.HTTPError(
+                    url="https://example.invalid/SHA256SUMS.txt",
+                    code=502,
+                    msg="Bad Gateway",
+                    hdrs=None,
+                    fp=None,
+                )
+            return _FakeResp(b"ok-content")
+
+        with mock.patch.object(cm.urllib.request, "urlopen", side_effect=fake_urlopen), mock.patch.object(
+            cm.time, "sleep"
+        ):
+            text = cm.fetch_text("https://example.invalid/SHA256SUMS.txt", retries=4, backoff_s=0.1)
+        self.assertEqual(text, "ok-content")
+        self.assertEqual(calls["count"], 3)
+
+    def test_resolve_remote_commit_and_clone_retry_transient_git_errors(self) -> None:
+        ls_calls = {"count": 0}
+
+        def fake_ls_remote(cmd, timeout=30, check=False):
+            ls_calls["count"] += 1
+            if ls_calls["count"] == 1:
+                return subprocess.CompletedProcess(cmd, returncode=128, stdout="", stderr="fatal: Recv failure")
+            return subprocess.CompletedProcess(cmd, returncode=0, stdout=f"{FAKE_COMMIT}\trefs/tags/v0.11.0\n", stderr="")
+
+        with mock.patch.object(cm, "run_cmd", side_effect=fake_ls_remote), mock.patch.object(cm.time, "sleep"):
+            sha = cm.resolve_remote_commit("lmflow-ai/lmflow", "v0.11.0", retries=3, backoff_s=0.1)
+        self.assertEqual(sha, FAKE_COMMIT)
+        self.assertEqual(ls_calls["count"], 2)
+
+        clone_calls = {"count": 0}
+
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "plugin"
+
+            def fake_clone(cmd, timeout=180, check=True):
+                clone_calls["count"] += 1
+                if clone_calls["count"] == 1:
+                    target.mkdir(parents=True, exist_ok=True)
+                    (target / "partial.tmp").write_text("partial", encoding="utf-8")
+                    raise subprocess.CalledProcessError(128, cmd, output="", stderr="fatal: early EOF")
+                target.mkdir(parents=True, exist_ok=True)
+                (target / "plugin.yaml").write_text("schema_version: 1\n", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(cm, "run_cmd", side_effect=fake_clone), mock.patch.object(cm.time, "sleep"):
+                cm.clone_repo_shallow("https://github.com/lmflow-ai/lmflow-onnx.git", "v0.9.0", target, retries=3, backoff_s=0.1)
+            self.assertEqual(clone_calls["count"], 2)
+            self.assertTrue((target / "plugin.yaml").is_file())
+            self.assertFalse((target / "partial.tmp").exists())
+
+            # Missing remote branch must fail fast without retrying
+            missing_calls = {"count": 0}
+
+            def fake_missing_branch(cmd, timeout=180, check=True):
+                missing_calls["count"] += 1
+                raise subprocess.CalledProcessError(
+                    128, cmd, output="", stderr="fatal: Remote branch v9.9.9 not found in upstream origin"
+                )
+
+            with mock.patch.object(cm, "run_cmd", side_effect=fake_missing_branch), mock.patch.object(cm.time, "sleep"):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    cm.clone_repo_shallow(
+                        "https://github.com/lmflow-ai/lmflow-onnx.git", "v9.9.9", Path(td) / "missing", retries=3, backoff_s=0.1
+                    )
+            self.assertEqual(missing_calls["count"], 1)
+
+    def test_release_and_compat_workflows_set_overwrite_true_on_all_upload_artifacts(self) -> None:
+        for rel_path in (".github/workflows/compat-matrix.yml", ".github/workflows/release.yml"):
+            lines = (REPO_ROOT / rel_path).read_text(encoding="utf-8").splitlines()
+            upload_indices = [i for i, line in enumerate(lines) if "actions/upload-artifact@" in line]
+            self.assertGreater(len(upload_indices), 0, f"no upload-artifact steps found in {rel_path}")
+            for idx in upload_indices:
+                step_indent = len(lines[idx]) - len(lines[idx].lstrip(" "))
+                block = [lines[idx]]
+                for line in lines[idx + 1 :]:
+                    stripped = line.lstrip(" ")
+                    if stripped and not stripped.startswith("#"):
+                        indent = len(line) - len(stripped)
+                        if indent <= step_indent:
+                            break
+                    block.append(line)
+                block_text = "\n".join(block)
+                self.assertIn(
+                    "overwrite: true",
+                    block_text,
+                    f"upload-artifact at {rel_path}:{idx + 1} must set 'overwrite: true' for safe reruns",
+                )
 
 
 if __name__ == "__main__":
