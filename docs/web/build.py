@@ -340,6 +340,16 @@ def extract_tab_groups(md_text: str) -> tuple[str, dict[str, str]]:
     return _TABS_BLOCK_RE.sub(replace_group, md_text), rendered
 
 
+def validate_plugin_catalog(catalog: dict) -> None:
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import compat_matrix
+
+    errors = compat_matrix.validate_plugin_catalog(catalog)
+    if errors:
+        raise SystemExit("build.py: docs/web/plugins.json validation failed:\n- " + "\n- ".join(errors))
+
 def build(out_dir: Path) -> None:
     template = (HERE / "template.html").read_text(encoding="utf-8")
 
@@ -353,8 +363,7 @@ def build(out_dir: Path) -> None:
         raise SystemExit(f"build.py: missing plugin catalog: {plugins_src}")
     import json
     catalog = json.loads(plugins_src.read_text(encoding="utf-8"))
-    if catalog.get("schema_version") != 1 or not isinstance(catalog.get("plugins"), list):
-        raise SystemExit("build.py: docs/web/plugins.json failed schema_version=1 validation")
+    validate_plugin_catalog(catalog)
     shutil.copyfile(plugins_src, out_dir / "plugins.json")
     print(f"  {plugins_src.relative_to(ROOT)} -> {(out_dir / 'plugins.json').relative_to(out_dir.parent)}")
 

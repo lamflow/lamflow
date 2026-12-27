@@ -281,11 +281,22 @@ let package = Package(
 """,
                 encoding="utf-8",
             )
+            sizes = root / "ASSET_SIZES.json"
+            sizes.write_text(
+                json.dumps({
+                    "CLmFlow-v0.10.0.xcframework.zip": 123456,
+                    "lmflow-v0.10.0-macos-arm64.tar.gz": 234567,
+                    "lmflow-v0.10.0-linux-x86_64.tar.gz": 345678,
+                    "lmflow-v0.10.0-linux-aarch64.tar.gz": 456789,
+                }),
+                encoding="utf-8",
+            )
             apple_out = root / "apple.json"
             rc = cm.main([
                 "verify-apple-sdk",
                 "--rc-tag", "v0.10.0",
                 "--checksums", str(sums),
+                "--asset-sizes", str(sizes),
                 "--repo-dir", str(apple_dir),
                 "--out", str(apple_out),
             ])
@@ -294,6 +305,7 @@ let package = Package(
             self.assertEqual(apple_entry["outcome"], "pass")
             self.assertEqual(apple_entry["support_status"], "declared")
             self.assertEqual(apple_entry["checks"]["representative_runtime_test"], "skipped")
+            self.assertEqual(apple_entry["artifacts"][0]["size_bytes"], 123456)
             self.assertEqual(cm.validate_entry(apple_entry), [])
 
             tap_dir = root / "homebrew-tap"
@@ -314,6 +326,7 @@ let package = Package(
                 "verify-homebrew-tap",
                 "--rc-tag", "v0.10.0",
                 "--checksums", str(sums),
+                "--asset-sizes", str(sizes),
                 "--generator-script", str(REPO_ROOT / "scripts" / "generate_homebrew_formula.py"),
                 "--tap-dir", str(tap_dir),
                 "--out", str(brew_out),
@@ -322,6 +335,10 @@ let package = Package(
             brew_entry = json.loads(brew_out.read_text(encoding="utf-8"))
             self.assertEqual(brew_entry["outcome"], "pass")
             self.assertEqual(brew_entry["support_status"], "declared")
+            sizes_by_name = {a["name"]: a["size_bytes"] for a in brew_entry["artifacts"]}
+            self.assertEqual(sizes_by_name["lmflow-v0.10.0-macos-arm64.tar.gz"], 234567)
+            self.assertEqual(sizes_by_name["lmflow-v0.10.0-linux-x86_64.tar.gz"], 345678)
+            self.assertEqual(sizes_by_name["lmflow-v0.10.0-linux-aarch64.tar.gz"], 456789)
             self.assertEqual(cm.validate_entry(brew_entry), [])
 
     def test_strict_semver_2_0_0_across_python_and_schemas(self) -> None:
@@ -499,6 +516,7 @@ let package = Package(
         crates_blk = job_block(release_yml, "crates-io")
 
         self.assertIn("release-checksums", stage_blk)
+        self.assertIn("ASSET_SIZES.json", stage_blk)
         self.assertIn("needs: [stage-release]", compat_blk)
         self.assertNotIn("needs: [github-release]", compat_blk)
         self.assertIn("candidate_sdk_source: artifact", compat_blk)
@@ -507,6 +525,10 @@ let package = Package(
         # Every official publishing job MUST depend on compat-matrix
         self.assertRegex(gh_rel_blk, r"needs:\s*\[[^\]]*\bcompat-matrix\b")
         self.assertIn("sha256sum -c SHA256SUMS.txt", gh_rel_blk)
+        self.assertIn("id-token: write", gh_rel_blk)
+        self.assertIn("attestations: write", gh_rel_blk)
+        self.assertIn("actions/attest-build-provenance@v4", gh_rel_blk)
+        self.assertIn("scripts/release_qualification.py", gh_rel_blk)
         self.assertIn("prerelease: ${{ contains(github.ref_name, '-') }}", gh_rel_blk)
         self.assertIn("make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}", gh_rel_blk)
         self.assertRegex(pypi_blk, r"needs:\s*\[[^\]]*\bcompat-matrix\b")
@@ -529,6 +551,24 @@ let package = Package(
         self.assertEqual(schema["properties"]["schema_version"]["const"], 1)
         self.assertIn("matrixEntry", schema["$defs"])
         self.assertIn("gateException", schema["$defs"])
+
+    def test_plugin_catalog_metadata_and_strict_validator(self) -> None:
+        catalog = json.loads((REPO_ROOT / "docs" / "web" / "plugins.json").read_text(encoding="utf-8"))
+        self.assertEqual(cm.validate_plugin_catalog(catalog), [])
+        for plugin in catalog["plugins"]:
+            for tag, rel in plugin["releases"].items():
+                self.assertTrue(
+                    cm.is_strict_semver(rel["min_lmflow_version"]),
+                    f"{plugin['name']}@{tag} invalid min_lmflow_version: {rel.get('min_lmflow_version')!r}",
+                )
+
+        bad_catalog = json.loads(json.dumps(catalog))
+        bad_catalog["plugins"][0]["releases"][bad_catalog["plugins"][0]["latest"]]["min_lmflow_version"] = "v0.5.1"
+        errs = cm.validate_plugin_catalog(bad_catalog)
+        self.assertTrue(any("min_lmflow_version" in e for e in errs), errs)
+
+        build_py_text = (REPO_ROOT / "docs" / "web" / "build.py").read_text(encoding="utf-8")
+        self.assertIn("compat_matrix.validate_plugin_catalog", build_py_text)
 
 
 if __name__ == "__main__":

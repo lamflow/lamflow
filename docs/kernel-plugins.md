@@ -391,8 +391,8 @@ The out-of-tree [`lmflow-plugin-template`](https://github.com/lmflow-ai/lmflow-p
 | `schema_version` | **Enforced** | `lmflow plugin install` / `verify` | Must equal `1`. |
 | `abi.core_abi_version` | **Enforced** | Installer, verifier, & runtime DSO probe | Must equal host Core ABI (`6`). |
 | `abi.plugin_abi_version` | **Enforced** | Installer, verifier, & runtime DSO probe | Must equal host Plugin ABI (`3`). |
-| `abi.min_lmflow_version` *(alias `min_runtime_version`)* | **Enforced** | `lmflow plugin install`, `verify`, `verify --manifest`, & optional DSO probe | Rejected before install/registration when `min_lmflow_version > lmflow_runtime_version()`. |
-| `abi.required_features` | **Enforced** | `lmflow plugin install`, `verify`, `verify --manifest`, & optional DSO probe | Rejected before install/registration when any listed feature is absent on the host. |
+| `abi.min_lmflow_version` *(alias `min_runtime_version`)* | **Enforced** | `lmflow plugin install`, `verify`, `verify --manifest`, runtime discovery of `installed.json`, & optional DSO probe | Rejected before install or `dlopen`/registration when `min_lmflow_version > lmflow_runtime_version()`. |
+| `abi.required_features` | **Enforced** | `lmflow plugin install`, `verify`, `verify --manifest`, runtime discovery of `installed.json`, & optional DSO probe | Rejected before install or `dlopen`/registration when any listed feature is absent on the host. |
 | `abi.optional_features` | **Informational** | `lmflow plugin verify --manifest` | Absent optional features are reported in diagnostics and **never** cause rejection. |
 | `platforms`, `sdk_provenance`, `dependencies`, `kernels` | **Informational** | Schema & structural checks (`platforms[].status` in `declared \| built \| runtime_tested`) | Recorded for CI/provenance; not enforced as OS-level package managers. |
 

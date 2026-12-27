@@ -6,6 +6,8 @@ Starting with `v0.11.0` (tracked in [#650](https://github.com/lmflow-ai/lmflow/i
 
 - `compat-matrix-<tag>.json` — machine-readable evidence validated against [release-compat-matrix.schema.json](release-compat-matrix.schema.json)
 - `compat-matrix-<tag>.md` — human-readable release gate summary
+- `release-qualification-<tag>.json` & `release-qualification-<tag>.md` — per-release qualification report aggregating gate verdicts, artifact inventory, and SLSA Build Provenance metadata
+- **SLSA Build Provenance attestations** via `actions/attest-build-provenance@v4` for all published archives, `SHA256SUMS.txt`, and `compat-matrix-<tag>.json` (independently verifiable with `gh attestation verify <asset> --repo lmflow-ai/lmflow`)
 
 ---
 

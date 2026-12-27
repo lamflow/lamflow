@@ -1056,6 +1056,8 @@ def cmd_verify_plugin_artifact(args: argparse.Namespace) -> int:
             raise KeyError(f"target {args.target!r} not published for {args.plugin_name}@{plugin_ref}")
 
         declared_kernels = set(plugin_meta.get("kernels") or [])
+        catalog_min_ver = rel_info.get("min_lmflow_version")
+        catalog_req_feats = list(rel_info.get("required_features") or [])
         component_commit = resolve_remote_commit(plugin_repo, plugin_ref)
         try:
             raw_yaml = fetch_text(f"https://raw.githubusercontent.com/{plugin_repo}/{component_commit}/plugin.yaml")
@@ -1066,6 +1068,18 @@ def cmd_verify_plugin_artifact(args: argparse.Namespace) -> int:
                 declared_kernels = set(manifest["kernels"])
         except Exception as exc:
             notes.append(f"plugin.yaml fetch warning: {exc}")
+
+        if catalog_min_ver:
+            if declared_min_ver and declared_min_ver != catalog_min_ver:
+                raise RuntimeError(
+                    f"conflicting min_lmflow_version for {args.plugin_name}@{plugin_ref}: "
+                    f"plugin.yaml={declared_min_ver} vs catalog={catalog_min_ver}"
+                )
+            if not declared_min_ver:
+                declared_min_ver = catalog_min_ver
+        for feat in catalog_req_feats:
+            if feat not in declared_req_feats:
+                declared_req_feats.append(feat)
 
         with tempfile.TemporaryDirectory(prefix=f"lmflow-plugin-art-{args.plugin_name}-") as td:
             work = Path(td)
@@ -1183,6 +1197,70 @@ def cmd_verify_plugin_artifact(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
+def validate_plugin_catalog(catalog: dict[str, Any]) -> list[str]:
+    """Validate docs/web/plugins.json structure, strict SemVer 2.0.0 min_lmflow_version, and SHA-256 digests."""
+    errors: list[str] = []
+    if not isinstance(catalog, dict) or catalog.get("schema_version") != 1 or not isinstance(catalog.get("plugins"), list):
+        return ["catalog must have schema_version=1 and a plugins list"]
+    for plugin in catalog["plugins"]:
+        if not isinstance(plugin, dict):
+            errors.append("plugin entry must be an object")
+            continue
+        name = plugin.get("name", "<unknown>")
+        releases = plugin.get("releases")
+        if not isinstance(releases, dict) or not releases:
+            errors.append(f"plugin {name!r} missing non-empty releases map")
+            continue
+        if plugin.get("latest") not in releases:
+            errors.append(f"plugin {name!r} latest={plugin.get('latest')!r} not in releases")
+        for tag, rel in releases.items():
+            if not isinstance(rel, dict):
+                errors.append(f"plugin {name}@{tag} release entry must be an object")
+                continue
+            if not isinstance(rel.get("core_abi"), int) or isinstance(rel.get("core_abi"), bool):
+                errors.append(f"plugin {name}@{tag} missing integer core_abi")
+            if not isinstance(rel.get("plugin_abi"), int) or isinstance(rel.get("plugin_abi"), bool):
+                errors.append(f"plugin {name}@{tag} missing integer plugin_abi")
+            min_ver = rel.get("min_lmflow_version")
+            if not isinstance(min_ver, str) or not is_strict_semver(min_ver):
+                errors.append(
+                    f"plugin {name}@{tag} must declare strict SemVer 2.0.0 min_lmflow_version, got {min_ver!r}"
+                )
+            for feat_field in ("required_features", "optional_features"):
+                if feat_field in rel:
+                    feats = rel[feat_field]
+                    if not isinstance(feats, list) or not all(isinstance(f, str) and f.strip() for f in feats):
+                        errors.append(f"plugin {name}@{tag} {feat_field} must be a list of non-empty strings")
+            targets = rel.get("targets")
+            if not isinstance(targets, dict) or not targets:
+                errors.append(f"plugin {name}@{tag} missing non-empty targets map")
+                continue
+            for target_name, tinfo in targets.items():
+                url = tinfo.get("url", "") if isinstance(tinfo, dict) else ""
+                sha = tinfo.get("sha256", "") if isinstance(tinfo, dict) else ""
+                if not isinstance(url, str) or not url.startswith("https://"):
+                    errors.append(f"plugin {name}@{tag} target {target_name} url must use https://")
+                if not isinstance(sha, str) or not HEX64_RE.match(sha) or sha != sha.lower():
+                    errors.append(f"plugin {name}@{tag} target {target_name} invalid lowercase sha256")
+    return errors
+
+
+def _load_asset_sizes(path_str: str | None) -> dict[str, int]:
+    if not path_str:
+        return {}
+    p = Path(path_str)
+    if not p.is_file():
+        return {}
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"asset sizes file must contain a JSON object: {p}")
+    out: dict[str, int] = {}
+    for k, v in raw.items():
+        if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+            out[k] = v
+    return out
+
+
 def parse_apple_package_swift(text: str) -> tuple[str | None, str | None]:
     url_m = re.search(r'url\s*:\s*"([^"]*CLmFlow[^"]*\.xcframework\.zip)"', text)
     sha_m = re.search(r'checksum\s*:\s*"([0-9a-fA-F]{64})"', text)
@@ -1213,9 +1291,10 @@ def cmd_verify_apple_sdk(args: argparse.Namespace) -> int:
             except Exception:
                 sums = {}
 
+        asset_sizes = _load_asset_sizes(getattr(args, "asset_sizes", None))
         xc_sha = sums.get(xc_asset)
         if xc_sha:
-            artifacts.append({"name": xc_asset, "sha256": xc_sha, "size_bytes": 0})
+            artifacts.append({"name": xc_asset, "sha256": xc_sha, "size_bytes": int(asset_sizes.get(xc_asset, 0))})
 
         if args.repo_dir:
             repo_dir = Path(args.repo_dir).resolve()
@@ -1353,13 +1432,14 @@ def cmd_verify_homebrew_tap(args: argparse.Namespace) -> int:
                     encoding="utf-8",
                 )
             sums = parse_checksums_file(checksums_file)
+            asset_sizes = _load_asset_sizes(getattr(args, "asset_sizes", None))
             for key in (
                 f"lmflow-{rc_tag}-macos-arm64.tar.gz",
                 f"lmflow-{rc_tag}-linux-x86_64.tar.gz",
                 f"lmflow-{rc_tag}-linux-aarch64.tar.gz",
             ):
                 if key in sums:
-                    artifacts.append({"name": key, "sha256": sums[key], "size_bytes": 0})
+                    artifacts.append({"name": key, "sha256": sums[key], "size_bytes": int(asset_sizes.get(key, 0))})
                     if key.endswith("linux-x86_64.tar.gz"):
                         sdk_artifact = key
                         sdk_sha = sums[key]
@@ -1955,6 +2035,7 @@ def build_parser() -> argparse.ArgumentParser:
     c4 = sub.add_parser("verify-apple-sdk", help="Verify lmflow-apple Package.swift checksum alignment and optional macOS swift test")
     c4.add_argument("--rc-tag", required=True)
     c4.add_argument("--checksums", help="Path to RC SHA256SUMS.txt")
+    c4.add_argument("--asset-sizes", help="Optional JSON map of staged asset filename -> byte size")
     c4.add_argument("--apple-repo", default=DEFAULT_APPLE_REPO)
     c4.add_argument("--apple-ref", default="main")
     c4.add_argument("--repo-dir", help="Optional local lmflow-apple checkout")
@@ -1971,6 +2052,7 @@ def build_parser() -> argparse.ArgumentParser:
     c5 = sub.add_parser("verify-homebrew-tap", help="Verify Homebrew formula generation & homebrew-tap alignment against RC checksums")
     c5.add_argument("--rc-tag", required=True)
     c5.add_argument("--checksums", help="Path to RC SHA256SUMS.txt")
+    c5.add_argument("--asset-sizes", help="Optional JSON map of staged asset filename -> byte size")
     c5.add_argument("--generator-script", default="scripts/generate_homebrew_formula.py")
     c5.add_argument("--homebrew-repo", default=DEFAULT_HOMEBREW_REPO)
     c5.add_argument("--homebrew-ref", default="main")

@@ -539,15 +539,18 @@ jobs:
           path: assets
           pattern: mobile-*
           merge-multiple: true
-      - name: 生成候选发布 SHA-256 校验清单
+      - name: 生成候选发布 SHA-256 校验清单与产物字节大小索引
         working-directory: assets
         run: |
           LC_ALL=C sha256sum *.tar.gz *.whl *.aar *.zip > SHA256SUMS.txt
+          python3 -c 'import json, pathlib; sizes = {p.name: p.stat().st_size for p in sorted(pathlib.Path(".").iterdir()) if p.is_file() and p.name.endswith((".tar.gz", ".whl", ".aar", ".zip"))}; pathlib.Path("ASSET_SIZES.json").write_text(json.dumps(sizes, indent=2) + "\n", encoding="utf-8")'
           cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v7
         with:
           name: release-checksums
-          path: assets/SHA256SUMS.txt
+          path: |
+            assets/SHA256SUMS.txt
+            assets/ASSET_SIZES.json
 
   # 阶段 2：发布前跨仓库兼容性矩阵阻断门禁（Issue #650）：消费 stage-release 产出的候选
   # SDK 归档与 SHA256SUMS.txt 以及官方下游仓库。任一 Required 门禁失败或缺失都会直接阻断
@@ -565,14 +568,21 @@ jobs:
       candidate_sdk_source: artifact
       attach_to_release: false
 
-  # 阶段 3：仅当 Required 兼容性矩阵门禁通过后，原子发布 GitHub Release（含校验清单与矩阵报告）。
+  # 阶段 3：仅当 Required 兼容性矩阵门禁通过后，生成 SLSA Build Provenance 证明、
+  # 自动化发布质量报告，并原子发布 GitHub Release（含校验清单、矩阵报告与质量报告）。
   github-release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [stage-release, compat-matrix]
     runs-on: ubuntu-latest
     permissions:
       contents: write        # 创建/更新 Release 并上传资产
+      id-token: write        # OIDC 签发 SLSA Build Provenance 证明
+      attestations: write    # 将构建来源证明写入 GitHub Attestations
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts
       - uses: actions/download-artifact@v8
         with:
           path: assets
@@ -591,18 +601,51 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: release-checksums
-          path: assets
+          path: staged-meta
       - uses: actions/download-artifact@v8
         with:
           name: compat-matrix-${{ github.ref_name }}
           path: assets
       - name: 校验待发布产物与门禁阶段 SHA256SUMS.txt 一致
-        working-directory: assets
         run: |
           set -euo pipefail
-          sha256sum -c SHA256SUMS.txt
-          test -s "compat-matrix-${{ github.ref_name }}.json"
-          test -s "compat-matrix-${{ github.ref_name }}.md"
+          cp staged-meta/SHA256SUMS.txt assets/SHA256SUMS.txt
+          (cd assets && sha256sum -c SHA256SUMS.txt)
+          test -s "assets/compat-matrix-${{ github.ref_name }}.json"
+          test -s "assets/compat-matrix-${{ github.ref_name }}.md"
+      - name: 生成发布产物 SLSA Build Provenance 证明
+        id: attest
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            assets/*.tar.gz
+            assets/*.whl
+            assets/*.aar
+            assets/*.zip
+            assets/SHA256SUMS.txt
+            assets/compat-matrix-${{ github.ref_name }}.json
+      - name: 生成发布质量验证报告（Release Qualification Report）
+        run: |
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          ARGS=(
+            scripts/release_qualification.py
+            --tag "$TAG"
+            --commit "${{ github.sha }}"
+            --compat-matrix "assets/compat-matrix-${TAG}.json"
+            --checksums "assets/SHA256SUMS.txt"
+            --provenance-status attested
+            --attestation-url "${{ steps.attest.outputs.attestation-url }}"
+            --attestation-id "${{ steps.attest.outputs.attestation-id }}"
+            --require-green-gate
+            --out-md "assets/release-qualification-${TAG}.md"
+            --out-json "assets/release-qualification-${TAG}.json"
+          )
+          if [ -f "staged-meta/ASSET_SIZES.json" ]; then
+            ARGS+=(--asset-sizes "staged-meta/ASSET_SIZES.json")
+          fi
+          python3 "${ARGS[@]}"
+          cat "assets/release-qualification-${TAG}.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: softprops/action-gh-release@v3.0.2
         with:
           files: assets/*
