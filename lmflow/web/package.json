@@ -1,6 +1,6 @@
 {
   "name": "@lmflow/web",
-  "version": "0.10.0",
+  "version": "0.11.0-rc.1",
   "description": "WebAssembly SDK for the pure-Rust LMFlow dataflow engine (zero-copy linear memory views, JS kernels, Web Worker driver, camera/VideoFrame adapter, and async ORT Web / WebGPU stage bridge)",
   "license": "Apache-2.0",
   "type": "module",

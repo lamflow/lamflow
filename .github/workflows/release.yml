@@ -607,6 +607,8 @@ jobs:
         with:
           files: assets/*
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
 
   publish:
     # 只有打了 tag 且通过 Required 兼容性矩阵门禁才真正发布;workflow_dispatch 只到构建为止。
