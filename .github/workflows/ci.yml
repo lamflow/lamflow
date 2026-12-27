@@ -88,6 +88,7 @@ jobs:
           timeout 300 cargo bench --bench dispatch -- --test
           timeout 300 cargo bench --bench throughput -- --test
           timeout 300 cargo bench --bench packet -- --test
+          timeout 300 cargo bench --bench route_metadata -- --test
       - name: Benchmark report tooling tests
         working-directory: lmflow
         run: |

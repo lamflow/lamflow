@@ -1562,8 +1562,17 @@ void TestMediaMuxGraphResetReuse(const TempDir& dir) {
   std::printf("ffmpeg_graph_test: MediaMux graph reset reuse passed\n");
 }
 
+bool HasLavfiInput() {
+  static const bool registered = [] {
+    avdevice_register_all();
+    return true;
+  }();
+  (void)registered;
+  return av_find_input_format("lavfi") != nullptr;
+}
+
 void TestCaptureGraphResetReuse() {
-  if (av_find_input_format("lavfi") == nullptr) {
+  if (!HasLavfiInput()) {
     std::printf("ffmpeg_graph_test: skip capture reset reuse; lavfi is unavailable\n");
     return;
   }
@@ -1633,6 +1642,342 @@ void TestCaptureGraphResetReuse() {
   }
 
   std::printf("ffmpeg_graph_test: capture graph reset reuse passed\n");
+}
+
+void TestCaptureReconnectOptionsAndValidation() {
+  if (!HasLavfiInput()) {
+    std::printf("ffmpeg_graph_test: skip capture reconnect validation; lavfi is unavailable\n");
+    return;
+  }
+
+  ExpectGraphFailure(R"(
+    nodes:
+      - name: capture
+        kernel: VideoCapture
+        output_ports: [frame]
+        options:
+          input_format: lavfi
+          path: "testsrc=size=32x24:rate=6"
+          max_frames: 1
+          max_reconnects: -1
+    input_ports: []
+    output_ports: [frame]
+  )", "VideoCapture options must be non-negative",
+                     "VideoCapture negative max_reconnects");
+
+  ExpectGraphFailure(R"(
+    nodes:
+      - name: capture
+        kernel: AudioCapture
+        output_ports: [pcm]
+        options:
+          input_format: lavfi
+          path: "sine=frequency=440:sample_rate=8000"
+          max_frames: 400
+          reconnect_delay_ms: -5
+    input_ports: []
+    output_ports: [pcm]
+  )", "AudioCapture options must be non-negative",
+                     "AudioCapture negative reconnect_delay_ms");
+
+  lmflow::Graph graph = lmflow::Graph::from_yaml(R"(
+    nodes:
+      - name: capture
+        kernel: VideoCapture
+        output_ports: [frame]
+        options:
+          input_format: lavfi
+          path: "testsrc=size=32x24:rate=30"
+          max_frames: 5
+          max_reconnects: 2
+          reconnect_delay_ms: 5
+    input_ports: []
+    output_ports: [frame]
+  )");
+  lmflow::Poller poller = graph.add_poller("frame");
+  for (int run = 0; run < 2; ++run) {
+    Require(graph.start().ok(), "VideoCapture reconnect-enabled start failed");
+    int count = 0;
+    int64_t prev_ts = -1;
+    while (auto pkt = poller.next_timeout(5000)) {
+      Require(pkt->Timestamp() > prev_ts,
+              "VideoCapture reconnect-enabled timestamps must be strictly increasing");
+      prev_ts = pkt->Timestamp();
+      ++count;
+    }
+    Require(graph.finish().ok(), "VideoCapture reconnect-enabled finish failed");
+    Require(count == 5, "VideoCapture reconnect-enabled frame count mismatch");
+    if (run == 0) Require(graph.reset().ok(), "VideoCapture reconnect-enabled reset failed");
+  }
+  std::printf("ffmpeg_graph_test: capture reconnect options & validation passed\n");
+}
+
+void TestCaptureUnboundedCancelAndResetRecovery() {
+  if (!HasLavfiInput()) {
+    std::printf("ffmpeg_graph_test: skip unbounded capture cancel recovery; lavfi is unavailable\n");
+    return;
+  }
+
+  // Unbounded VideoCapture + mid-stream cancel() + reset() + clean restart.
+  {
+    lmflow::Graph graph = lmflow::Graph::from_yaml(R"(
+      executors:
+        - name: cap_pool
+          type: ThreadPoolExecutor
+          num_threads: 2
+      nodes:
+        - name: capture
+          kernel: VideoCapture
+          executor: cap_pool
+          output_ports: [frame]
+          options:
+            input_format: lavfi
+            path: "testsrc=size=32x24:rate=30"
+            max_frames: 0
+      input_ports: []
+      output_ports: [frame]
+      max_queued_packets: 8
+    )");
+    lmflow::Poller poller = graph.add_poller("frame");
+    for (int cycle = 0; cycle < 2; ++cycle) {
+      Require(graph.start().ok(),
+              "unbounded VideoCapture start failed on cycle " + std::to_string(cycle));
+      int64_t prev_ts = -1;
+      for (int i = 0; i < 4; ++i) {
+        auto pkt = poller.next_timeout(5000);
+        Require(pkt.has_value(), "unbounded VideoCapture stalled before emitting 4 frames");
+        Require(pkt->Timestamp() > prev_ts,
+                "unbounded VideoCapture timestamp regressed");
+        prev_ts = pkt->Timestamp();
+      }
+      graph.cancel();
+      const lmflow::Status st = graph.wait_done();
+      Require(st.code() == LMFLOW_ERR_CANCELLED,
+              "unbounded VideoCapture cancel wait_done expected CANCELLED, got code=" +
+                  std::to_string(st.code()));
+      if (cycle == 0) {
+        Require(graph.reset().ok(), "unbounded VideoCapture reset after cancel failed");
+      }
+    }
+  }
+
+  // Unbounded AudioCapture + mid-stream cancel() + reset() + clean restart.
+  {
+    lmflow::Graph graph = lmflow::Graph::from_yaml(R"(
+      executors:
+        - name: cap_pool
+          type: ThreadPoolExecutor
+          num_threads: 2
+      nodes:
+        - name: capture
+          kernel: AudioCapture
+          executor: cap_pool
+          output_ports: [pcm]
+          options:
+            input_format: lavfi
+            path: "sine=frequency=440:sample_rate=8000"
+            max_frames: 0
+      input_ports: []
+      output_ports: [pcm]
+      max_queued_packets: 8
+    )");
+    lmflow::Poller poller = graph.add_poller("pcm");
+    for (int cycle = 0; cycle < 2; ++cycle) {
+      Require(graph.start().ok(),
+              "unbounded AudioCapture start failed on cycle " + std::to_string(cycle));
+      int64_t prev_ts = -1;
+      for (int i = 0; i < 3; ++i) {
+        auto pkt = poller.next_timeout(5000);
+        Require(pkt.has_value(), "unbounded AudioCapture stalled before emitting 3 chunks");
+        Require(pkt->Timestamp() > prev_ts,
+                "unbounded AudioCapture timestamp regressed");
+        prev_ts = pkt->Timestamp();
+      }
+      graph.cancel();
+      const lmflow::Status st = graph.wait_done();
+      Require(st.code() == LMFLOW_ERR_CANCELLED,
+              "unbounded AudioCapture cancel wait_done expected CANCELLED, got code=" +
+                  std::to_string(st.code()));
+      if (cycle == 0) {
+        Require(graph.reset().ok(), "unbounded AudioCapture reset after cancel failed");
+      }
+    }
+  }
+
+  std::printf("ffmpeg_graph_test: unbounded capture cancel + reset recovery passed\n");
+}
+
+void TestCaptureSustainedAvMuxSoak(const TempDir& dir) {
+  if (!HasLavfiInput()) {
+    std::printf("ffmpeg_graph_test: skip sustained A/V capture soak; lavfi is unavailable\n");
+    return;
+  }
+
+  constexpr int kVideoFrames = 90;         // 3.0 s @ 30 fps
+  constexpr int64_t kAudioSamples = 48000; // 3.0 s @ 16 kHz
+
+  if (!HasEncoder("libx264")) {
+    // Even without libx264, still certify sustained dual A/V lavfi capture under backpressure.
+    lmflow::Graph graph = lmflow::Graph::from_yaml(R"(
+      executors:
+        - name: cap_pool
+          type: ThreadPoolExecutor
+          num_threads: 2
+      nodes:
+        - name: vcap
+          kernel: VideoCapture
+          executor: cap_pool
+          output_ports: [vframe]
+          options:
+            input_format: lavfi
+            path: "testsrc=size=64x48:rate=30"
+            max_frames: 90
+        - name: acap
+          kernel: AudioCapture
+          executor: cap_pool
+          output_ports: [apcm]
+          options:
+            input_format: lavfi
+            path: "sine=frequency=440:sample_rate=16000"
+            max_frames: 48000
+      input_ports: []
+      output_ports: [vframe, apcm]
+      max_queued_packets: 16
+    )");
+    lmflow::Poller vpoller = graph.add_poller("vframe");
+    lmflow::Poller apoller = graph.add_poller("apcm");
+    Require(graph.start().ok(), "sustained dual A/V capture start failed");
+    int vcount = 0;
+    int64_t vprev = -1;
+    while (auto pkt = vpoller.next_timeout(15000)) {
+      Require(pkt->Timestamp() > vprev, "sustained VideoCapture timestamp regressed");
+      vprev = pkt->Timestamp();
+      ++vcount;
+    }
+    int64_t asamples = 0;
+    int64_t aprev = -1;
+    while (auto pkt = apoller.next_timeout(15000)) {
+      Require(pkt->Timestamp() > aprev, "sustained AudioCapture timestamp regressed");
+      aprev = pkt->Timestamp();
+      LMFlowBuffer buf{};
+      Require(pkt->AsBuffer(&buf) && buf.ndim == 2, "AudioCapture output shape invalid");
+      asamples += buf.shape[0];
+    }
+    Require(graph.finish().ok(), "sustained dual A/V capture finish failed");
+    Require(vcount == kVideoFrames, "sustained VideoCapture frame count mismatch");
+    Require(asamples == kAudioSamples, "sustained AudioCapture sample count mismatch");
+    std::printf("ffmpeg_graph_test: sustained dual A/V capture soak (no libx264) passed\n");
+    return;
+  }
+
+  const fs::path output = dir.path() / "sustained-av-capture-mux.mp4";
+  const std::string yaml = std::string(R"(
+    executors:
+      - name: av_pool
+        type: ThreadPoolExecutor
+        num_threads: 4
+    nodes:
+      - name: vcap
+        kernel: VideoCapture
+        executor: av_pool
+        output_ports: [vframe]
+        options:
+          input_format: lavfi
+          path: "testsrc=size=64x48:rate=30"
+          max_frames: 90
+      - name: venc
+        kernel: VideoEncode
+        executor: av_pool
+        input_ports: [vframe]
+        output_ports: [vbytes]
+        options: { format: h264 }
+      - name: acap
+        kernel: AudioCapture
+        executor: av_pool
+        output_ports: [apcm]
+        options:
+          input_format: lavfi
+          path: "sine=frequency=440:sample_rate=16000"
+          max_frames: 48000
+      - name: aenc
+        kernel: AudioEncode
+        executor: av_pool
+        input_ports: [apcm]
+        output_ports: [abytes]
+        options: { format: mp3 }
+      - name: mux
+        kernel: MediaMux
+        executor: av_pool
+        input_ports: [vbytes, abytes]
+        output_ports: [muxed]
+        options: { format: mp4 }
+      - name: write
+        kernel: VideoFileWrite
+        executor: av_pool
+        input_ports: [muxed]
+        options: { path: )") + YamlQuote(output.string()) + R"( }
+    max_queued_packets: 16
+  )";
+
+  lmflow::Graph graph = lmflow::Graph::from_yaml(yaml.c_str());
+  for (int run = 0; run < 2; ++run) {
+    Require(graph.start().ok(),
+            "sustained A/V capture+mux run " + std::to_string(run) +
+                " start failed: " + graph.last_error());
+    const lmflow::Status fin = graph.finish();
+    Require(fin.ok(),
+            "sustained A/V capture+mux run " + std::to_string(run) +
+                " finish failed (code=" + std::to_string(fin.code()) +
+                "): graph=" + graph.last_error() + " tls=" + lmflow_last_error());
+
+    const std::vector<uint8_t> mp4 = ReadFile(output);
+    Require(!mp4.empty(), "sustained A/V capture+mux output MP4 is empty");
+
+    std::string error;
+    lmflow::ffmpeg::VideoDecoder vdec;
+    Require(vdec.OpenMemory(mp4, &error, AV_CODEC_ID_H264),
+            "sustained A/V mux video reopen failed: " + error);
+    int decoded_vframes = 0;
+    int64_t prev_vts = -1;
+    for (;;) {
+      lmflow::ffmpeg::VideoFrame frame;
+      bool eof = false;
+      Require(vdec.NextFrame(&frame, &eof, &error),
+              "sustained A/V mux video decode failed: " + error);
+      if (eof) break;
+      Require(frame.width == 64 && frame.height == 48,
+              "sustained A/V mux decoded frame size mismatch");
+      Require(frame.timestamp_us > prev_vts,
+              "sustained A/V mux video timestamps must strictly increase");
+      prev_vts = frame.timestamp_us;
+      ++decoded_vframes;
+    }
+    Require(decoded_vframes == kVideoFrames,
+            "sustained A/V mux video frame count mismatch: got " +
+                std::to_string(decoded_vframes));
+
+    lmflow::ffmpeg::AudioDecoder adec;
+    Require(adec.OpenMemory(mp4, 0, 0, &error, AV_CODEC_ID_MP3),
+            "sustained A/V mux audio reopen failed: " + error);
+    int64_t decoded_asamples = 0;
+    for (;;) {
+      lmflow::ffmpeg::AudioFrame frame;
+      bool eof = false;
+      Require(adec.NextFrame(&frame, &eof, &error),
+              "sustained A/V mux audio decode failed: " + error);
+      if (eof) break;
+      Require(frame.channels > 0, "sustained A/V mux audio channels invalid");
+      decoded_asamples += static_cast<int64_t>(frame.samples.size() / frame.channels);
+    }
+    Require(decoded_asamples >= kAudioSamples - 2048,
+            "sustained A/V mux decoded audio samples too short: got " +
+                std::to_string(decoded_asamples));
+
+    if (run == 0) {
+      Require(graph.reset().ok(), "sustained A/V capture+mux reset failed");
+    }
+  }
+  std::printf("ffmpeg_graph_test: sustained dual A/V capture + mux soak (2x 90f / 48000 samples) passed\n");
 }
 
 void TestDecoderReopenMemoryIsSafe(const TempDir& dir) {
@@ -1723,6 +2068,9 @@ int main(int argc, char** argv) {
     TestMediaMux(dir);
     TestMediaMuxGraphResetReuse(dir);
     TestCaptureGraphResetReuse();
+    TestCaptureReconnectOptionsAndValidation();
+    TestCaptureUnboundedCancelAndResetRecovery();
+    TestCaptureSustainedAvMuxSoak(dir);
     TestDecoderReopenMemoryIsSafe(dir);
     {
       if (HasEncoder("libx264")) {

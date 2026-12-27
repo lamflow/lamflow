@@ -1612,6 +1612,11 @@ non-negative and strictly increasing; duplicate or decreasing timestamps are rej
 `video.fps_num` / `video.fps_den` remains stream rate metadata and supplies the nominal duration of the
 final frame.
 
+Both `AudioCapture` and `VideoCapture` also accept opt-in transient-error recovery options
+`max_reconnects` (default `0`, disabled) and `reconnect_delay_ms` (default `100`). When enabled,
+transient device read failures close and reopen the capture device, increment `audio.reconnects` /
+`video.reconnects` counters, and preserve strictly monotonic output timestamps across reconnects.
+
 See [`lmflow/examples/ffmpeg/`](https://github.com/lmflow-ai/lmflow/tree/main/lmflow/examples/ffmpeg)
 for graph examples, options, packet metadata, platform capture defaults, and the current
 whole-stream memory and cooperative-cancellation limitations.

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <utility>
@@ -203,6 +204,7 @@ class MediaMuxKernel : public lmflow::Kernel {
   lmflow::Status BeginRun(lmflow::Context &cc) override {
     std::vector<uint8_t>().swap(video_bytes_);
     std::vector<uint8_t>().swap(audio_bytes_);
+    emitted_ = false;
     const std::string format(cc.OptionStr("format", "mp4"));
     if (format != "mp4")
       return cc.Fail(("MediaMux option format must be mp4, got " + format).c_str());
@@ -221,19 +223,43 @@ class MediaMuxKernel : public lmflow::Kernel {
       } else if (!bytes.empty()) {
         if (bytes.size() > destination.max_size() - destination.size())
           return cc.Fail("MediaMux input is too large");
-        destination.insert(destination.end(), bytes.begin(), bytes.end());
+        const size_t old_size = destination.size();
+        destination.resize(old_size + bytes.size());
+        std::memcpy(destination.data() + old_size, bytes.data(), bytes.size());
       }
+    }
+    // Upstream whole-stream encoders (VideoEncode / AudioEncode) emit at
+    // LMFLOW_TS_POST_STREAM in their EndRun(). Returning from a POST_STREAM
+    // Process() without emitting advances the output bound to OneOverPostStream,
+    // which would reject a later EndRun() emission at POST_STREAM. Emit
+    // immediately once both streams are buffered at the POST_STREAM barrier.
+    if (cc.InputTimestamp() == LMFLOW_TS_POST_STREAM && !emitted_ &&
+        !video_bytes_.empty() && !audio_bytes_.empty()) {
+      return EmitMuxed(cc);
     }
     return lmflow::Status::Ok();
   }
 
   lmflow::Status EndRun(lmflow::Context &cc) override {
+    if (emitted_) {
+      std::vector<uint8_t>().swap(video_bytes_);
+      std::vector<uint8_t>().swap(audio_bytes_);
+      return lmflow::Status::Ok();
+    }
+    if (cc.TerminationKind() != LMFLOW_TERMINATION_KIND_NORMAL) {
+      std::vector<uint8_t>().swap(video_bytes_);
+      std::vector<uint8_t>().swap(audio_bytes_);
+      return lmflow::Status::Ok();
+    }
+    return EmitMuxed(cc);
+  }
+
+ private:
+  lmflow::Status EmitMuxed(lmflow::Context &cc) {
     std::vector<uint8_t> video_bytes;
     std::vector<uint8_t> audio_bytes;
     video_bytes.swap(video_bytes_);
     audio_bytes.swap(audio_bytes_);
-    if (cc.TerminationKind() != LMFLOW_TERMINATION_KIND_NORMAL)
-      return lmflow::Status::Ok();
     if (video_bytes.empty())
       return cc.Fail("MediaMux requires a non-empty video input on port 0");
     if (audio_bytes.empty())
@@ -251,12 +277,13 @@ class MediaMuxKernel : public lmflow::Kernel {
     cc.Emit(0, std::move(packet));
     cc.CounterAdd("media.packets_muxed", packet_count);
     cc.CounterAdd("media.bytes_out", static_cast<int64_t>(output_bytes.size()));
+    emitted_ = true;
     return lmflow::Status::Ok();
   }
 
- private:
   std::vector<uint8_t> video_bytes_;
   std::vector<uint8_t> audio_bytes_;
+  bool emitted_ = false;
 };
 
 } // namespace

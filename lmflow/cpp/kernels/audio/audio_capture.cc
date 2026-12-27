@@ -1,7 +1,9 @@
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <thread>
 
 #include "ffmpeg/audio_ffmpeg.hpp"
 
@@ -15,6 +17,12 @@ class AudioCaptureKernel : public lmflow::Kernel {
   lmflow::Status BeginRun(lmflow::Context& cc) override {
     captured_frames_ = 0;
     done_ = false;
+    reconnects_used_ = 0;
+    has_emitted_ts_ = false;
+    last_emitted_ts_ = 0;
+    reconnect_ts_offset_ = 0;
+    needs_reconnect_offset_ = false;
+    last_chunk_duration_us_ = 20000;
     input_format_ = cc.OptionStr("input_format", lmflow::ffmpeg::DefaultAudioInputFormat());
     const char* path = nullptr;
     if (cc.RequireOption("path", &path) != LMFLOW_OK || !path || !*path)
@@ -29,7 +37,10 @@ class AudioCaptureKernel : public lmflow::Kernel {
     }
     duration_ms_ = cc.OptionI64("duration_ms", 0);
     max_frames_ = cc.OptionI64("max_frames", 0);
-    if (sample_rate_ < 0 || channels_ < 0 || duration_ms_ < 0 || max_frames_ < 0)
+    max_reconnects_ = cc.OptionI64("max_reconnects", 0);
+    reconnect_delay_ms_ = cc.OptionI64("reconnect_delay_ms", 100);
+    if (sample_rate_ < 0 || channels_ < 0 || duration_ms_ < 0 ||
+        max_frames_ < 0 || max_reconnects_ < 0 || reconnect_delay_ms_ < 0)
       return cc.Fail("AudioCapture options must be non-negative");
     std::string error;
     if (!decoder_.OpenDevice(input_format_.c_str(), path_.c_str(), sample_rate_,
@@ -47,8 +58,11 @@ class AudioCaptureKernel : public lmflow::Kernel {
     lmflow::ffmpeg::AudioFrame frame;
     bool eof = false;
     std::string error;
-    if (!lmflow::ffmpeg::NextNonEmptyAudioFrame(&decoder_, &frame, &eof, &error))
-      return cc.Fail(("AudioCapture: " + error).c_str());
+    while (!lmflow::ffmpeg::NextNonEmptyAudioFrame(&decoder_, &frame, &eof,
+                                                   &error)) {
+      if (!TryReconnect(cc, &error))
+        return cc.Fail(("AudioCapture: " + error).c_str());
+    }
     if (eof) {
       done_ = true;
       cc.SourceDone();
@@ -69,6 +83,7 @@ class AudioCaptureKernel : public lmflow::Kernel {
     }
     if (frames < static_cast<int64_t>(frame.samples.size() / frame.channels))
       frame.samples.resize(static_cast<size_t>(frames * frame.channels));
+    AdjustTimestamp(&frame, frames);
     lmflow::Packet packet = lmflow::ffmpeg::MakeAudioPacket(frame);
     if (packet.IsEmpty()) return cc.Fail("AudioCapture: failed to allocate output buffer");
     cc.Emit(0, std::move(packet));
@@ -93,6 +108,56 @@ class AudioCaptureKernel : public lmflow::Kernel {
   }
 
  private:
+  bool TryReconnect(lmflow::Context& cc, std::string* error) {
+    while (reconnects_used_ < max_reconnects_) {
+      decoder_.Close();
+      if (reconnect_delay_ms_ > 0) {
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(reconnect_delay_ms_));
+      }
+      ++reconnects_used_;
+      cc.CounterAdd("audio.reconnects", 1);
+      std::string reopen_error;
+      if (decoder_.OpenDevice(input_format_.c_str(), path_.c_str(),
+                              sample_rate_, channels_, &reopen_error)) {
+        needs_reconnect_offset_ = has_emitted_ts_;
+        return true;
+      }
+      if (error) *error = reopen_error;
+    }
+    return false;
+  }
+
+  void AdjustTimestamp(lmflow::ffmpeg::AudioFrame* frame, int64_t frames) {
+    int64_t ts = frame->timestamp_us < 0 ? 0 : frame->timestamp_us;
+    if (needs_reconnect_offset_) {
+      const int64_t step = std::max<int64_t>(1, last_chunk_duration_us_);
+      const int64_t min_next =
+          last_emitted_ts_ >= LMFLOW_TS_MAX - step
+              ? LMFLOW_TS_MAX
+              : last_emitted_ts_ + step;
+      reconnect_ts_offset_ = ts < min_next ? (min_next - ts) : 0;
+      needs_reconnect_offset_ = false;
+    }
+    if (reconnect_ts_offset_ > 0) {
+      ts = ts > LMFLOW_TS_MAX - reconnect_ts_offset_
+               ? LMFLOW_TS_MAX
+               : ts + reconnect_ts_offset_;
+    }
+    if (has_emitted_ts_ && ts <= last_emitted_ts_) {
+      ts = last_emitted_ts_ < LMFLOW_TS_MAX ? last_emitted_ts_ + 1
+                                            : LMFLOW_TS_MAX;
+    }
+    frame->timestamp_us = ts;
+    last_emitted_ts_ = ts;
+    has_emitted_ts_ = true;
+    if (frame->sample_rate > 0 && frames > 0) {
+      const int64_t dur = av_rescale_q(frames, AVRational{1, frame->sample_rate},
+                                       AVRational{1, 1000000});
+      if (dur > 0) last_chunk_duration_us_ = dur;
+    }
+  }
+
   int64_t DurationLimitFrames(int sample_rate) const {
     if (duration_ms_ <= 0 || sample_rate <= 0) return 0;
     const int64_t limit = av_rescale_q_rnd(
@@ -107,7 +172,15 @@ class AudioCaptureKernel : public lmflow::Kernel {
   int channels_ = 0;
   int64_t duration_ms_ = 0;
   int64_t max_frames_ = 0;
+  int64_t max_reconnects_ = 0;
+  int64_t reconnect_delay_ms_ = 100;
+  int64_t reconnects_used_ = 0;
   int64_t captured_frames_ = 0;
+  bool has_emitted_ts_ = false;
+  int64_t last_emitted_ts_ = 0;
+  int64_t reconnect_ts_offset_ = 0;
+  bool needs_reconnect_offset_ = false;
+  int64_t last_chunk_duration_us_ = 20000;
   bool done_ = false;
 };
 }  // namespace
