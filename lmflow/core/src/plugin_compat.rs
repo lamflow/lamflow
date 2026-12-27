@@ -201,6 +201,10 @@ impl fmt::Display for SemVer {
     }
 }
 
+fn is_numeric_ident(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn compare_pre_identifiers(a: &str, b: &str) -> Ordering {
     let mut a_it = a.split('.');
     let mut b_it = b.split('.');
@@ -213,11 +217,21 @@ fn compare_pre_identifiers(a: &str, b: &str) -> Ordering {
                 if ai == bi {
                     continue;
                 }
-                match (ai.parse::<u64>(), bi.parse::<u64>()) {
-                    (Ok(an), Ok(bn)) => return an.cmp(&bn),
-                    (Ok(_), Err(_)) => return Ordering::Less,
-                    (Err(_), Ok(_)) => return Ordering::Greater,
-                    (Err(_), Err(_)) => return ai.cmp(bi),
+                // SemVer 2.0.0 §11.4: numeric identifiers compare numerically
+                // (arbitrary precision, no u64 overflow fallback) and always have
+                // lower precedence than alphanumeric identifiers.
+                match (is_numeric_ident(ai), is_numeric_ident(bi)) {
+                    (true, true) => {
+                        let an = ai.trim_start_matches('0');
+                        let bn = bi.trim_start_matches('0');
+                        let ord = an.len().cmp(&bn.len()).then_with(|| an.cmp(bn));
+                        if ord != Ordering::Equal {
+                            return ord;
+                        }
+                    }
+                    (true, false) => return Ordering::Less,
+                    (false, true) => return Ordering::Greater,
+                    (false, false) => return ai.cmp(bi),
                 }
             }
         }
@@ -243,37 +257,56 @@ impl PartialOrd for SemVer {
     }
 }
 
-/// Parse a SemVer string (accepts optional leading `v`/`V`, e.g. `"0.8.0"`, `"v0.10.0-rc.1"`).
+/// Parse a strict SemVer 2.0.0 string (e.g. `"0.8.0"`, `"0.10.0-rc.1"`, `"1.0.0+build.1"`).
+///
+/// Enforces the full SemVer 2.0.0 grammar:
+/// - No leading `v`/`V` prefix and no leading/trailing whitespace.
+/// - Exactly three dot-separated numeric core components (`MAJOR.MINOR.PATCH`) with no leading zeroes.
+/// - Optional `-pre` with non-empty dot-separated `[0-9A-Za-z-]+` identifiers; numeric pre-release
+///   identifiers must not contain leading zeroes.
+/// - Optional `+build` with non-empty dot-separated `[0-9A-Za-z-]+` identifiers (ignored in precedence).
 pub fn parse_semver(raw: &str) -> std::result::Result<SemVer, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if raw.is_empty() {
         return Err("version string must not be empty".to_string());
     }
-    let without_v = trimmed
-        .strip_prefix('v')
-        .or_else(|| trimmed.strip_prefix('V'))
-        .unwrap_or(trimmed);
-    let without_build = match without_v.split_once('+') {
+    if raw.bytes().any(|b| b.is_ascii_whitespace()) {
+        return Err(format!(
+            "invalid SemVer 2.0.0 `{raw}` (whitespace is not permitted)"
+        ));
+    }
+    let without_build = match raw.split_once('+') {
         Some((head, build)) => {
             if build.is_empty()
-                || !build
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
-            {
-                return Err(format!("invalid build metadata in version `{raw}`"));
-            }
-            head
-        }
-        None => without_v,
-    };
-    let (core, pre) = match without_build.split_once('-') {
-        Some((c, p)) => {
-            if p.is_empty()
-                || p.split('.').any(|seg| {
+                || build.split('.').any(|seg| {
                     seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 })
             {
-                return Err(format!("invalid pre-release identifier in version `{raw}`"));
+                return Err(format!(
+                    "invalid SemVer 2.0.0 build metadata in version `{raw}`"
+                ));
+            }
+            head
+        }
+        None => raw,
+    };
+    let (core, pre) = match without_build.split_once('-') {
+        Some((c, p)) => {
+            if p.is_empty() {
+                return Err(format!(
+                    "invalid SemVer 2.0.0 pre-release identifier in version `{raw}`"
+                ));
+            }
+            for seg in p.split('.') {
+                if seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                    return Err(format!(
+                        "invalid SemVer 2.0.0 pre-release identifier `{seg}` in version `{raw}`"
+                    ));
+                }
+                if is_numeric_ident(seg) && seg.len() > 1 && seg.starts_with('0') {
+                    return Err(format!(
+                        "invalid SemVer 2.0.0 numeric pre-release identifier `{seg}` with leading zero in version `{raw}`"
+                    ));
+                }
             }
             (c, Some(p.to_string()))
         }
@@ -282,28 +315,33 @@ pub fn parse_semver(raw: &str) -> std::result::Result<SemVer, String> {
     let mut parts = core.split('.');
     let Some(maj_s) = parts.next() else {
         return Err(format!(
-            "invalid SemVer `{raw}` (expected MAJOR.MINOR.PATCH)"
+            "invalid SemVer 2.0.0 `{raw}` (expected MAJOR.MINOR.PATCH)"
         ));
     };
     let Some(min_s) = parts.next() else {
         return Err(format!(
-            "invalid SemVer `{raw}` (expected MAJOR.MINOR.PATCH)"
+            "invalid SemVer 2.0.0 `{raw}` (expected MAJOR.MINOR.PATCH)"
         ));
     };
     let Some(pat_s) = parts.next() else {
         return Err(format!(
-            "invalid SemVer `{raw}` (expected MAJOR.MINOR.PATCH)"
+            "invalid SemVer 2.0.0 `{raw}` (expected MAJOR.MINOR.PATCH)"
         ));
     };
     if parts.next().is_some() {
         return Err(format!(
-            "invalid SemVer `{raw}` (expected exactly three numeric components)"
+            "invalid SemVer 2.0.0 `{raw}` (expected exactly three numeric components)"
         ));
     }
     let parse_part = |s: &str| -> std::result::Result<u64, String> {
         if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
             return Err(format!(
-                "invalid numeric component `{s}` in version `{raw}`"
+                "invalid SemVer 2.0.0 numeric component `{s}` in version `{raw}`"
+            ));
+        }
+        if s.len() > 1 && s.starts_with('0') {
+            return Err(format!(
+                "invalid SemVer 2.0.0 numeric component `{s}` with leading zero in version `{raw}`"
             ));
         }
         s.parse::<u64>()
@@ -503,14 +541,8 @@ impl PluginAbiDeclaration {
     /// Resolve the canonical minimum Runtime version, rejecting contradictory aliases.
     pub fn resolved_min_runtime(&self, subject: &str) -> std::result::Result<Option<&str>, String> {
         match (
-            self.min_lmflow_version
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty()),
-            self.min_runtime_version
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty()),
+            self.min_lmflow_version.as_deref(),
+            self.min_runtime_version.as_deref(),
         ) {
             (Some(a), Some(b)) => {
                 let va = parse_semver(a).map_err(|e| {
@@ -662,21 +694,88 @@ mod tests {
     use super::*;
 
     #[test]
-    fn semver_parsing_and_ordering_handles_prereleases_and_v_prefix() {
-        assert!(parse_semver("0.5.0").unwrap() < parse_semver("0.5.1").unwrap());
-        assert!(parse_semver("0.9.9").unwrap() < parse_semver("0.10.0").unwrap());
-        assert!(parse_semver("0.10.0-rc.1").unwrap() < parse_semver("0.10.0").unwrap());
-        assert!(parse_semver("0.10.0-alpha.2").unwrap() < parse_semver("0.10.0-alpha.10").unwrap());
+    fn semver_2_0_0_strict_parsing_and_precedence() {
+        // Core & SemVer 2.0.0 §11 precedence chain
+        let ordered = [
+            "0.5.0",
+            "0.5.1",
+            "0.9.9",
+            "0.10.0-alpha.2",
+            "0.10.0-alpha.10",
+            "0.10.0-rc.1",
+            "0.10.0",
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+        ];
+        for win in ordered.windows(2) {
+            let a = parse_semver(win[0]).unwrap();
+            let b = parse_semver(win[1]).unwrap();
+            assert!(a < b, "expected {} < {}", win[0], win[1]);
+        }
+
+        // Build metadata is ignored for precedence; leading zeros allowed in build metadata
         assert_eq!(
-            parse_semver("v0.10.0").unwrap(),
-            parse_semver("0.10.0+build.1").unwrap()
+            parse_semver("0.10.0").unwrap(),
+            parse_semver("0.10.0+build.001").unwrap()
+        );
+        assert_eq!(
+            parse_semver("1.0.0-alpha.0+001").unwrap(),
+            parse_semver("1.0.0-alpha.0+20130313144700").unwrap()
         );
 
-        assert!(parse_semver("").is_err());
-        assert!(parse_semver("0.10").is_err());
-        assert!(parse_semver("0.10.0.1").is_err());
-        assert!(parse_semver("abc.1.0").is_err());
-        assert!(parse_semver("0.10.0-").is_err());
+        // Alphanumeric pre-release identifiers may start with 0 (SemVer 2.0.0 §9)
+        assert!(parse_semver("1.0.0-01a").is_ok());
+        assert!(parse_semver("1.0.0-0-1").is_ok());
+        assert!(parse_semver("1.0.0-0").unwrap() < parse_semver("1.0.0-01a").unwrap());
+
+        // Numeric pre-release comparison handles arbitrarily large integers without u64 overflow
+        assert!(
+            parse_semver("1.0.0-99999999999999999999").unwrap()
+                < parse_semver("1.0.0-100000000000000000000").unwrap()
+        );
+
+        // Strict rejections per SemVer 2.0.0 BNF
+        let invalid = [
+            "",
+            " ",
+            " 0.10.0",
+            "0.10.0 ",
+            "v0.10.0",
+            "V0.10.0",
+            "+1.0.0",
+            "0.10",
+            "0.10.0.1",
+            "abc.1.0",
+            "01.2.3",
+            "1.02.3",
+            "1.2.03",
+            "00.0.0",
+            "0.10.0-",
+            "0.10.0-01",
+            "0.10.0-00",
+            "0.10.0-alpha.01",
+            "0.10.0-alpha..1",
+            "0.10.0-.alpha",
+            "0.10.0-alpha.",
+            "0.10.0+",
+            "0.10.0+a..b",
+            "0.10.0+.1",
+            "0.10.0+1.",
+            "0.10.0+a+b",
+            "0.10.0+bad_char",
+        ];
+        for bad in invalid {
+            assert!(
+                parse_semver(bad).is_err(),
+                "expected strict SemVer 2.0.0 rejection for {bad:?}"
+            );
+        }
     }
 
     #[test]

@@ -23,7 +23,8 @@
     },
     "version": {
       "type": "string",
-      "description": "INFORMATIONAL. Plugin release SemVer string."
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+      "description": "INFORMATIONAL. Plugin release strict SemVer 2.0.0 string (no leading v)."
     },
     "license": {
       "type": "string",
@@ -57,13 +58,13 @@
         },
         "min_lmflow_version": {
           "type": "string",
-          "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
-          "description": "ENFORCED. Lowest LMFlow Runtime SemVer actually tested and supported (e.g. \"0.8.0\"). Omitting this field triggers an explicit legacy-migration warning rather than claiming verified compatibility."
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+          "description": "ENFORCED. Lowest LMFlow Runtime strict SemVer 2.0.0 string (no leading v, e.g. \"0.8.0\"). Omitting this field triggers an explicit legacy-migration warning rather than claiming verified compatibility."
         },
         "min_runtime_version": {
           "type": "string",
-          "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
-          "description": "ENFORCED alias for min_lmflow_version. If both are present they must resolve to equal SemVer values."
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+          "description": "ENFORCED alias for min_lmflow_version (strict SemVer 2.0.0, no leading v). If both are present they must resolve to equal SemVer values."
         },
         "required_features": {
           "type": "array",

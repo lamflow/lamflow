@@ -324,6 +324,203 @@ let package = Package(
             self.assertEqual(brew_entry["support_status"], "declared")
             self.assertEqual(cm.validate_entry(brew_entry), [])
 
+    def test_strict_semver_2_0_0_across_python_and_schemas(self) -> None:
+        import re
+
+        valid_versions = [
+            "0.0.0",
+            "0.5.1",
+            "0.10.0",
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-0.3.7",
+            "1.0.0-x.7.z.92",
+            "1.0.0-01a",
+            "1.0.0-alpha+001",
+            "1.0.0+20130313144700",
+            "1.0.0-beta+exp.sha.5114f85",
+            "1.0.0+21AF26D3----117B344092BD",
+        ]
+        invalid_versions = [
+            "",
+            " 0.10.0",
+            "0.10.0 ",
+            "v0.10.0",
+            "V0.10.0",
+            "+1.0.0",
+            "0.10",
+            "0.10.0.1",
+            "01.2.3",
+            "1.02.3",
+            "1.2.03",
+            "00.0.0",
+            "1.0.0-",
+            "1.0.0-01",
+            "1.0.0-00",
+            "1.0.0-alpha.01",
+            "1.0.0-alpha..1",
+            "1.0.0-.alpha",
+            "1.0.0-alpha.",
+            "1.0.0+",
+            "1.0.0+a..b",
+            "1.0.0+.1",
+            "1.0.0+1.",
+            "1.0.0+a+b",
+            "1.0.0+bad_char",
+        ]
+
+        plugin_schema = json.loads((REPO_ROOT / "docs" / "plugin-manifest.schema.json").read_text(encoding="utf-8"))
+        matrix_schema = json.loads((REPO_ROOT / "docs" / "release-compat-matrix.schema.json").read_text(encoding="utf-8"))
+        schema_semver_patterns = [
+            plugin_schema["properties"]["version"]["pattern"],
+            plugin_schema["properties"]["abi"]["properties"]["min_lmflow_version"]["pattern"],
+            plugin_schema["properties"]["abi"]["properties"]["min_runtime_version"]["pattern"],
+            matrix_schema["properties"]["release_candidate"]["properties"]["runtime_version"]["pattern"],
+            matrix_schema["$defs"]["matrixEntry"]["properties"]["declared_min_lmflow_version"]["pattern"],
+        ]
+        tag_schema_re = re.compile(matrix_schema["properties"]["release_candidate"]["properties"]["tag"]["pattern"])
+        sdk_ver_schema_re = re.compile(matrix_schema["$defs"]["matrixEntry"]["properties"]["sdk_version"]["pattern"])
+
+        for v in valid_versions:
+            self.assertTrue(cm.is_strict_semver(v), f"expected valid SemVer 2.0.0: {v!r}")
+            self.assertTrue(cm.is_strict_semver_tag(f"v{v}"), f"expected valid tag: v{v}")
+            self.assertIsNotNone(tag_schema_re.fullmatch(f"v{v}"), f"tag schema rejected v{v}")
+            self.assertIsNotNone(sdk_ver_schema_re.fullmatch(f"v{v}"), f"sdk_version schema rejected v{v}")
+            for pat in schema_semver_patterns:
+                self.assertIsNotNone(re.fullmatch(pat, v), f"schema pattern {pat} rejected {v!r}")
+            self.assertEqual(
+                cm.infer_tag_from_sdk_filename(f"lmflow-v{v}-linux-x86_64.tar.gz"),
+                f"v{v}",
+            )
+
+        for bad in invalid_versions:
+            self.assertFalse(cm.is_strict_semver(bad), f"expected invalid SemVer 2.0.0: {bad!r}")
+            self.assertFalse(cm.is_strict_semver_tag(f"v{bad}"), f"expected invalid tag: v{bad}")
+            self.assertIsNone(tag_schema_re.fullmatch(f"v{bad}"), f"tag schema accepted v{bad}")
+            self.assertIsNone(sdk_ver_schema_re.fullmatch(f"v{bad}"), f"sdk_version schema accepted v{bad}")
+            for pat in schema_semver_patterns:
+                self.assertIsNone(re.fullmatch(pat, bad), f"schema pattern {pat} accepted {bad!r}")
+            with self.assertRaises(ValueError):
+                cm.validate_released_sdk_tag(f"v{bad}", sdk_mode="rc_artifact")
+            with self.assertRaises(ValueError):
+                cm.validate_released_sdk_tag(f"v{bad}", sdk_mode="min_released_sdk")
+
+        # Entry declared_min_lmflow_version and build-metadata hyphen is_prerelease checks
+        bad_min_entry = make_entry(declared_min_lmflow_version="v0.5.1")
+        self.assertTrue(any("declared_min_lmflow_version" in e for e in cm.validate_entry(bad_min_entry)))
+        bad_lz_entry = make_entry(declared_min_lmflow_version="01.0.0")
+        self.assertTrue(any("declared_min_lmflow_version" in e for e in cm.validate_entry(bad_lz_entry)))
+
+        # Build metadata containing a hyphen must NOT mark release as prerelease
+        build_only_entry = make_entry(sdk_version="v1.0.0+build-1")
+        report = cm.assemble_matrix(
+            tag="v1.0.0+build-1",
+            runtime_version="1.0.0+build-1",
+            source_commit=FAKE_COMMIT,
+            entries=[build_only_entry],
+        )
+        self.assertFalse(report["release_candidate"]["is_prerelease"])
+
+        # Tag / runtime_version mismatch must fail
+        with self.assertRaises(ValueError):
+            cm.assemble_matrix(
+                tag="v1.0.0",
+                runtime_version="1.0.1",
+                source_commit=FAKE_COMMIT,
+                entries=[make_entry()],
+            )
+
+    def test_missing_required_entries_fail_gate_and_never_pass_silently(self) -> None:
+        req_ok = make_entry(id="sdk-consumer:linux-x86_64:rc", gate_tier="required", outcome="pass")
+        report = cm.assemble_matrix(
+            tag="v0.11.0-rc.1",
+            runtime_version="0.11.0-rc.1",
+            source_commit=FAKE_COMMIT,
+            entries=[req_ok],
+            required_entry_ids=[
+                "sdk-consumer:linux-x86_64:rc",
+                "sdk-consumer:linux-aarch64:rc",
+                "plugin:lmflow-onnx:rc:linux-x86_64",
+                "plugin:lmflow-onnx:min-sdk:linux-x86_64",
+            ],
+        )
+        self.assertEqual(report["summary"]["overall_gate_status"], "fail")
+        self.assertEqual(report["summary"]["required"]["total"], 4)
+        self.assertEqual(report["summary"]["required"]["passed"], 1)
+        self.assertEqual(report["summary"]["required"]["failed"], 3)
+        missing_ids = {e["id"] for e in report["entries"] if e["outcome"] == "fail"}
+        self.assertEqual(
+            missing_ids,
+            {
+                "sdk-consumer:linux-aarch64:rc",
+                "plugin:lmflow-onnx:rc:linux-x86_64",
+                "plugin:lmflow-onnx:min-sdk:linux-x86_64",
+            },
+        )
+
+        # CLI --require-entry with empty entries-dir still produces report and exits 1 under --strict-gate
+        with tempfile.TemporaryDirectory(prefix="lmflow-missing-req-") as td:
+            root = Path(td)
+            empty_dir = root / "entries"
+            empty_dir.mkdir()
+            out_json = root / "matrix.json"
+            out_md = root / "matrix.md"
+            rc = cm.main([
+                "assemble",
+                "--tag", "v0.11.0-rc.1",
+                "--commit", FAKE_COMMIT,
+                "--entries-dir", str(empty_dir),
+                "--require-entry", "sdk-consumer:linux-x86_64:rc",
+                "--out-json", str(out_json),
+                "--out-md", str(out_md),
+                "--strict-gate",
+            ])
+            self.assertEqual(rc, 1)
+            self.assertTrue(out_json.is_file())
+            self.assertTrue(out_md.is_file())
+            data = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(data["summary"]["overall_gate_status"], "fail")
+
+    def test_release_workflow_gates_all_publish_jobs_behind_compat_matrix(self) -> None:
+        import re
+
+        release_yml = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        compat_yml = (REPO_ROOT / ".github" / "workflows" / "compat-matrix.yml").read_text(encoding="utf-8")
+
+        def job_block(text: str, job_name: str) -> str:
+            m = re.search(rf"^  {re.escape(job_name)}:\n((?:    .*\n|\n)*)", text, re.MULTILINE)
+            self.assertIsNotNone(m, f"missing job {job_name!r}")
+            return m.group(1)
+
+        stage_blk = job_block(release_yml, "stage-release")
+        compat_blk = job_block(release_yml, "compat-matrix")
+        gh_rel_blk = job_block(release_yml, "github-release")
+        pypi_blk = job_block(release_yml, "publish")
+        crates_blk = job_block(release_yml, "crates-io")
+
+        self.assertIn("release-checksums", stage_blk)
+        self.assertIn("needs: [stage-release]", compat_blk)
+        self.assertNotIn("needs: [github-release]", compat_blk)
+        self.assertIn("candidate_sdk_source: artifact", compat_blk)
+        self.assertIn("attach_to_release: false", compat_blk)
+
+        # Every official publishing job MUST depend on compat-matrix
+        self.assertRegex(gh_rel_blk, r"needs:\s*\[[^\]]*\bcompat-matrix\b")
+        self.assertIn("sha256sum -c SHA256SUMS.txt", gh_rel_blk)
+        self.assertRegex(pypi_blk, r"needs:\s*\[[^\]]*\bcompat-matrix\b")
+        self.assertRegex(crates_blk, r"needs:\s*\[[^\]]*\bcompat-matrix\b")
+
+        # compat-matrix.yml MUST enforce all 4 Milestone 1 Required entries and job results
+        for req_id in (
+            "sdk-consumer:linux-x86_64:rc",
+            "sdk-consumer:linux-aarch64:rc",
+            "plugin:lmflow-onnx:rc:linux-x86_64",
+            "plugin:lmflow-onnx:min-sdk:linux-x86_64",
+        ):
+            self.assertIn(f"--require-entry {req_id}", compat_yml)
+        self.assertIn("needs.sdk-consumer.result != 'success'", compat_yml)
+        self.assertIn("needs.plugin-lmflow-onnx.result != 'success'", compat_yml)
+
     def test_schema_json_is_valid_json(self) -> None:
         schema_path = REPO_ROOT / "docs" / "release-compat-matrix.schema.json"
         schema = json.loads(schema_path.read_text(encoding="utf-8"))

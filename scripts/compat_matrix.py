@@ -35,8 +35,13 @@ DEFAULT_LMFLOW_REPO = "lmflow-ai/lmflow"
 DEFAULT_APPLE_REPO = "lmflow-ai/lmflow-apple"
 DEFAULT_HOMEBREW_REPO = "lmflow-ai/homebrew-tap"
 
-SEMVER_TAG_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$")
-SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$")
+_SEMVER_CORE = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+_SEMVER_PRERELEASE_ID = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+_SEMVER_PRERELEASE = rf"(?:-{_SEMVER_PRERELEASE_ID}(?:\.{_SEMVER_PRERELEASE_ID})*)"
+_SEMVER_BUILD = r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)"
+SEMVER_PATTERN = rf"{_SEMVER_CORE}{_SEMVER_PRERELEASE}?{_SEMVER_BUILD}?"
+SEMVER_RE = re.compile(rf"^{SEMVER_PATTERN}$")
+SEMVER_TAG_RE = re.compile(rf"^v{SEMVER_PATTERN}$")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 ENTRY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]*$")
@@ -192,19 +197,32 @@ def parse_plugin_yaml(text: str) -> dict[str, Any]:
     return result
 
 
+def is_strict_semver(version: str) -> bool:
+    """Return True iff version conforms strictly to SemVer 2.0.0 (no leading v, no whitespace)."""
+    return isinstance(version, str) and bool(SEMVER_RE.fullmatch(version))
+
+
+def is_strict_semver_tag(tag: str) -> bool:
+    """Return True iff tag matches v<strict SemVer 2.0.0> (no surrounding whitespace)."""
+    return isinstance(tag, str) and bool(SEMVER_TAG_RE.fullmatch(tag))
+
+
 def validate_released_sdk_tag(tag: str, *, sdk_mode: str) -> str:
-    """Strictly forbid branch/HEAD/main fallback when consuming a released SDK."""
-    cleaned = tag.strip()
+    """Strictly enforce v<SemVer 2.0.0> tags and forbid branch/HEAD/main fallback."""
+    if not isinstance(tag, str) or tag != tag.strip():
+        raise ValueError(f"SDK tag must not contain leading/trailing whitespace, got {tag!r}")
     if sdk_mode == "min_released_sdk":
-        if cleaned.lower() in FORBIDDEN_MIN_SDK_REFS or not SEMVER_TAG_RE.match(cleaned):
+        if tag.lower() in FORBIDDEN_MIN_SDK_REFS or not is_strict_semver_tag(tag):
             raise ValueError(
-                f"min_released_sdk forbids unpinned or branch ref {tag!r}; "
-                "must be an exact published release tag matching vX.Y.Z"
+                f"min_released_sdk forbids unpinned, branch, or non-SemVer ref {tag!r}; "
+                "must be an exact published release tag matching v<SemVer 2.0.0>"
             )
     else:
-        if not cleaned or cleaned.lower() in {"main", "master", "head", "auto"}:
-            raise ValueError(f"sdk_version must be a concrete release/RC tag, got {tag!r}")
-    return cleaned
+        if tag.lower() in FORBIDDEN_MIN_SDK_REFS or not is_strict_semver_tag(tag):
+            raise ValueError(
+                f"sdk_version must be a concrete v<SemVer 2.0.0> release/RC tag, got {tag!r}"
+            )
+    return tag
 
 
 def run_cmd(
@@ -337,9 +355,9 @@ def extract_archive(archive: Path, dest: Path) -> Path:
 
 
 def infer_tag_from_sdk_filename(name: str) -> str:
-    m = re.match(r"^lmflow-(v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)-", name)
+    m = re.match(rf"^lmflow-(v{SEMVER_PATTERN})-(?:linux|macos|windows|android|ios)-", name)
     if not m:
-        raise ValueError(f"cannot infer release tag from SDK filename {name!r}; pass --sdk-tag")
+        raise ValueError(f"cannot infer strict SemVer 2.0.0 release tag from SDK filename {name!r}; pass --sdk-tag")
     return m.group(1)
 
 
@@ -360,9 +378,15 @@ def acquire_sdk_archive(
         resolved_tag = sdk_tag or infer_tag_from_sdk_filename(sdk_archive.name)
         validate_released_sdk_tag(resolved_tag, sdk_mode=sdk_mode)
         digest, size = sha256_file(sdk_archive)
-        if checksums_path and checksums_path.is_file():
+        if checksums_path is not None:
+            if not checksums_path.is_file():
+                raise FileNotFoundError(f"checksums file not found: {checksums_path}")
             sums = parse_checksums_file(checksums_path)
-            if sdk_archive.name in sums and sums[sdk_archive.name] != digest:
+            if sdk_archive.name not in sums:
+                raise RuntimeError(
+                    f"SDK archive {sdk_archive.name} missing from checksum manifest {checksums_path}"
+                )
+            if sums[sdk_archive.name] != digest:
                 raise RuntimeError(
                     f"SDK archive {sdk_archive.name} SHA-256 mismatch against {checksums_path}: "
                     f"expected {sums[sdk_archive.name]}, got {digest}"
@@ -741,6 +765,11 @@ def cmd_verify_plugin_source(args: argparse.Namespace) -> int:
             declared_req_feats = list(manifest["abi"].get("required_features") or [])
             declared_kernels = set(manifest.get("kernels") or [])
 
+            if declared_min_ver is not None and not is_strict_semver(declared_min_ver):
+                raise ValueError(
+                    f"{args.plugin_repo}@{args.plugin_ref} plugin.yaml abi.min_lmflow_version "
+                    f"{declared_min_ver!r} is not valid strict SemVer 2.0.0"
+                )
             target_sdk_tag = args.sdk_tag
             if args.sdk_mode == "min_released_sdk":
                 if not target_sdk_tag:
@@ -748,7 +777,7 @@ def cmd_verify_plugin_source(args: argparse.Namespace) -> int:
                         raise ValueError(
                             f"{args.plugin_repo}@{args.plugin_ref} plugin.yaml does not declare abi.min_lmflow_version"
                         )
-                    target_sdk_tag = declared_min_ver if declared_min_ver.startswith("v") else f"v{declared_min_ver}"
+                    target_sdk_tag = f"v{declared_min_ver}"
                 validate_released_sdk_tag(target_sdk_tag, sdk_mode="min_released_sdk")
 
             archive, resolved_sdk_tag, sdk_sha, sdk_size, src_url = acquire_sdk_archive(
@@ -1443,12 +1472,22 @@ def validate_entry(entry: dict[str, Any]) -> list[str]:
     if sdk_mode not in VALID_SDK_MODES:
         errs.append(f"{eid}: invalid sdk_mode {sdk_mode!r}")
 
-    sdk_ver = str(entry.get("sdk_version", ""))
-    if sdk_mode == "min_released_sdk":
-        if sdk_ver.lower() in FORBIDDEN_MIN_SDK_REFS or not SEMVER_TAG_RE.match(sdk_ver):
-            errs.append(
-                f"{eid}: min_released_sdk entry cannot use {sdk_ver!r} (silent main/branch fallback forbidden)"
-            )
+    sdk_ver = entry.get("sdk_version")
+    outcome_raw = entry.get("outcome")
+    if not isinstance(sdk_ver, str) or not sdk_ver:
+        errs.append(f"{eid}: sdk_version must be a non-empty string")
+    elif sdk_mode == "min_released_sdk":
+        if not (sdk_ver == "unresolved" and outcome_raw == "fail"):
+            if sdk_ver.lower() in FORBIDDEN_MIN_SDK_REFS or not is_strict_semver_tag(sdk_ver):
+                errs.append(
+                    f"{eid}: min_released_sdk entry cannot use {sdk_ver!r} (silent main/branch fallback forbidden)"
+                )
+    elif not (sdk_ver == "unresolved" and outcome_raw == "fail") and not is_strict_semver_tag(sdk_ver):
+        errs.append(f"{eid}: sdk_version must match v<SemVer 2.0.0>, got {sdk_ver!r}")
+
+    decl_min = entry.get("declared_min_lmflow_version")
+    if decl_min is not None and not is_strict_semver(decl_min):
+        errs.append(f"{eid}: declared_min_lmflow_version must be strict SemVer 2.0.0, got {decl_min!r}")
 
     commit = entry.get("component_commit", "")
     if not isinstance(commit, str) or not HEX40_RE.match(commit):
@@ -1523,6 +1562,53 @@ def validate_exceptions(exceptions: list[dict[str, Any]], entry_ids: set[str]) -
     return errs
 
 
+def _synthesize_missing_required_entry(
+    entry_id: str,
+    *,
+    tag: str,
+    source_commit: str,
+    repository: str,
+    milestone: int,
+    ci_run_url: str,
+) -> dict[str, Any]:
+    is_plugin = entry_id.startswith("plugin:")
+    is_min_sdk = ":min-sdk:" in entry_id
+    parts = entry_id.split(":")
+    component = f"lmflow-ai/{parts[1]}" if is_plugin and len(parts) >= 2 else repository
+    target = parts[-1] if is_plugin and len(parts) >= 4 else (parts[1] if len(parts) >= 2 else "unknown")
+    return {
+        "id": entry_id,
+        "component": component,
+        "kind": "official_plugin" if is_plugin else "sdk_consumer",
+        "gate_tier": "required",
+        "milestone": milestone,
+        "sdk_mode": "min_released_sdk" if is_min_sdk else "rc_artifact",
+        "sdk_version": "unresolved" if is_min_sdk else tag,
+        "sdk_artifact": None,
+        "sdk_artifact_sha256": None,
+        "component_ref": tag,
+        "component_commit": source_commit.lower(),
+        "declared_min_lmflow_version": None,
+        "declared_required_features": [],
+        "platform": {
+            "target": target,
+            "os": "unknown",
+            "arch": "unknown",
+            "toolchain": "missing-ci-entry",
+        },
+        "support_status": "failed",
+        "checks": {
+            "build": "fail",
+            "production_load": "skipped",
+            "representative_runtime_test": "skipped",
+        },
+        "outcome": "fail",
+        "artifacts": [],
+        "ci_run_url": ci_run_url,
+        "notes": "Required compatibility gate job did not produce an evidence entry (job crashed or artifact missing)",
+    }
+
+
 def assemble_matrix(
     *,
     tag: str,
@@ -1530,25 +1616,45 @@ def assemble_matrix(
     source_commit: str,
     entries: list[dict[str, Any]],
     exceptions: list[dict[str, Any]] | None = None,
+    required_entry_ids: list[str] | None = None,
     repository: str = DEFAULT_LMFLOW_REPO,
     core_abi: int = DEFAULT_CORE_ABI,
     plugin_abi: int = DEFAULT_PLUGIN_ABI,
     active_milestone: int = 1,
     ci_run_url: str | None = None,
 ) -> dict[str, Any]:
-    if not SEMVER_TAG_RE.match(tag):
-        raise ValueError(f"release candidate tag must match vX.Y.Z[-pre], got {tag!r}")
-    if not SEMVER_RE.match(runtime_version):
-        raise ValueError(f"runtime_version must match SemVer, got {runtime_version!r}")
+    if not is_strict_semver_tag(tag):
+        raise ValueError(f"release candidate tag must match v<SemVer 2.0.0>, got {tag!r}")
+    if not is_strict_semver(runtime_version):
+        raise ValueError(f"runtime_version must match strict SemVer 2.0.0, got {runtime_version!r}")
+    if tag != f"v{runtime_version}":
+        raise ValueError(f"release candidate tag {tag!r} does not match runtime_version {runtime_version!r}")
     if not HEX40_RE.match(source_commit.lower()):
         raise ValueError(f"source_commit must be a 40-char git SHA, got {source_commit!r}")
-    if not entries:
+
+    resolved_ci_url = ci_run_url or default_ci_run_url()
+    all_entries = list(entries)
+    present_ids = {str(e.get("id", "")) for e in all_entries}
+    for req_id in required_entry_ids or []:
+        if req_id not in present_ids:
+            all_entries.append(
+                _synthesize_missing_required_entry(
+                    req_id,
+                    tag=tag,
+                    source_commit=source_commit,
+                    repository=repository,
+                    milestone=active_milestone,
+                    ci_run_url=resolved_ci_url,
+                )
+            )
+            present_ids.add(req_id)
+    if not all_entries:
         raise ValueError("at least one matrix entry is required")
 
     exc_list = exceptions or []
     seen_ids: set[str] = set()
     all_errors: list[str] = []
-    for e in entries:
+    for e in all_entries:
         eid = str(e.get("id", ""))
         if eid in seen_ids:
             all_errors.append(f"duplicate entry id: {eid!r}")
@@ -1561,7 +1667,7 @@ def assemble_matrix(
     excused_ids = {e["entry_id"] for e in exc_list}
     summary_tiers: dict[str, dict[str, int]] = {}
     for tier in ("required", "conditional", "informational"):
-        tier_entries = [e for e in entries if e["gate_tier"] == tier]
+        tier_entries = [e for e in all_entries if e["gate_tier"] == tier]
         passed = sum(1 for e in tier_entries if e["outcome"] == "pass")
         failed = sum(1 for e in tier_entries if e["outcome"] == "fail")
         skipped = sum(1 for e in tier_entries if e["outcome"] == "skipped")
@@ -1575,7 +1681,7 @@ def assemble_matrix(
         }
 
     req_unexcused_bad = [
-        e for e in entries
+        e for e in all_entries
         if e["gate_tier"] == "required" and e["outcome"] != "pass" and e["id"] not in excused_ids
     ]
     overall = "pass" if not req_unexcused_bad else "fail"
@@ -1590,8 +1696,8 @@ def assemble_matrix(
             "source_commit": source_commit.lower(),
             "core_abi": core_abi,
             "plugin_abi": plugin_abi,
-            "is_prerelease": "-" in tag,
-            "ci_run_url": ci_run_url or default_ci_run_url(),
+            "is_prerelease": "-" in runtime_version.split("+", 1)[0],
+            "ci_run_url": resolved_ci_url,
         },
         "gate_policy": {
             "active_milestone": active_milestone,
@@ -1599,7 +1705,7 @@ def assemble_matrix(
             "tiers": dict(TIER_DESCRIPTIONS),
         },
         "entries": sorted(
-            entries,
+            all_entries,
             key=lambda e: ({"required": 0, "conditional": 1, "informational": 2}[e["gate_tier"]], e["id"]),
         ),
         "exceptions": exc_list,
@@ -1744,11 +1850,12 @@ def write_entry(path: Path, entry: dict[str, Any]) -> None:
 
 def cmd_assemble(args: argparse.Namespace) -> int:
     entry_paths: list[Path] = []
-    if args.entries_dir:
+    if args.entries_dir and Path(args.entries_dir).exists():
         entry_paths.extend(sorted(Path(args.entries_dir).rglob("*.json")))
     for p in args.entry or []:
         entry_paths.append(Path(p))
-    if not entry_paths:
+    required_entry_ids = list(args.require_entry or [])
+    if not entry_paths and not required_entry_ids:
         raise SystemExit("no entry JSON files provided")
 
     entries = [json.loads(p.read_text(encoding="utf-8")) for p in entry_paths]
@@ -1763,6 +1870,7 @@ def cmd_assemble(args: argparse.Namespace) -> int:
         source_commit=args.commit,
         entries=entries,
         exceptions=exceptions,
+        required_entry_ids=required_entry_ids,
         repository=args.lmflow_repo,
         core_abi=args.core_abi,
         plugin_abi=args.plugin_abi,
@@ -1882,6 +1990,7 @@ def build_parser() -> argparse.ArgumentParser:
     c6.add_argument("--commit", required=True)
     c6.add_argument("--entries-dir")
     c6.add_argument("--entry", action="append")
+    c6.add_argument("--require-entry", action="append", help="Required entry ID that must be present or else fail the gate")
     c6.add_argument("--exceptions")
     c6.add_argument("--lmflow-repo", default=DEFAULT_LMFLOW_REPO)
     c6.add_argument("--core-abi", type=int, default=DEFAULT_CORE_ABI)

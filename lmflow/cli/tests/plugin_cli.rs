@@ -1084,5 +1084,44 @@ fn plugin_cli_install_enforces_manifest_and_binary_runtime_compat_probes() {
         );
     }
 
+    // Case G: Strict SemVer 2.0.0 rejection in `lmflow plugin verify --manifest`
+    for bad_ver in [
+        "v0.7.0",
+        "V0.7.0",
+        " 0.7.0",
+        "0.7.0 ",
+        "01.2.3",
+        "0.7.0-01",
+        "0.7.0+a..b",
+        "0.7.0+.1",
+        "0.7.0-alpha..1",
+        "",
+    ] {
+        let bad_yaml = work.join("strict-semver-bad.yaml");
+        fs::write(
+            &bad_yaml,
+            format!(
+                "schema_version: 1\nname: bad-semver\nversion: 1.0.0\nabi:\n  core: 6\n  plugin: 3\n  min_lmflow_version: \"{bad_ver}\"\n"
+            ),
+        )
+        .unwrap();
+        let out = Command::new(exe)
+            .args([
+                "plugin",
+                "verify",
+                "--manifest",
+                bad_yaml.to_str().unwrap(),
+                "--json",
+            ])
+            .env("LMFLOW_PLUGIN_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "expected strict SemVer rejection for {bad_ver:?}, stdout={}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+
     let _ = fs::remove_dir_all(&work);
 }
