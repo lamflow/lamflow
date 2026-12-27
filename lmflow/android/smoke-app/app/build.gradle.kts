@@ -3,7 +3,18 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val lmflowVersion = providers.gradleProperty("lmflowVersion").orElse("0.10.0").get()
+fun resolveLmflowVersion(): String {
+    providers.gradleProperty("lmflowVersion").orNull?.let { if (it.isNotBlank()) return it.trim() }
+    val rootCmake = rootProject.projectDir.resolve("../../../CMakeLists.txt")
+    if (rootCmake.isFile) {
+        val match = Regex("""project\s*\(\s*lmflow\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.]+)?)""")
+            .find(rootCmake.readText())
+        if (match != null) return match.groupValues[1]
+    }
+    return "0.11.0"
+}
+
+val lmflowVersion = resolveLmflowVersion()
 val smokeStl = providers.gradleProperty("smokeStl").orElse("c++_shared").get()
 val configuredNdkVersion = providers.gradleProperty("lmflowNdkVersion").orNull
 

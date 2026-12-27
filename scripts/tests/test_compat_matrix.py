@@ -507,6 +507,8 @@ let package = Package(
         # Every official publishing job MUST depend on compat-matrix
         self.assertRegex(gh_rel_blk, r"needs:\s*\[[^\]]*\bcompat-matrix\b")
         self.assertIn("sha256sum -c SHA256SUMS.txt", gh_rel_blk)
+        self.assertIn("prerelease: ${{ contains(github.ref_name, '-') }}", gh_rel_blk)
+        self.assertIn("make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}", gh_rel_blk)
         self.assertRegex(pypi_blk, r"needs:\s*\[[^\]]*\bcompat-matrix\b")
         self.assertRegex(crates_blk, r"needs:\s*\[[^\]]*\bcompat-matrix\b")
 
