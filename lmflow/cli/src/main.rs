@@ -42,7 +42,7 @@ fn is_user_visible_kernel(name: &str) -> bool {
 }
 
 fn usage() -> &'static str {
-    "usage: lmflow check-config <graph.yaml> [--json|--dot] [-- <key=value>...]\n       lmflow run <graph.yaml> [--json] [--trace <path>] [--diag-dot <path>] [--ui [addr]] [--ui-preview|--no-ui-preview] [--ui-keep-open] [--ui-control [--ui-control-token <token>]] [-- <key=value>...]\n       lmflow kernels [--json] [--contracts]\n       lmflow plugin <search|install|upgrade|rollback|list|remove|verify|doctor> ...\n       lmflow studio [--host <addr>] [--port <port>] [--token <secret> | --no-auth] [--open] [--json]\n       lmflow --help | --version"
+    "usage: lmflow check-config <graph.yaml> [--json|--dot] [-- <key=value>...]\n       lmflow run <graph.yaml> [--json] [--trace <path>] [--diag-dot <path>] [--metrics-out <path>] [--ui [addr]] [--ui-preview|--no-ui-preview] [--ui-keep-open] [--ui-control [--ui-control-token <token>]] [-- <key=value>...]\n       lmflow kernels [--json] [--contracts]\n       lmflow plugin <search|install|upgrade|rollback|list|remove|verify|doctor> ...\n       lmflow studio [--host <addr>] [--port <port>] [--token <secret> | --no-auth] [--open] [--json]\n       lmflow --help | --version"
 }
 
 fn help() -> &'static str {
@@ -50,8 +50,8 @@ fn help() -> &'static str {
      Commands:\n  \
        check-config <graph.yaml> [--json|--dot] [-- <key=value>...]\n      \
            Parse, expand, and validate a graph without instantiating kernels or starting threads.\n  \
-       run <graph.yaml> [--json] [--trace <path>] [--diag-dot <path>] [--ui [addr]] [--ui-preview|--no-ui-preview] [--ui-keep-open] [--ui-control [--ui-control-token <token>]] [-- <key=value>...]\n      \
-           Build and run a self-contained graph. FileSource/FileSink read and write I64 lines.\n  \
+       run <graph.yaml> [--json] [--trace <path>] [--diag-dot <path>] [--metrics-out <path>] [--ui [addr]] [--ui-preview|--no-ui-preview] [--ui-keep-open] [--ui-control [--ui-control-token <token>]] [-- <key=value>...]\n      \
+           Build and run a self-contained graph. FileSource/FileSink read and write I64 lines. Handles SIGTERM/SIGINT gracefully.\n  \
        kernels [--json] [--contracts]\n      \
            List registered kernels and their implementation language.\n      \
            Pass --contracts to statically probe declared ports and required side packets.\n      \
@@ -68,7 +68,8 @@ fn help() -> &'static str {
        --dot                        Emit Graphviz DOT (check-config only)\n  \
        --trace <path>               Write Chrome Trace JSON after execution (run only)\n  \
        --diag-dot <path>            Write diagnostic Graphviz DOT after execution (run only)\n  \
-       --ui [addr]                  Serve read-only live DAG & metrics inspector (default 127.0.0.1:8080, run only)\n  \
+       --metrics-out <path>         Write Prometheus v0.0.4 metrics after execution (run only)\n  \
+       --ui [addr]                  Serve read-only live DAG, /healthz, /readyz, /metrics & /api/otlp/metrics (default 127.0.0.1:8080, run only)\n  \
        --ui-preview                 Enable built-in live media/text preview panel (default on loopback, opt-in on non-loopback, run only)\n  \
        --no-ui-preview              Disable built-in live media/text preview endpoints in --ui (run only)\n  \
        --ui-keep-open               Keep --ui server running after graph completion until Ctrl-C (run only)\n  \
@@ -148,6 +149,7 @@ struct GraphArgs {
     dot_output: bool,
     trace_path: Option<PathBuf>,
     diag_dot_path: Option<PathBuf>,
+    metrics_out_path: Option<PathBuf>,
     ui_addr: Option<String>,
     ui_control: bool,
     ui_control_token: Option<String>,
@@ -227,6 +229,7 @@ fn parse_graph_args(
     let mut dot_output = false;
     let mut trace_path = None;
     let mut diag_dot_path = None;
+    let mut metrics_out_path = None;
     let mut ui_addr = None;
     let mut ui_control = false;
     let mut ui_control_token = None;
@@ -268,9 +271,26 @@ fn parse_graph_args(
                 let value = &arg["--trace=".len()..];
                 set_path_option(&mut trace_path, "--trace", value)?;
             }
+            "--metrics-out" if mode == GraphCommandMode::Run => {
+                let value = options.get(index + 1).ok_or_else(|| {
+                    UsageError("missing <path> for option `--metrics-out`".into())
+                })?;
+                if value.starts_with('-') {
+                    return Err(UsageError(
+                        "missing <path> for option `--metrics-out` (use `--metrics-out=<path>` for paths starting with `-`)"
+                            .into(),
+                    ));
+                }
+                set_path_option(&mut metrics_out_path, "--metrics-out", value)?;
+                index += 1;
+            }
             _ if mode == GraphCommandMode::Run && arg.starts_with("--diag-dot=") => {
                 let value = &arg["--diag-dot=".len()..];
                 set_path_option(&mut diag_dot_path, "--diag-dot", value)?;
+            }
+            _ if mode == GraphCommandMode::Run && arg.starts_with("--metrics-out=") => {
+                let value = &arg["--metrics-out=".len()..];
+                set_path_option(&mut metrics_out_path, "--metrics-out", value)?;
             }
             "--ui" if mode == GraphCommandMode::Run => {
                 if let Some(next) = options.get(index + 1) {
@@ -393,6 +413,7 @@ fn parse_graph_args(
         dot_output,
         trace_path,
         diag_dot_path,
+        metrics_out_path,
         ui_addr,
         ui_control,
         ui_control_token,
@@ -777,6 +798,7 @@ fn check_config(args: &[String]) -> ExitCode {
         dot_output,
         trace_path: _,
         diag_dot_path: _,
+        metrics_out_path: _,
         ui_addr: _,
         ui_control: _,
         ui_control_token: _,
@@ -1004,6 +1026,7 @@ fn run_graph_command(args: &[String]) -> ExitCode {
         parsed.json_output,
         parsed.trace_path.as_deref(),
         parsed.diag_dot_path.as_deref(),
+        parsed.metrics_out_path.as_deref(),
         parsed.ui_addr.as_deref(),
         ui::UiServerOptions {
             control_enabled: parsed.ui_control,
@@ -1020,6 +1043,7 @@ fn run_graph_command(args: &[String]) -> ExitCode {
 struct RunArtifacts {
     trace: Option<String>,
     diag_dot: Option<String>,
+    metrics: Option<String>,
     errors: Vec<Error>,
 }
 
@@ -1028,6 +1052,7 @@ impl RunArtifacts {
         json!({
             "trace": self.trace,
             "diag_dot": self.diag_dot,
+            "metrics": self.metrics,
         })
     }
 }
@@ -1036,6 +1061,7 @@ fn export_run_artifacts(
     graph: &Graph,
     trace_path: Option<&Path>,
     diag_dot_path: Option<&Path>,
+    metrics_out_path: Option<&Path>,
 ) -> RunArtifacts {
     let mut artifacts = RunArtifacts::default();
     if let Some(dest) = trace_path {
@@ -1054,6 +1080,16 @@ fn export_run_artifacts(
             Ok(()) => artifacts.diag_dot = Some(dest.to_string_lossy().into_owned()),
             Err(error) => artifacts.errors.push(Error::InvalidArg(format!(
                 "cannot write diagnostic DOT to {}: {error}",
+                dest.display()
+            ))),
+        }
+    }
+    if let Some(dest) = metrics_out_path {
+        let metrics = ui::graph_to_prometheus(graph);
+        match std::fs::write(dest, metrics) {
+            Ok(()) => artifacts.metrics = Some(dest.to_string_lossy().into_owned()),
+            Err(error) => artifacts.errors.push(Error::InvalidArg(format!(
+                "cannot write metrics to {}: {error}",
                 dest.display()
             ))),
         }
@@ -1150,9 +1186,20 @@ fn run_summary_json(graph: &Graph, stats_level: StatsLevel, trace_capacity: usiz
         })
     });
 
+    let termination = match graph.termination() {
+        Some(lmflow::RunTermination::Normal) => Some("normal"),
+        Some(lmflow::RunTermination::Cancelled) => Some("cancelled"),
+        Some(lmflow::RunTermination::Error(_)) => Some("error"),
+        None => None,
+    };
+    let cleanup_report = graph.cleanup_report();
+    let cleanup_failures = cleanup_report.failures.len();
+
     json!({
         "stats_level": stats_name(stats_level),
         "trace_capacity": trace_capacity,
+        "termination": termination,
+        "cleanup_failures": cleanup_failures,
         "processed_total": processed_total,
         "error_total": error_total,
         "peak_queue_depth": peak_queue_depth,
@@ -1169,6 +1216,7 @@ fn run_graph(
     json_output: bool,
     trace_path: Option<&Path>,
     diag_dot_path: Option<&Path>,
+    metrics_out_path: Option<&Path>,
     ui_addr: Option<&str>,
     mut ui_options: ui::UiServerOptions,
     ui_keep_open: bool,
@@ -1198,7 +1246,7 @@ fn run_graph(
     if (trace_path.is_some() || ui_addr.is_some()) && config.trace_capacity == 0 {
         config.trace_capacity = DEFAULT_CLI_TRACE_CAPACITY;
     }
-    if (diag_dot_path.is_some() || ui_addr.is_some())
+    if (diag_dot_path.is_some() || metrics_out_path.is_some() || ui_addr.is_some())
         && config.stats.is_none()
         && config.stats_timing.is_none()
     {
@@ -1291,7 +1339,7 @@ fn run_graph(
     }
     drop(ui_server);
 
-    let artifacts = export_run_artifacts(&graph, trace_path, diag_dot_path);
+    let artifacts = export_run_artifacts(&graph, trace_path, diag_dot_path, metrics_out_path);
     let counters = collect_counters(&graph);
     let summary = run_summary_json(&graph, effective_stats, effective_trace_capacity);
 
@@ -1321,6 +1369,9 @@ fn run_graph(
                 }
                 if let Some(diag_dot) = &artifacts.diag_dot {
                     println!("diag-dot: {diag_dot}");
+                }
+                if let Some(metrics) = &artifacts.metrics {
+                    println!("metrics: {metrics}");
                 }
             }
             ExitCode::SUCCESS
@@ -1367,6 +1418,9 @@ fn run_graph(
                 }
                 if let Some(diag_dot) = &artifacts.diag_dot {
                     eprintln!("run: wrote diagnostic DOT to {diag_dot}");
+                }
+                if let Some(metrics) = &artifacts.metrics {
+                    eprintln!("run: wrote metrics to {metrics}");
                 }
             } else {
                 let mut diagnostics = vec![json!({

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import unittest
 import urllib.error
@@ -14,6 +15,7 @@ from lmflow.metrics import (
     GraphStatsSnapshot,
     PrometheusExporter,
     capture_graph,
+    render_otlp_metrics,
     render_prometheus,
 )
 
@@ -286,6 +288,50 @@ class MetricsHTTPTests(unittest.TestCase):
                 self.assertEqual(response.status, 200)
                 self.assertEqual(response.read(), b"")
                 self.assertGreater(int(response.headers["Content-Length"]), 0)
+
+    def test_healthz_readyz_and_otlp_endpoints(self):
+        with self.exporter.serve(port=0) as server:
+            host, port = server.address
+            base = "http://{}:{}".format(host, port)
+
+            with urllib.request.urlopen(base + "/healthz", timeout=5.0) as resp:
+                self.assertEqual(resp.status, 200)
+                hz = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(hz["live"], True)
+                self.assertEqual(hz["state"], "running")
+
+            with urllib.request.urlopen(base + "/readyz", timeout=5.0) as resp:
+                self.assertEqual(resp.status, 200)
+                rz = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(rz["ready"], True)
+                self.assertEqual(rz["backpressured"], True)
+
+            with urllib.request.urlopen(base + "/api/otlp/metrics", timeout=5.0) as resp:
+                self.assertEqual(resp.status, 200)
+                otlp = json.loads(resp.read().decode("utf-8"))
+                metrics = otlp["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
+                names = {m["name"] for m in metrics}
+                self.assertIn("lmflow.graph.state", names)
+                self.assertIn("lmflow.node.processed", names)
+                self.assertIn("lmflow.input_queue.depth", names)
+
+            # Transition to TERMINATED: /healthz stays 200, /readyz becomes 503
+            self.graph.state = lmflow.GraphState.TERMINATED
+            with urllib.request.urlopen(base + "/healthz", timeout=5.0) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(json.loads(resp.read().decode("utf-8"))["state"], "terminated")
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(base + "/readyz", timeout=5.0)
+            self.assertEqual(caught.exception.code, 503)
+            rz_done = json.loads(caught.exception.read().decode("utf-8"))
+            self.assertEqual(rz_done["ready"], False)
+            self.assertEqual(rz_done["state"], "terminated")
+
+        direct = render_otlp_metrics(capture_graph(self.graph, "direct"), service_name="svc")
+        self.assertEqual(
+            direct["resourceMetrics"][0]["resource"]["attributes"][0]["value"]["stringValue"],
+            "svc",
+        )
 
     def test_unknown_path_returns_404(self):
         with self.exporter.serve(port=0) as server:

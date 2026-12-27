@@ -6,9 +6,12 @@
 //!
 //! Default read-only endpoints (`--ui`; all mutating verbs return `405 Method Not Allowed`):
 //! - `GET /`                         — interactive zero-CDN live DAG & latency inspector
+//! - `GET /healthz`                  — process/inspector liveness probe (`200 OK` JSON)
+//! - `GET /readyz`                   — graph readiness probe (`200 OK` when Running without fatal error; `503` otherwise)
 //! - `GET /api/snapshot`             — live JSON snapshot of topology, latencies, queues, routes, executors
 //! - `GET /api/trace`                — live Perfetto-compatible Chrome Trace JSON
 //! - `GET /metrics`                  — Prometheus text exposition v0.0.4
+//! - `GET /api/otlp/metrics`         — OpenTelemetry OTLP/HTTP JSON v1 metrics snapshot
 //!
 //! Read-only live preview endpoints (auto-enabled on loopback; opt-in via `--ui-preview` on non-loopback):
 //! - `GET /api/preview/<node>/stream` — bounded MJPEG relay for `MjpegHttpSink`
@@ -30,8 +33,8 @@ use std::time::{Duration, Instant};
 
 use lmflow::config::StatsLevel;
 use lmflow::{
-    Error, Graph, GraphDiagnosticsSnapshot, NodeOptionsStatus, OptionsUpdateMode, Result, State,
-    Timestamp,
+    Error, Graph, GraphDiagnosticsSnapshot, NodeOptionsStatus, OptionsUpdateMode, Result,
+    RunTermination, State, Timestamp,
 };
 use serde_json::{json, Map, Value};
 
@@ -991,13 +994,51 @@ fn handle_connection(
                 ],
             )
         }
+        "/healthz" => {
+            let body = graph_healthz_json(graph).to_string();
+            write_response(
+                &mut stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                body.as_bytes(),
+                head_only,
+                &[("Cache-Control", "no-store")],
+            )
+        }
+        "/readyz" => {
+            let (ready, payload) = graph_readyz_json(graph);
+            let status = if ready {
+                "200 OK"
+            } else {
+                "503 Service Unavailable"
+            };
+            let body = payload.to_string();
+            write_response(
+                &mut stream,
+                status,
+                "application/json; charset=utf-8",
+                body.as_bytes(),
+                head_only,
+                &[("Cache-Control", "no-store")],
+            )
+        }
         "/metrics" => {
-            let snap = graph.diagnostics_snapshot();
-            let body = snapshot_to_prometheus(&snap);
+            let body = graph_to_prometheus(graph);
             write_response(
                 &mut stream,
                 "200 OK",
                 "text/plain; version=0.0.4; charset=utf-8",
+                body.as_bytes(),
+                head_only,
+                &[("Cache-Control", "no-store")],
+            )
+        }
+        "/api/otlp/metrics" => {
+            let body = graph_to_otlp_json(graph, &config.graph_path).to_string();
+            write_response(
+                &mut stream,
+                "200 OK",
+                "application/json; charset=utf-8",
                 body.as_bytes(),
                 head_only,
                 &[("Cache-Control", "no-store")],
@@ -1241,6 +1282,10 @@ fn snapshot_to_json_with_config(
 ) -> Value {
     let mut val = snapshot_to_json(snap, &config.graph_path);
     if let Some(root) = val.as_object_mut() {
+        let termination = termination_name(graph.termination().as_ref());
+        let cleanup_failures = graph.cleanup_report().failures.len();
+        root.insert("termination".into(), json!(termination));
+        root.insert("cleanup_failures".into(), json!(cleanup_failures));
         root.insert("read_only".into(), json!(!config.control_enabled));
         root.insert("control_enabled".into(), json!(config.control_enabled));
         root.insert(
@@ -1315,15 +1360,132 @@ fn prom_escape(value: &str) -> String {
     out
 }
 
+fn termination_name(termination: Option<&RunTermination>) -> Option<&'static str> {
+    match termination {
+        Some(RunTermination::Normal) => Some("normal"),
+        Some(RunTermination::Cancelled) => Some("cancelled"),
+        Some(RunTermination::Error(_)) => Some("error"),
+        None => None,
+    }
+}
+
+fn is_backpressured(snap: &GraphDiagnosticsSnapshot) -> bool {
+    snap.nodes
+        .iter()
+        .any(|node| node.input_queues.iter().any(|q| q.blocked))
+}
+
+/// Build the `/healthz` liveness JSON payload.
+///
+/// Liveness reflects whether the CLI inspector process loop is responsive; it is
+/// intentionally independent from graph readiness (`/readyz`).
+pub fn graph_healthz_json(graph: &Graph) -> Value {
+    let snap = graph.diagnostics_snapshot();
+    json!({
+        "status": "ok",
+        "live": true,
+        "state": state_name(snap.state),
+        "uptime_us": snap.uptime_us,
+    })
+}
+
+/// Build the `/readyz` readiness decision and JSON payload.
+///
+/// Follows the contract in `docs/production-readiness.md`: ready only when
+/// `state == Running` and `last_error.is_none()`. Termination reason and cleanup
+/// failures are reported as independent fields; backpressure is exposed as an
+/// operational condition without turning liveness red.
+pub fn graph_readyz_json(graph: &Graph) -> (bool, Value) {
+    let snap = graph.diagnostics_snapshot();
+    let termination = graph.termination();
+    let cleanup_failures = graph.cleanup_report().failures.len();
+    let ready = snap.state == State::Running && snap.last_error.is_none();
+    let payload = json!({
+        "status": if ready { "ready" } else { "not_ready" },
+        "ready": ready,
+        "state": state_name(snap.state),
+        "termination": termination_name(termination.as_ref()),
+        "cleanup_failures": cleanup_failures,
+        "paused": snap.paused,
+        "backpressured": is_backpressured(&snap),
+        "total_queued_packets": snap.total_queued_packets,
+        "total_queued_bytes": snap.total_queued_bytes,
+        "last_error": snap.last_error,
+    });
+    (ready, payload)
+}
+
+/// Render Prometheus text exposition (v0.0.4) from a live `Graph`, including
+/// immutable run-termination and cleanup-failure series.
+pub fn graph_to_prometheus(graph: &Graph) -> String {
+    let snap = graph.diagnostics_snapshot();
+    let termination = graph.termination();
+    let cleanup_failures = graph.cleanup_report().failures.len();
+    render_prometheus_internal(&snap, termination.as_ref(), Some(cleanup_failures))
+}
+
 /// Format Prometheus text exposition (v0.0.4), aligned with `lmflow.metrics`
-/// metric naming (`lmflow_graph_*`, `lmflow_node_*`, `lmflow_input_queue_*`).
+/// metric naming (`lmflow_graph_*`, `lmflow_node_*`, `lmflow_input_queue_*`,
+/// `lmflow_route_*`, `lmflow_executor_*`) while preserving legacy CLI metric names.
+#[allow(dead_code)]
 pub fn snapshot_to_prometheus(snap: &GraphDiagnosticsSnapshot) -> String {
+    render_prometheus_internal(snap, None, None)
+}
+
+fn render_prometheus_internal(
+    snap: &GraphDiagnosticsSnapshot,
+    termination: Option<&RunTermination>,
+    cleanup_failures: Option<usize>,
+) -> String {
     use std::fmt::Write as _;
-    let mut out = String::with_capacity(4096);
+    let mut out = String::with_capacity(8192);
 
     let _ = writeln!(out, "# HELP lmflow_graph_state Current LMFlow graph lifecycle state code (0=created,1=initialized,2=running,3=draining,4=terminated).");
     let _ = writeln!(out, "# TYPE lmflow_graph_state gauge");
     let _ = writeln!(out, "lmflow_graph_state {}", state_code(snap.state));
+
+    let current_state = state_name(snap.state);
+    let _ = writeln!(
+        out,
+        "# HELP lmflow_graph_run_status Current graph state as a one-hot vector; exactly one state is 1."
+    );
+    let _ = writeln!(out, "# TYPE lmflow_graph_run_status gauge");
+    for state in [
+        "created",
+        "initialized",
+        "running",
+        "draining",
+        "terminated",
+    ] {
+        let _ = writeln!(
+            out,
+            "lmflow_graph_run_status{{state=\"{state}\"}} {}",
+            if state == current_state { 1 } else { 0 }
+        );
+    }
+
+    if let Some(cleanup_count) = cleanup_failures {
+        let current_term = termination_name(termination).unwrap_or("none");
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_graph_termination_status Immutable graph run termination reason as a one-hot vector."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_graph_termination_status gauge");
+        for reason in ["none", "normal", "cancelled", "error"] {
+            let _ = writeln!(
+                out,
+                "lmflow_graph_termination_status{{reason=\"{reason}\"}} {}",
+                if reason == current_term { 1 } else { 0 }
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_graph_cleanup_failures Total cleanup failures recorded in Graph::cleanup_report()."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_graph_cleanup_failures gauge");
+        let _ = writeln!(out, "lmflow_graph_cleanup_failures {cleanup_count}");
+    }
 
     let _ = writeln!(
         out,
@@ -1331,6 +1493,39 @@ pub fn snapshot_to_prometheus(snap: &GraphDiagnosticsSnapshot) -> String {
     );
     let _ = writeln!(out, "# TYPE lmflow_graph_node_count gauge");
     let _ = writeln!(out, "lmflow_graph_node_count {}", snap.nodes.len());
+
+    let _ = writeln!(
+        out,
+        "# HELP lmflow_graph_uptime_seconds Graph uptime since start in seconds."
+    );
+    let _ = writeln!(out, "# TYPE lmflow_graph_uptime_seconds gauge");
+    let _ = writeln!(
+        out,
+        "lmflow_graph_uptime_seconds {:.6}",
+        snap.uptime_us.max(0) as f64 / 1_000_000.0
+    );
+
+    let _ = writeln!(
+        out,
+        "# HELP lmflow_graph_paused 1 if graph scheduling is paused, else 0."
+    );
+    let _ = writeln!(out, "# TYPE lmflow_graph_paused gauge");
+    let _ = writeln!(
+        out,
+        "lmflow_graph_paused {}",
+        if snap.paused { 1 } else { 0 }
+    );
+
+    let _ = writeln!(
+        out,
+        "# HELP lmflow_graph_backpressured 1 if any input queue is currently backpressured, else 0."
+    );
+    let _ = writeln!(out, "# TYPE lmflow_graph_backpressured gauge");
+    let _ = writeln!(
+        out,
+        "lmflow_graph_backpressured {}",
+        if is_backpressured(snap) { 1 } else { 0 }
+    );
 
     let _ = writeln!(
         out,
@@ -1361,7 +1556,92 @@ pub fn snapshot_to_prometheus(snap: &GraphDiagnosticsSnapshot) -> String {
         if snap.last_error.is_some() { 1 } else { 0 }
     );
 
+    let _ = writeln!(
+        out,
+        "# HELP lmflow_graph_e2e_frames_total Total end-to-end frames observed at graph outputs."
+    );
+    let _ = writeln!(out, "# TYPE lmflow_graph_e2e_frames_total counter");
+    let _ = writeln!(out, "lmflow_graph_e2e_frames_total {}", snap.e2e.frames);
+    if snap.e2e.frames > 0 {
+        if let Some(p50) = snap.e2e.p50_us {
+            let _ = writeln!(
+                out,
+                "# HELP lmflow_graph_e2e_p50_seconds End-to-end p50 latency in seconds."
+            );
+            let _ = writeln!(out, "# TYPE lmflow_graph_e2e_p50_seconds gauge");
+            let _ = writeln!(
+                out,
+                "lmflow_graph_e2e_p50_seconds {:.6}",
+                p50 as f64 / 1_000_000.0
+            );
+        }
+        if let Some(p95) = snap.e2e.p95_us {
+            let _ = writeln!(
+                out,
+                "# HELP lmflow_graph_e2e_p95_seconds End-to-end p95 latency in seconds."
+            );
+            let _ = writeln!(out, "# TYPE lmflow_graph_e2e_p95_seconds gauge");
+            let _ = writeln!(
+                out,
+                "lmflow_graph_e2e_p95_seconds {:.6}",
+                p95 as f64 / 1_000_000.0
+            );
+        }
+        if let Some(p99) = snap.e2e.p99_us {
+            let _ = writeln!(
+                out,
+                "# HELP lmflow_graph_e2e_p99_seconds End-to-end p99 latency in seconds."
+            );
+            let _ = writeln!(out, "# TYPE lmflow_graph_e2e_p99_seconds gauge");
+            let _ = writeln!(
+                out,
+                "lmflow_graph_e2e_p99_seconds {:.6}",
+                p99 as f64 / 1_000_000.0
+            );
+        }
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_graph_e2e_max_seconds Maximum observed end-to-end latency in seconds."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_graph_e2e_max_seconds gauge");
+        let _ = writeln!(
+            out,
+            "lmflow_graph_e2e_max_seconds {:.6}",
+            snap.e2e.max_us as f64 / 1_000_000.0
+        );
+    }
+
     if !snap.nodes.is_empty() {
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_node_running 1 if the node is currently executing a process call, else 0."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_node_running gauge");
+        for n in &snap.nodes {
+            let _ = writeln!(
+                out,
+                "lmflow_node_running{{node=\"{}\",kernel=\"{}\"}} {}",
+                prom_escape(&n.name),
+                prom_escape(&n.kernel),
+                if n.running { 1 } else { 0 }
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_node_running_seconds Duration of the current in-flight process call in seconds."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_node_running_seconds gauge");
+        for n in &snap.nodes {
+            let _ = writeln!(
+                out,
+                "lmflow_node_running_seconds{{node=\"{}\",kernel=\"{}\"}} {:.6}",
+                prom_escape(&n.name),
+                prom_escape(&n.kernel),
+                n.running_for_us.max(0) as f64 / 1_000_000.0
+            );
+        }
+
         let _ = writeln!(
             out,
             "# HELP lmflow_node_processed_total Total invocations processed by node."
@@ -1439,6 +1719,55 @@ pub fn snapshot_to_prometheus(snap: &GraphDiagnosticsSnapshot) -> String {
 
         let _ = writeln!(
             out,
+            "# HELP lmflow_node_process_seconds_total Cumulative processing time in seconds (aligned with lmflow.metrics)."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_node_process_seconds_total counter");
+        for n in &snap.nodes {
+            let _ = writeln!(
+                out,
+                "lmflow_node_process_seconds_total{{node=\"{}\",kernel=\"{}\"}} {:.6}",
+                prom_escape(&n.name),
+                prom_escape(&n.kernel),
+                n.total_process_us.max(0) as f64 / 1_000_000.0
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_node_process_seconds_max Longest recorded processing call in seconds."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_node_process_seconds_max gauge");
+        for n in &snap.nodes {
+            let _ = writeln!(
+                out,
+                "lmflow_node_process_seconds_max{{node=\"{}\",kernel=\"{}\"}} {:.6}",
+                prom_escape(&n.name),
+                prom_escape(&n.kernel),
+                n.max_process_us.max(0) as f64 / 1_000_000.0
+            );
+        }
+
+        if snap.nodes.iter().any(|n| n.p50_process_us.is_some()) {
+            let _ = writeln!(
+                out,
+                "# HELP lmflow_node_process_p50_seconds Approximate p50 processing latency in seconds."
+            );
+            let _ = writeln!(out, "# TYPE lmflow_node_process_p50_seconds gauge");
+            for n in &snap.nodes {
+                if let Some(p50) = n.p50_process_us {
+                    let _ = writeln!(
+                        out,
+                        "lmflow_node_process_p50_seconds{{node=\"{}\",kernel=\"{}\"}} {:.6}",
+                        prom_escape(&n.name),
+                        prom_escape(&n.kernel),
+                        p50 as f64 / 1_000_000.0
+                    );
+                }
+            }
+        }
+
+        let _ = writeln!(
+            out,
             "# HELP lmflow_node_process_p95_seconds Approximate p95 processing latency in seconds."
         );
         let _ = writeln!(out, "# TYPE lmflow_node_process_p95_seconds gauge");
@@ -1451,6 +1780,25 @@ pub fn snapshot_to_prometheus(snap: &GraphDiagnosticsSnapshot) -> String {
                     prom_escape(&n.kernel),
                     p95 as f64 / 1_000_000.0
                 );
+            }
+        }
+
+        if snap.nodes.iter().any(|n| n.p99_process_us.is_some()) {
+            let _ = writeln!(
+                out,
+                "# HELP lmflow_node_process_p99_seconds Approximate p99 processing latency in seconds."
+            );
+            let _ = writeln!(out, "# TYPE lmflow_node_process_p99_seconds gauge");
+            for n in &snap.nodes {
+                if let Some(p99) = n.p99_process_us {
+                    let _ = writeln!(
+                        out,
+                        "lmflow_node_process_p99_seconds{{node=\"{}\",kernel=\"{}\"}} {:.6}",
+                        prom_escape(&n.name),
+                        prom_escape(&n.kernel),
+                        p99 as f64 / 1_000_000.0
+                    );
+                }
             }
         }
 
@@ -1467,6 +1815,106 @@ pub fn snapshot_to_prometheus(snap: &GraphDiagnosticsSnapshot) -> String {
                 prom_escape(&n.kernel),
                 n.queued
             );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_node_peak_queue_depth Peak queued packets observed across node inputs."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_node_peak_queue_depth gauge");
+        for n in &snap.nodes {
+            let _ = writeln!(
+                out,
+                "lmflow_node_peak_queue_depth{{node=\"{}\",kernel=\"{}\"}} {}",
+                prom_escape(&n.name),
+                prom_escape(&n.kernel),
+                n.peak_queue_depth
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_node_cow_copies_total Copy-on-write payload copies performed by node."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_node_cow_copies_total counter");
+        for n in &snap.nodes {
+            let _ = writeln!(
+                out,
+                "lmflow_node_cow_copies_total{{node=\"{}\",kernel=\"{}\"}} {}",
+                prom_escape(&n.name),
+                prom_escape(&n.kernel),
+                n.cow_copies
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_node_cow_bytes_total Copy-on-write payload bytes copied by node."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_node_cow_bytes_total counter");
+        for n in &snap.nodes {
+            let _ = writeln!(
+                out,
+                "lmflow_node_cow_bytes_total{{node=\"{}\",kernel=\"{}\"}} {}",
+                prom_escape(&n.name),
+                prom_escape(&n.kernel),
+                n.cow_bytes
+            );
+        }
+    }
+
+    let has_routes = snap.nodes.iter().any(|n| n.route.is_some());
+    if has_routes {
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_route_rule_hits_total Cumulative packets matched by each route rule."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_route_rule_hits_total counter");
+        for n in &snap.nodes {
+            if let Some(route) = &n.route {
+                for (rule_index, rule) in route.rules.iter().enumerate() {
+                    let _ = writeln!(
+                        out,
+                        "lmflow_route_rule_hits_total{{node=\"{}\",rule_index=\"{}\",to=\"{}\"}} {}",
+                        prom_escape(&n.name),
+                        rule_index,
+                        prom_escape(&rule.output_port),
+                        rule.matched
+                    );
+                }
+            }
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_route_unmatched_total Cumulative packets that matched no route rule."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_route_unmatched_total counter");
+        for n in &snap.nodes {
+            if let Some(route) = &n.route {
+                let _ = writeln!(
+                    out,
+                    "lmflow_route_unmatched_total{{node=\"{}\"}} {}",
+                    prom_escape(&n.name),
+                    route.unmatched
+                );
+            }
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_route_eval_errors_total Cumulative route predicate evaluation errors."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_route_eval_errors_total counter");
+        for n in &snap.nodes {
+            if let Some(route) = &n.route {
+                let _ = writeln!(
+                    out,
+                    "lmflow_route_eval_errors_total{{node=\"{}\"}} {}",
+                    prom_escape(&n.name),
+                    route.evaluation_errors
+                );
+            }
         }
     }
 
@@ -1489,6 +1937,116 @@ pub fn snapshot_to_prometheus(snap: &GraphDiagnosticsSnapshot) -> String {
             }
         }
 
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_input_queue_depth Current queued packets on node input port (aligned with lmflow.metrics)."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_input_queue_depth gauge");
+        for n in &snap.nodes {
+            for q in &n.input_queues {
+                let _ = writeln!(
+                    out,
+                    "lmflow_input_queue_depth{{node=\"{}\",port=\"{}\"}} {}",
+                    prom_escape(&n.name),
+                    prom_escape(&q.port_name),
+                    q.queued_packets
+                );
+            }
+        }
+
+        if snap
+            .nodes
+            .iter()
+            .any(|n| n.input_queues.iter().any(|q| q.packet_capacity.is_some()))
+        {
+            let _ = writeln!(
+                out,
+                "# HELP lmflow_input_queue_capacity Configured packet capacity of node input port."
+            );
+            let _ = writeln!(out, "# TYPE lmflow_input_queue_capacity gauge");
+            for n in &snap.nodes {
+                for q in &n.input_queues {
+                    if let Some(cap) = q.packet_capacity {
+                        let _ = writeln!(
+                            out,
+                            "lmflow_input_queue_capacity{{node=\"{}\",port=\"{}\"}} {}",
+                            prom_escape(&n.name),
+                            prom_escape(&q.port_name),
+                            cap
+                        );
+                    }
+                }
+            }
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_input_queue_queued_bytes Current queued payload bytes on node input port."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_input_queue_queued_bytes gauge");
+        for n in &snap.nodes {
+            for q in &n.input_queues {
+                let _ = writeln!(
+                    out,
+                    "lmflow_input_queue_queued_bytes{{node=\"{}\",port=\"{}\"}} {}",
+                    prom_escape(&n.name),
+                    prom_escape(&q.port_name),
+                    q.queued_bytes
+                );
+            }
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_input_queue_peak_packets Peak queued packets observed on node input port."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_input_queue_peak_packets gauge");
+        for n in &snap.nodes {
+            for q in &n.input_queues {
+                let _ = writeln!(
+                    out,
+                    "lmflow_input_queue_peak_packets{{node=\"{}\",port=\"{}\"}} {}",
+                    prom_escape(&n.name),
+                    prom_escape(&q.port_name),
+                    q.peak_queued_packets
+                );
+            }
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_input_queue_peak_bytes Peak queued payload bytes observed on node input port."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_input_queue_peak_bytes gauge");
+        for n in &snap.nodes {
+            for q in &n.input_queues {
+                let _ = writeln!(
+                    out,
+                    "lmflow_input_queue_peak_bytes{{node=\"{}\",port=\"{}\"}} {}",
+                    prom_escape(&n.name),
+                    prom_escape(&q.port_name),
+                    q.peak_queued_bytes
+                );
+            }
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_input_queue_blocked 1 if the input port is currently backpressured, else 0."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_input_queue_blocked gauge");
+        for n in &snap.nodes {
+            for q in &n.input_queues {
+                let _ = writeln!(
+                    out,
+                    "lmflow_input_queue_blocked{{node=\"{}\",port=\"{}\"}} {}",
+                    prom_escape(&n.name),
+                    prom_escape(&q.port_name),
+                    if q.blocked { 1 } else { 0 }
+                );
+            }
+        }
+
         let _ = writeln!(out, "# HELP lmflow_input_queue_block_events_total Cumulative backpressure block events on input port.");
         let _ = writeln!(out, "# TYPE lmflow_input_queue_block_events_total counter");
         for n in &snap.nodes {
@@ -1499,6 +2057,26 @@ pub fn snapshot_to_prometheus(snap: &GraphDiagnosticsSnapshot) -> String {
                     prom_escape(&n.name),
                     prom_escape(&q.port_name),
                     q.block_events
+                );
+            }
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_input_queue_blocked_seconds_total Cumulative backpressure duration on input port in seconds."
+        );
+        let _ = writeln!(
+            out,
+            "# TYPE lmflow_input_queue_blocked_seconds_total counter"
+        );
+        for n in &snap.nodes {
+            for q in &n.input_queues {
+                let _ = writeln!(
+                    out,
+                    "lmflow_input_queue_blocked_seconds_total{{node=\"{}\",port=\"{}\"}} {:.6}",
+                    prom_escape(&n.name),
+                    prom_escape(&q.port_name),
+                    q.total_blocked_us as f64 / 1_000_000.0
                 );
             }
         }
@@ -1534,6 +2112,62 @@ pub fn snapshot_to_prometheus(snap: &GraphDiagnosticsSnapshot) -> String {
                 ex.queued
             );
         }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_executor_running_tasks Currently executing tasks on executor."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_executor_running_tasks gauge");
+        for ex in &snap.executors {
+            let _ = writeln!(
+                out,
+                "lmflow_executor_running_tasks{{executor=\"{}\"}} {}",
+                prom_escape(&ex.name),
+                ex.running
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_executor_peak_queued_tasks Peak queued tasks observed on executor."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_executor_peak_queued_tasks gauge");
+        for ex in &snap.executors {
+            let _ = writeln!(
+                out,
+                "lmflow_executor_peak_queued_tasks{{executor=\"{}\"}} {}",
+                prom_escape(&ex.name),
+                ex.peak_queued
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_executor_completed_tasks_total Cumulative completed tasks on executor."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_executor_completed_tasks_total counter");
+        for ex in &snap.executors {
+            let _ = writeln!(
+                out,
+                "lmflow_executor_completed_tasks_total{{executor=\"{}\"}} {}",
+                prom_escape(&ex.name),
+                ex.completed
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_executor_saturated 1 if executor has queued tasks with all worker threads busy, else 0."
+        );
+        let _ = writeln!(out, "# TYPE lmflow_executor_saturated gauge");
+        for ex in &snap.executors {
+            let _ = writeln!(
+                out,
+                "lmflow_executor_saturated{{executor=\"{}\"}} {}",
+                prom_escape(&ex.name),
+                if ex.saturated { 1 } else { 0 }
+            );
+        }
     }
 
     if !snap.counters.is_empty() {
@@ -1553,6 +2187,289 @@ pub fn snapshot_to_prometheus(snap: &GraphDiagnosticsSnapshot) -> String {
     }
 
     out
+}
+
+fn otlp_attr(key: &str, value: &str) -> Value {
+    json!({
+        "key": key,
+        "value": { "stringValue": value },
+    })
+}
+
+fn otlp_int_point(time_unix_nano: &str, attrs: Vec<Value>, value: i64) -> Value {
+    json!({
+        "timeUnixNano": time_unix_nano,
+        "attributes": attrs,
+        "asInt": value.to_string(),
+    })
+}
+
+fn otlp_double_point(time_unix_nano: &str, attrs: Vec<Value>, value: f64) -> Value {
+    json!({
+        "timeUnixNano": time_unix_nano,
+        "attributes": attrs,
+        "asDouble": value,
+    })
+}
+
+fn otlp_gauge(name: &str, unit: &str, description: &str, data_points: Vec<Value>) -> Value {
+    json!({
+        "name": name,
+        "unit": unit,
+        "description": description,
+        "gauge": { "dataPoints": data_points },
+    })
+}
+
+fn otlp_counter(name: &str, unit: &str, description: &str, data_points: Vec<Value>) -> Value {
+    json!({
+        "name": name,
+        "unit": unit,
+        "description": description,
+        "sum": {
+            "aggregationTemporality": 2,
+            "isMonotonic": true,
+            "dataPoints": data_points,
+        },
+    })
+}
+
+/// Format an OpenTelemetry OTLP/HTTP JSON v1 `ExportMetricsServiceRequest` payload
+/// from a live `Graph`.
+pub fn graph_to_otlp_json(graph: &Graph, graph_path: &str) -> Value {
+    let snap = graph.diagnostics_snapshot();
+    let termination = graph.termination();
+    let cleanup_failures = graph.cleanup_report().failures.len();
+    render_otlp_internal(
+        &snap,
+        graph_path,
+        termination.as_ref(),
+        Some(cleanup_failures),
+    )
+}
+
+/// Format an OpenTelemetry OTLP/HTTP JSON v1 `ExportMetricsServiceRequest` payload
+/// from a `GraphDiagnosticsSnapshot`.
+#[allow(dead_code)]
+pub fn snapshot_to_otlp_json(snap: &GraphDiagnosticsSnapshot, graph_path: &str) -> Value {
+    render_otlp_internal(snap, graph_path, None, None)
+}
+
+fn render_otlp_internal(
+    snap: &GraphDiagnosticsSnapshot,
+    graph_path: &str,
+    termination: Option<&RunTermination>,
+    cleanup_failures: Option<usize>,
+) -> Value {
+    let now_ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+        .to_string();
+
+    let mut metrics: Vec<Value> = Vec::new();
+    metrics.push(otlp_gauge(
+        "lmflow.graph.state",
+        "1",
+        "Current LMFlow graph lifecycle state code (0=created,1=initialized,2=running,3=draining,4=terminated).",
+        vec![otlp_int_point(
+            &now_ns,
+            vec![otlp_attr("state", state_name(snap.state))],
+            state_code(snap.state),
+        )],
+    ));
+    metrics.push(otlp_gauge(
+        "lmflow.graph.queued_packets",
+        "{packet}",
+        "Total queued packets across the graph.",
+        vec![otlp_int_point(
+            &now_ns,
+            vec![],
+            snap.total_queued_packets as i64,
+        )],
+    ));
+    metrics.push(otlp_gauge(
+        "lmflow.graph.queued_bytes",
+        "By",
+        "Total queued payload bytes across the graph.",
+        vec![otlp_int_point(
+            &now_ns,
+            vec![],
+            snap.total_queued_bytes as i64,
+        )],
+    ));
+    metrics.push(otlp_gauge(
+        "lmflow.graph.backpressured",
+        "1",
+        "1 if any input queue is currently backpressured, else 0.",
+        vec![otlp_int_point(
+            &now_ns,
+            vec![],
+            if is_backpressured(snap) { 1 } else { 0 },
+        )],
+    ));
+    if let Some(cleanup_count) = cleanup_failures {
+        metrics.push(otlp_gauge(
+            "lmflow.graph.cleanup_failures",
+            "{failure}",
+            "Total cleanup failures recorded in Graph::cleanup_report().",
+            vec![otlp_int_point(
+                &now_ns,
+                vec![otlp_attr(
+                    "termination",
+                    termination_name(termination).unwrap_or("none"),
+                )],
+                cleanup_count as i64,
+            )],
+        ));
+    }
+
+    if !snap.nodes.is_empty() {
+        metrics.push(otlp_counter(
+            "lmflow.node.processed",
+            "{invocation}",
+            "Total invocations processed by node.",
+            snap.nodes
+                .iter()
+                .map(|n| {
+                    otlp_int_point(
+                        &now_ns,
+                        vec![otlp_attr("node", &n.name), otlp_attr("kernel", &n.kernel)],
+                        n.processed as i64,
+                    )
+                })
+                .collect(),
+        ));
+        metrics.push(otlp_counter(
+            "lmflow.node.errors",
+            "{error}",
+            "Total kernel errors recorded by node.",
+            snap.nodes
+                .iter()
+                .map(|n| {
+                    otlp_int_point(
+                        &now_ns,
+                        vec![otlp_attr("node", &n.name), otlp_attr("kernel", &n.kernel)],
+                        n.errors as i64,
+                    )
+                })
+                .collect(),
+        ));
+        metrics.push(otlp_counter(
+            "lmflow.node.process.duration",
+            "s",
+            "Cumulative processing duration per node in seconds.",
+            snap.nodes
+                .iter()
+                .map(|n| {
+                    otlp_double_point(
+                        &now_ns,
+                        vec![otlp_attr("node", &n.name), otlp_attr("kernel", &n.kernel)],
+                        n.total_process_us.max(0) as f64 / 1_000_000.0,
+                    )
+                })
+                .collect(),
+        ));
+    }
+
+    let queue_depth_points: Vec<Value> = snap
+        .nodes
+        .iter()
+        .flat_map(|n| {
+            n.input_queues.iter().map(|q| {
+                otlp_int_point(
+                    &now_ns,
+                    vec![otlp_attr("node", &n.name), otlp_attr("port", &q.port_name)],
+                    q.queued_packets as i64,
+                )
+            })
+        })
+        .collect();
+    if !queue_depth_points.is_empty() {
+        metrics.push(otlp_gauge(
+            "lmflow.input_queue.depth",
+            "{packet}",
+            "Current queued packets on node input port.",
+            queue_depth_points,
+        ));
+        metrics.push(otlp_counter(
+            "lmflow.input_queue.block_events",
+            "{event}",
+            "Cumulative backpressure block events on node input port.",
+            snap.nodes
+                .iter()
+                .flat_map(|n| {
+                    n.input_queues.iter().map(|q| {
+                        otlp_int_point(
+                            &now_ns,
+                            vec![otlp_attr("node", &n.name), otlp_attr("port", &q.port_name)],
+                            q.block_events as i64,
+                        )
+                    })
+                })
+                .collect(),
+        ));
+    }
+
+    if !snap.edges.is_empty() {
+        metrics.push(otlp_counter(
+            "lmflow.edge.dropped_packets",
+            "{packet}",
+            "Cumulative dropped packets on edge.",
+            snap.edges
+                .iter()
+                .map(|e| {
+                    otlp_int_point(
+                        &now_ns,
+                        vec![otlp_attr("edge", &e.name)],
+                        e.dropped_packets as i64,
+                    )
+                })
+                .collect(),
+        ));
+    }
+
+    if !snap.executors.is_empty() {
+        metrics.push(otlp_gauge(
+            "lmflow.executor.queued_tasks",
+            "{task}",
+            "Currently queued tasks on executor.",
+            snap.executors
+                .iter()
+                .map(|ex| {
+                    otlp_int_point(
+                        &now_ns,
+                        vec![otlp_attr("executor", &ex.name)],
+                        ex.queued as i64,
+                    )
+                })
+                .collect(),
+        ));
+    }
+
+    json!({
+        "resourceMetrics": [
+            {
+                "resource": {
+                    "attributes": [
+                        otlp_attr("service.name", "lmflow-cli"),
+                        otlp_attr("telemetry.sdk.name", "lmflow"),
+                        otlp_attr("telemetry.sdk.version", env!("CARGO_PKG_VERSION")),
+                        otlp_attr("lmflow.graph.path", graph_path),
+                    ],
+                },
+                "scopeMetrics": [
+                    {
+                        "scope": {
+                            "name": "lmflow.runtime",
+                            "version": env!("CARGO_PKG_VERSION"),
+                        },
+                        "metrics": metrics,
+                    }
+                ],
+            }
+        ]
+    })
 }
 
 #[cfg(test)]
@@ -2327,5 +3244,130 @@ output_ports: [out]
         drop(disabled);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn healthz_readyz_prometheus_and_otlp_reflect_lifecycle_transitions() {
+        register_ui_test_kernels();
+        let graph = Arc::new(
+            Graph::from_yaml(
+                r#"
+nodes:
+  - name: gate
+    kernel: UiControlThresholdKernel
+    input_ports: [score]
+    output_ports: [scored]
+    options: { threshold: 0.5 }
+  - name: router
+    type: route
+    input_ports: [scored]
+    output_ports: [high, low]
+    mode: first
+    routes:
+      - to: high
+        when: { metadata: score, op: gte, value: 0.8 }
+      - to: low
+        default: true
+input_ports: [score]
+output_ports: [high, low]
+"#,
+            )
+            .unwrap(),
+        );
+        let high = graph.add_poller("high").unwrap();
+        let low = graph.add_poller("low").unwrap();
+
+        let srv = UiServer::start(Arc::clone(&graph), "health_test.yaml", "127.0.0.1:0").unwrap();
+        let addr = srv.local_addr();
+
+        // 1. Initialized (before start): /healthz -> 200, /readyz -> 503
+        let (st, _, body) = raw_http(addr, "GET", "/healthz", &[], None);
+        assert_eq!(st, 200);
+        let hz: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(hz["live"], true);
+        assert_eq!(hz["state"], "initialized");
+
+        let (st, _, body) = raw_http(addr, "GET", "/readyz", &[], None);
+        assert_eq!(st, 503);
+        let rz: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(rz["ready"], false);
+        assert_eq!(rz["state"], "initialized");
+        assert_eq!(rz["termination"], Value::Null);
+        assert_eq!(rz["cleanup_failures"], 0);
+
+        // 2. Running: /readyz -> 200, process packets, scrape /metrics & /api/otlp/metrics
+        graph.start().unwrap();
+        let (st, _, body) = raw_http(addr, "GET", "/readyz", &[], None);
+        assert_eq!(st, 200);
+        let rz: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(rz["ready"], true);
+        assert_eq!(rz["state"], "running");
+
+        let input = graph.input("score").unwrap();
+        input.send(Packet::from_f64(0.95).at(Timestamp(1))).unwrap();
+        let _ = high.next().unwrap();
+        input.send(Packet::from_f64(0.20).at(Timestamp(2))).unwrap();
+        let _ = low.next().unwrap();
+
+        let (st, hdrs, prom) = raw_http(addr, "GET", "/metrics", &[], None);
+        assert_eq!(st, 200);
+        assert!(hdrs.contains("text/plain; version=0.0.4"));
+        assert!(prom.contains(r#"lmflow_graph_run_status{state="running"} 1"#));
+        assert!(prom.contains(r#"lmflow_graph_termination_status{reason="none"} 1"#));
+        assert!(prom.contains("lmflow_graph_cleanup_failures 0"));
+        assert!(prom.contains("lmflow_node_process_seconds_total{"));
+        assert!(prom.contains("lmflow_node_peak_queue_depth{"));
+        assert!(prom.contains("lmflow_input_queue_depth{"));
+        assert!(prom.contains(r#"lmflow_route_rule_hits_total{node="router""#));
+        assert!(prom.contains("lmflow_executor_completed_tasks_total{"));
+
+        let (st, _, body) = raw_http(addr, "GET", "/api/otlp/metrics", &[], None);
+        assert_eq!(st, 200);
+        let otlp: Value = serde_json::from_str(&body).unwrap();
+        let scope_metrics = otlp["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
+            .as_array()
+            .expect("OTLP metrics array");
+        assert!(scope_metrics
+            .iter()
+            .any(|m| m["name"] == "lmflow.graph.state"));
+        assert!(scope_metrics
+            .iter()
+            .any(|m| m["name"] == "lmflow.node.processed"));
+        assert!(scope_metrics
+            .iter()
+            .any(|m| m["name"] == "lmflow.input_queue.depth"));
+
+        // HEAD support & read-only enforcement on new endpoints
+        for endpoint in ["/healthz", "/readyz", "/api/otlp/metrics"] {
+            let (st, _, body) = raw_http(addr, "HEAD", endpoint, &[], None);
+            assert_eq!(st, 200, "HEAD {endpoint} must succeed while Running");
+            assert!(body.is_empty());
+            let (st, _, _) = raw_http(addr, "POST", endpoint, &[], Some("{}"));
+            assert_eq!(st, 405, "POST {endpoint} must be rejected");
+        }
+
+        // 3. Terminated: /healthz stays 200 (process alive), /readyz returns 503 with termination=normal
+        graph.close_all_inputs();
+        graph.wait_done().unwrap();
+        let _ = graph.shutdown();
+
+        let (st, _, body) = raw_http(addr, "GET", "/healthz", &[], None);
+        assert_eq!(st, 200);
+        let hz: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(hz["live"], true);
+        assert_eq!(hz["state"], "terminated");
+
+        let (st, _, body) = raw_http(addr, "GET", "/readyz", &[], None);
+        assert_eq!(st, 503);
+        let rz: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(rz["ready"], false);
+        assert_eq!(rz["state"], "terminated");
+        assert_eq!(rz["termination"], "normal");
+        assert_eq!(rz["cleanup_failures"], 0);
+
+        let (st, _, prom) = raw_http(addr, "GET", "/metrics", &[], None);
+        assert_eq!(st, 200);
+        assert!(prom.contains(r#"lmflow_graph_run_status{state="terminated"} 1"#));
+        assert!(prom.contains(r#"lmflow_graph_termination_status{reason="normal"} 1"#));
     }
 }

@@ -11,13 +11,14 @@ on a trusted network or behind an authenticated TLS reverse proxy.
 
 from __future__ import annotations
 
+import json
 import math
 import operator
 import threading
 import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 from urllib.parse import urlsplit
 
 from . import Graph, GraphState, InputQueueStats, NodeStats
@@ -28,9 +29,18 @@ __all__ = [
     "MetricsServer",
     "capture_graph",
     "render_prometheus",
+    "render_otlp_metrics",
 ]
 
 _PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
+_JSON_CONTENT_TYPE = "application/json; charset=utf-8"
+_STATE_NAMES = {
+    GraphState.CREATED: "created",
+    GraphState.INITIALIZED: "initialized",
+    GraphState.RUNNING: "running",
+    GraphState.DRAINING: "draining",
+    GraphState.TERMINATED: "terminated",
+}
 
 
 @dataclass(frozen=True)
@@ -352,6 +362,205 @@ def render_prometheus(snapshot: GraphStatsSnapshot) -> str:
     return writer.render()
 
 
+def _otlp_attr(key: str, value: str) -> Dict[str, Any]:
+    return {"key": key, "value": {"stringValue": value}}
+
+
+def _otlp_int_point(time_ns: str, attrs: list, value: int) -> Dict[str, Any]:
+    return {"timeUnixNano": time_ns, "attributes": attrs, "asInt": str(int(value))}
+
+
+def _otlp_double_point(time_ns: str, attrs: list, value: float) -> Dict[str, Any]:
+    return {"timeUnixNano": time_ns, "attributes": attrs, "asDouble": float(value)}
+
+
+def render_otlp_metrics(
+    snapshot: GraphStatsSnapshot,
+    service_name: str = "lmflow-python",
+) -> Dict[str, Any]:
+    """Render 'snapshot' as an OpenTelemetry OTLP/HTTP JSON v1 metrics payload."""
+    if not isinstance(service_name, str) or not service_name:
+        raise TypeError("service_name must be a non-empty string")
+    now_ns = str(time.time_ns())
+    state_name = _STATE_NAMES.get(snapshot.state, "unknown")
+    backpressured = 1 if any(q.blocked for q in snapshot.input_queues) else 0
+    graph_attr = [_otlp_attr("graph", snapshot.graph_label)]
+
+    metrics = [
+        {
+            "name": "lmflow.graph.state",
+            "unit": "1",
+            "description": "Current LMFlow graph lifecycle state code.",
+            "gauge": {
+                "dataPoints": [
+                    _otlp_int_point(
+                        now_ns,
+                        graph_attr + [_otlp_attr("state", state_name)],
+                        int(snapshot.state),
+                    )
+                ]
+            },
+        },
+        {
+            "name": "lmflow.graph.backpressured",
+            "unit": "1",
+            "description": "1 if any input queue is currently backpressured, else 0.",
+            "gauge": {"dataPoints": [_otlp_int_point(now_ns, graph_attr, backpressured)]},
+        },
+        {
+            "name": "lmflow.graph.queued_packets",
+            "unit": "{packet}",
+            "description": "Current queued packets across all nodes.",
+            "gauge": {
+                "dataPoints": [
+                    _otlp_int_point(
+                        now_ns,
+                        graph_attr,
+                        sum(node.queued for node in snapshot.nodes),
+                    )
+                ]
+            },
+        },
+    ]
+
+    if snapshot.nodes:
+        metrics.append(
+            {
+                "name": "lmflow.node.processed",
+                "unit": "{invocation}",
+                "description": "Total invocations processed by node.",
+                "sum": {
+                    "aggregationTemporality": 2,
+                    "isMonotonic": True,
+                    "dataPoints": [
+                        _otlp_int_point(
+                            now_ns,
+                            graph_attr
+                            + [
+                                _otlp_attr("node", node.node_name),
+                                _otlp_attr("kernel", node.kernel_name),
+                            ],
+                            node.processed,
+                        )
+                        for node in snapshot.nodes
+                    ],
+                },
+            }
+        )
+        metrics.append(
+            {
+                "name": "lmflow.node.errors",
+                "unit": "{error}",
+                "description": "Total errors recorded by node.",
+                "sum": {
+                    "aggregationTemporality": 2,
+                    "isMonotonic": True,
+                    "dataPoints": [
+                        _otlp_int_point(
+                            now_ns,
+                            graph_attr
+                            + [
+                                _otlp_attr("node", node.node_name),
+                                _otlp_attr("kernel", node.kernel_name),
+                            ],
+                            node.errors,
+                        )
+                        for node in snapshot.nodes
+                    ],
+                },
+            }
+        )
+        metrics.append(
+            {
+                "name": "lmflow.node.process.duration",
+                "unit": "s",
+                "description": "Cumulative processing duration per node in seconds.",
+                "sum": {
+                    "aggregationTemporality": 2,
+                    "isMonotonic": True,
+                    "dataPoints": [
+                        _otlp_double_point(
+                            now_ns,
+                            graph_attr
+                            + [
+                                _otlp_attr("node", node.node_name),
+                                _otlp_attr("kernel", node.kernel_name),
+                            ],
+                            _seconds(node.total_process_us),
+                        )
+                        for node in snapshot.nodes
+                    ],
+                },
+            }
+        )
+
+    if snapshot.input_queues:
+        metrics.append(
+            {
+                "name": "lmflow.input_queue.depth",
+                "unit": "{packet}",
+                "description": "Current queued packets at the input port.",
+                "gauge": {
+                    "dataPoints": [
+                        _otlp_int_point(
+                            now_ns,
+                            graph_attr
+                            + [
+                                _otlp_attr("node", q.node_name),
+                                _otlp_attr("port", q.port_name),
+                            ],
+                            q.queued_packets,
+                        )
+                        for q in snapshot.input_queues
+                    ]
+                },
+            }
+        )
+        metrics.append(
+            {
+                "name": "lmflow.input_queue.block_events",
+                "unit": "{event}",
+                "description": "Total backpressure episodes at the input port.",
+                "sum": {
+                    "aggregationTemporality": 2,
+                    "isMonotonic": True,
+                    "dataPoints": [
+                        _otlp_int_point(
+                            now_ns,
+                            graph_attr
+                            + [
+                                _otlp_attr("node", q.node_name),
+                                _otlp_attr("port", q.port_name),
+                            ],
+                            q.block_events,
+                        )
+                        for q in snapshot.input_queues
+                    ],
+                },
+            }
+        )
+
+    return {
+        "resourceMetrics": [
+            {
+                "resource": {
+                    "attributes": [
+                        _otlp_attr("service.name", service_name),
+                        _otlp_attr("telemetry.sdk.name", "lmflow"),
+                        _otlp_attr("lmflow.graph.label", snapshot.graph_label),
+                    ]
+                },
+                "scopeMetrics": [
+                    {
+                        "scope": {"name": "lmflow.runtime"},
+                        "metrics": metrics,
+                    }
+                ],
+            }
+        ]
+    }
+
+
 class PrometheusExporter:
     """Expose one graph through direct rendering or an HTTP scrape endpoint."""
 
@@ -364,6 +573,38 @@ class PrometheusExporter:
     def render(self) -> str:
         """Capture and render the current graph statistics."""
         return render_prometheus(capture_graph(self.graph, self.graph_label))
+
+    def render_otlp(self, service_name: str = "lmflow-python") -> Dict[str, Any]:
+        """Capture and render the current graph statistics as OTLP/HTTP JSON v1."""
+        return render_otlp_metrics(
+            capture_graph(self.graph, self.graph_label),
+            service_name=service_name,
+        )
+
+    def healthz(self) -> Dict[str, Any]:
+        """Return process/exporter liveness JSON."""
+        state = self.graph.state
+        return {
+            "status": "ok",
+            "live": True,
+            "graph": self.graph_label,
+            "state": _STATE_NAMES.get(state, "unknown"),
+        }
+
+    def readyz(self) -> Tuple[bool, Dict[str, Any]]:
+        """Return (ready, payload) aligned with docs/production-readiness.md."""
+        snapshot = capture_graph(self.graph, self.graph_label)
+        ready = snapshot.state == GraphState.RUNNING
+        backpressured = any(q.blocked for q in snapshot.input_queues)
+        payload = {
+            "status": "ready" if ready else "not_ready",
+            "ready": ready,
+            "graph": snapshot.graph_label,
+            "state": _STATE_NAMES.get(snapshot.state, "unknown"),
+            "backpressured": backpressured,
+            "queued_packets": sum(node.queued for node in snapshot.nodes),
+        }
+        return ready, payload
 
     def start_http_server(
         self,
@@ -454,18 +695,55 @@ class _MetricsRequestHandler(BaseHTTPRequestHandler):
         self._handle_metrics()
 
     def _handle_metrics(self) -> None:
-        if urlsplit(self.path).path != "/metrics":
-            self.send_error(404, "Not Found")
+        route = urlsplit(self.path).path
+        if route == "/metrics":
+            try:
+                body = self.server.exporter.render().encode("utf-8")
+            except Exception as error:  # Keep scrape failures visible without killing the server.
+                self.log_error("metrics capture failed: %s", error)
+                body = b"metrics capture failed\n"
+                self._send_response(503, "text/plain; charset=utf-8", body)
+                return
+            self._send_response(200, _PROMETHEUS_CONTENT_TYPE, body)
             return
 
-        try:
-            body = self.server.exporter.render().encode("utf-8")
-        except Exception as error:  # Keep scrape failures visible without killing the server.
-            self.log_error("metrics capture failed: %s", error)
-            body = b"metrics capture failed\n"
-            self._send_response(503, "text/plain; charset=utf-8", body)
+        if route == "/healthz":
+            try:
+                payload = self.server.exporter.healthz()
+            except Exception as error:
+                self.log_error("healthz check failed: %s", error)
+                body = json.dumps({"status": "error", "live": False}).encode("utf-8")
+                self._send_response(503, _JSON_CONTENT_TYPE, body)
+                return
+            body = json.dumps(payload).encode("utf-8")
+            self._send_response(200, _JSON_CONTENT_TYPE, body)
             return
-        self._send_response(200, _PROMETHEUS_CONTENT_TYPE, body)
+
+        if route == "/readyz":
+            try:
+                ready, payload = self.server.exporter.readyz()
+            except Exception as error:
+                self.log_error("readyz check failed: %s", error)
+                body = json.dumps({"status": "not_ready", "ready": False}).encode("utf-8")
+                self._send_response(503, _JSON_CONTENT_TYPE, body)
+                return
+            body = json.dumps(payload).encode("utf-8")
+            self._send_response(200 if ready else 503, _JSON_CONTENT_TYPE, body)
+            return
+
+        if route == "/api/otlp/metrics":
+            try:
+                payload = self.server.exporter.render_otlp()
+            except Exception as error:
+                self.log_error("otlp metrics capture failed: %s", error)
+                body = json.dumps({"error": "metrics capture failed"}).encode("utf-8")
+                self._send_response(503, _JSON_CONTENT_TYPE, body)
+                return
+            body = json.dumps(payload).encode("utf-8")
+            self._send_response(200, _JSON_CONTENT_TYPE, body)
+            return
+
+        self.send_error(404, "Not Found")
 
     def _send_response(self, status: int, content_type: str, body: bytes) -> None:
         self.send_response(status)

@@ -16,7 +16,7 @@ ExecStart=/usr/local/bin/lmflow run /etc/lmflow/graph.yaml --json
 Restart=on-failure
 RestartSec=5s
 RestartPreventExitStatus=2 130
-KillSignal=SIGINT
+KillSignal=SIGTERM
 TimeoutStopSec=30s
 UMask=0027
 

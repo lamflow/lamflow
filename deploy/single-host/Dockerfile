@@ -17,8 +17,8 @@ RUN chmod 0755 /usr/local/bin/lmflow /usr/local/bin/kernels \
 USER 10001:10001
 WORKDIR /var/lib/lmflow
 
-# Align container stop with the CLI's installed Ctrl-C cancellation handler.
-STOPSIGNAL SIGINT
+# LMFlow CLI handles both SIGTERM and SIGINT with graceful cancel() + shutdown().
+STOPSIGNAL SIGTERM
 
 ENTRYPOINT ["/usr/local/bin/lmflow"]
 CMD ["run", "/etc/lmflow/graph.yaml", "--json"]

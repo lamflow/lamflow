@@ -185,14 +185,41 @@ nodes:
     let trace: Value = serde_json::from_str(&body).expect("valid chrome trace JSON");
     assert!(trace["traceEvents"].is_array());
 
-    // 4. GET /metrics -> Prometheus exposition
+    // 4. GET /healthz, /readyz, /metrics, /api/otlp/metrics
+    let (status, _, body) = http_request(&addr, "GET", "/healthz");
+    assert_eq!(status, 200);
+    let hz: Value = serde_json::from_str(&body).expect("valid healthz JSON");
+    assert_eq!(hz["status"], "ok");
+    assert_eq!(hz["live"], true);
+
+    let (status, _, body) = http_request(&addr, "GET", "/readyz");
+    assert_eq!(status, 200);
+    let rz: Value = serde_json::from_str(&body).expect("valid readyz JSON");
+    assert_eq!(rz["status"], "ready");
+    assert_eq!(rz["ready"], true);
+    assert_eq!(rz["state"], "running");
+
     let (status, headers, body) = http_request(&addr, "GET", "/metrics");
     assert_eq!(status, 200);
     assert!(headers.contains("text/plain; version=0.0.4"));
     assert!(body.contains("lmflow_graph_state "));
+    assert!(body.contains("lmflow_graph_run_status{"));
+    assert!(body.contains("lmflow_graph_termination_status{"));
+    assert!(body.contains("lmflow_graph_cleanup_failures "));
     assert!(body.contains("lmflow_node_processed_total{"));
+    assert!(body.contains("lmflow_node_process_seconds_total{"));
     assert!(body.contains("lmflow_input_queue_packets{"));
+    assert!(body.contains("lmflow_input_queue_depth{"));
+    assert!(body.contains("lmflow_route_rule_hits_total{"));
+    assert!(body.contains("lmflow_executor_completed_tasks_total{"));
     assert!(body.contains("lmflow_edge_dropped_packets_total{"));
+
+    let (status, _, body) = http_request(&addr, "GET", "/api/otlp/metrics");
+    assert_eq!(status, 200);
+    let otlp: Value = serde_json::from_str(&body).expect("valid OTLP JSON");
+    assert!(otlp["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
+        .as_array()
+        .is_some_and(|arr| !arr.is_empty()));
 
     // 5. HEAD supported with empty body
     let (status, _, body) = http_request(&addr, "HEAD", "/api/snapshot");
@@ -619,8 +646,25 @@ nodes:
     assert_eq!(status, 200);
     let snap: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(snap["state"], "terminated");
+    assert_eq!(snap["termination"], "normal");
+    assert_eq!(snap["cleanup_failures"], 0);
     assert_eq!(snap["preview"]["enabled"], false);
     assert_eq!(snap["preview"]["disabled_reason"], "flag");
+
+    // Process is still alive (/healthz -> 200), but terminated graph is no longer ready (/readyz -> 503).
+    let (status, _, body) = http_request(&addr, "GET", "/healthz");
+    assert_eq!(status, 200);
+    let hz: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(hz["live"], true);
+    assert_eq!(hz["state"], "terminated");
+
+    let (status, _, body) = http_request(&addr, "GET", "/readyz");
+    assert_eq!(status, 503);
+    let rz: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(rz["ready"], false);
+    assert_eq!(rz["state"], "terminated");
+    assert_eq!(rz["termination"], "normal");
+    assert_eq!(rz["cleanup_failures"], 0);
 
     // --no-ui-preview enforces 403 on preview endpoints.
     let (status, _, _) = http_request(&addr, "GET", "/api/preview/anything/frame");

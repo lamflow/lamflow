@@ -808,3 +808,204 @@ nodes:
         "{stdout}"
     );
 }
+
+#[test]
+fn run_exports_prometheus_metrics_on_success_failure_and_validates_flag() {
+    let dir = TestDir::new();
+    dir.write("input.txt", "10\n20\n30\n");
+    let task = dir.write(
+        "task.yaml",
+        r#"
+nodes:
+  - name: source
+    kernel: FileSource
+    output_ports: [out]
+    options: { path: input.txt }
+  - name: sink
+    kernel: FileSink
+    input_ports: [out]
+    options: { path: output.txt }
+"#,
+    );
+
+    // 1. Success run with --metrics-out exports full Prometheus exposition and termination/cleanup summary.
+    let metrics_path = dir.path().join("metrics.prom");
+    let output = lmflow()
+        .args(["run"])
+        .arg(&task)
+        .arg("--metrics-out")
+        .arg(&metrics_path)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value = json_stdout(&output);
+    assert_eq!(value["ok"], true);
+    assert_eq!(
+        value["artifacts"]["metrics"],
+        metrics_path.to_string_lossy().as_ref()
+    );
+    assert_eq!(value["summary"]["stats_level"], "full");
+    assert_eq!(value["summary"]["termination"], "normal");
+    assert_eq!(value["summary"]["cleanup_failures"], 0);
+    let prom = fs::read_to_string(&metrics_path).unwrap();
+    assert!(prom.contains("lmflow_graph_run_status{state=\"terminated\"} 1"));
+    assert!(prom.contains("lmflow_graph_termination_status{reason=\"normal\"} 1"));
+    assert!(prom.contains("lmflow_graph_cleanup_failures 0"));
+    assert!(prom.contains("lmflow_node_processed_total{node=\"source\",kernel=\"FileSource\"}"));
+    assert!(prom.contains("lmflow_input_queue_depth{node=\"sink\",port=\"out\"}"));
+
+    // 2. Usage validation for --metrics-out
+    for bad in [
+        &["check-config", "--metrics-out", "a.prom"][..],
+        &["run", "--metrics-out"][..],
+        &["run", "--metrics-out="][..],
+        &["run", "--metrics-out", "a.prom", "--metrics-out", "b.prom"][..],
+    ] {
+        let out = lmflow()
+            .arg(bad[0])
+            .arg(&task)
+            .args(&bad[1..])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected usage error for {bad:?}"
+        );
+    }
+
+    // 3. Controlled runtime failure still writes --metrics-out with termination=error
+    dir.write("bad.txt", "1\nnot-a-number\n");
+    let fail_task = dir.write(
+        "fail.yaml",
+        r#"
+nodes:
+  - name: source
+    kernel: FileSource
+    output_ports: [out]
+    options: { path: bad.txt }
+  - name: sink
+    kernel: FileSink
+    input_ports: [out]
+    options: { path: fail_out.txt }
+"#,
+    );
+    let fail_metrics = dir.path().join("fail.prom");
+    let fail_out = lmflow()
+        .args(["run"])
+        .arg(&fail_task)
+        .arg(format!("--metrics-out={}", fail_metrics.display()))
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(fail_out.status.code(), Some(1), "{fail_out:?}");
+    let fail_json = json_stdout(&fail_out);
+    assert_eq!(fail_json["ok"], false);
+    assert_eq!(fail_json["summary"]["termination"], "error");
+    assert_eq!(fail_json["summary"]["cleanup_failures"], 0);
+    assert_eq!(
+        fail_json["artifacts"]["metrics"],
+        fail_metrics.to_string_lossy().as_ref()
+    );
+    let fail_prom = fs::read_to_string(&fail_metrics).unwrap();
+    assert!(fail_prom.contains("lmflow_graph_termination_status{reason=\"error\"} 1"));
+    assert!(fail_prom.contains("lmflow_graph_has_error 1"));
+}
+
+#[cfg(unix)]
+#[test]
+fn run_handles_sigterm_gracefully_and_exports_artifacts() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let dir = TestDir::new();
+    let lines: String = (1..=200).map(|i| format!("{i}\n")).collect();
+    dir.write("slow.txt", &lines);
+    let task = dir.write(
+        "slow.yaml",
+        r#"
+nodes:
+  - name: source
+    kernel: FileSource
+    rate: 4
+    output_ports: [out]
+    options: { path: slow.txt }
+  - name: sink
+    kernel: FileSink
+    input_ports: [out]
+    options: { path: slow_out.txt }
+"#,
+    );
+    let metrics_path = dir.path().join("sigterm.prom");
+    let trace_path = dir.path().join("sigterm.trace.json");
+
+    let mut child = lmflow()
+        .args(["run"])
+        .arg(&task)
+        .args(["--ui", "127.0.0.1:0", "--json", "--metrics-out"])
+        .arg(&metrics_path)
+        .arg("--trace")
+        .arg(&trace_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn lmflow run");
+
+    let stderr = child.stderr.take().expect("stderr pipe");
+    let mut reader = BufReader::new(stderr);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut started = false;
+    let mut line = String::new();
+    while Instant::now() < deadline {
+        line.clear();
+        let n = reader.read_line(&mut line).expect("read stderr");
+        if n == 0 {
+            break;
+        }
+        if line.starts_with("ui: listening on http://") {
+            started = true;
+            break;
+        }
+    }
+    assert!(
+        started,
+        "expected --ui to announce readiness before SIGTERM"
+    );
+
+    // Send standard SIGTERM (Kubernetes/Docker/systemd stop signal).
+    let pid = child.id().to_string();
+    let status = Command::new("kill")
+        .args(["-TERM", &pid])
+        .status()
+        .expect("send SIGTERM");
+    assert!(status.success());
+
+    let mut rest_stderr = String::new();
+    let _ = reader.read_to_string(&mut rest_stderr);
+    let output = child.wait_with_output().expect("wait for graceful exit");
+    assert_eq!(
+        output.status.code(),
+        Some(130),
+        "SIGTERM must trigger graceful cancellation exit 130; stderr={rest_stderr}"
+    );
+    let value = json_stdout(&output);
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["summary"]["termination"], "cancelled");
+    assert_eq!(value["summary"]["cleanup_failures"], 0);
+    assert_eq!(
+        value["artifacts"]["metrics"],
+        metrics_path.to_string_lossy().as_ref()
+    );
+    assert_eq!(
+        value["artifacts"]["trace"],
+        trace_path.to_string_lossy().as_ref()
+    );
+
+    let prom = fs::read_to_string(&metrics_path).unwrap();
+    assert!(prom.contains("lmflow_graph_termination_status{reason=\"cancelled\"} 1"));
+    let trace: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&trace_path).unwrap()).unwrap();
+    assert!(!trace["traceEvents"].as_array().unwrap().is_empty());
+}
