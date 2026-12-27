@@ -12,9 +12,27 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
+use crate::plugin_store::installed_plugins_summary;
 use crate::{collect_registered_kernels, is_valid_parameter_key, mask_placeholders};
 
 const PROTOCOL_VERSION: u32 = 1;
+const MIN_PROTOCOL_VERSION: u32 = 1;
+const MAX_PROTOCOL_VERSION: u32 = 1;
+const PROTOCOL_SEMVER: &str = "1.1.0";
+const PROTOCOL_FEATURES: &[&str] = &[
+    "check_config",
+    "check_config_dot",
+    "kernel_contracts",
+    "plugins",
+    "sse_events",
+    "sse_last_event_id",
+    "job_metrics",
+    "job_trace",
+    "job_diag_dot",
+    "job_yaml",
+    "range_download",
+    "upload_delete",
+];
 const DEFAULT_HOST: &str = "127.0.0.1";
 const DEFAULT_PORT: u16 = 8787;
 const DEFAULT_STUDIO_URL: &str = "https://lmflow-ai.github.io/studio/";
@@ -99,10 +117,12 @@ struct JobRecord {
     progress: Option<f64>,
     message: String,
     job_dir: PathBuf,
+    graph_path: PathBuf,
     output_name: String,
     output_path: PathBuf,
     trace_path: PathBuf,
     diag_dot_path: PathBuf,
+    metrics_path: PathBuf,
     logs: Vec<String>,
     summary: Option<Value>,
     diagnostics: Vec<Value>,
@@ -168,6 +188,8 @@ impl JobRecord {
             "artifacts": {
                 "trace_available": self.trace_path.is_file(),
                 "diag_dot_available": self.diag_dot_path.is_file(),
+                "metrics_available": self.metrics_path.is_file(),
+                "yaml_available": self.graph_path.is_file(),
             }
         })
     }
@@ -211,13 +233,14 @@ pub(crate) fn run_studio(args: &[String]) -> ExitCode {
         }
     };
 
-    let kernels = match collect_registered_kernels(false) {
-        Ok(k) => k,
-        Err(error) => {
-            eprintln!("lmflow studio: failed to inspect kernels: {error}");
-            return ExitCode::from(1);
-        }
-    };
+    let kernels =
+        match collect_registered_kernels(true).or_else(|_| collect_registered_kernels(false)) {
+            Ok(k) => k,
+            Err(error) => {
+                eprintln!("lmflow studio: failed to inspect kernels: {error}");
+                return ExitCode::from(1);
+            }
+        };
 
     if let Err(error) = fs::create_dir_all(&config.work_dir) {
         eprintln!(
@@ -302,6 +325,12 @@ pub(crate) fn run_studio(args: &[String]) -> ExitCode {
             json!({
                 "ok": true,
                 "protocol_version": PROTOCOL_VERSION,
+                "min_protocol_version": MIN_PROTOCOL_VERSION,
+                "max_protocol_version": MAX_PROTOCOL_VERSION,
+                "protocol_semver": PROTOCOL_SEMVER,
+                "core_abi_version": lmflow::ffi::ABI_VERSION,
+                "plugin_abi_version": lmflow::PLUGIN_ABI_VERSION,
+                "protocol_features": PROTOCOL_FEATURES,
                 "version": env!("CARGO_PKG_VERSION"),
                 "host": local_addr.ip().to_string(),
                 "port": local_addr.port(),
@@ -655,6 +684,12 @@ fn handle_connection(mut stream: TcpStream, _peer: SocketAddr, state: Arc<Shared
                 "ok": true,
                 "service": "lmflow-studio",
                 "protocol_version": PROTOCOL_VERSION,
+                "min_protocol_version": MIN_PROTOCOL_VERSION,
+                "max_protocol_version": MAX_PROTOCOL_VERSION,
+                "protocol_semver": PROTOCOL_SEMVER,
+                "core_abi_version": lmflow::ffi::ABI_VERSION,
+                "plugin_abi_version": lmflow::PLUGIN_ABI_VERSION,
+                "protocol_features": PROTOCOL_FEATURES,
                 "version": env!("CARGO_PKG_VERSION"),
                 "auth_required": state.token.is_some(),
             }),
@@ -690,11 +725,20 @@ fn handle_connection(mut stream: TcpStream, _peer: SocketAddr, state: Arc<Shared
         ("GET", "/v1/capabilities") => {
             handle_capabilities(&mut stream, cors_origin.as_deref(), &state);
         }
+        ("GET", "/v1/kernels") => {
+            handle_kernels(&mut stream, &head, cors_origin.as_deref(), &state);
+        }
+        ("GET", "/v1/plugins") => {
+            handle_plugins(&mut stream, cors_origin.as_deref());
+        }
         ("POST", "/v1/check-config") => {
             handle_check_config(&mut stream, &head, cors_origin.as_deref(), &state);
         }
         ("POST", "/v1/uploads") => {
             handle_upload(&mut stream, &head, cors_origin.as_deref(), &state);
+        }
+        _ if path.starts_with("/v1/uploads/") => {
+            handle_upload_subroute(&mut stream, &head, cors_origin.as_deref(), &state);
         }
         ("POST", "/v1/jobs") => {
             handle_create_job(&mut stream, &head, cors_origin.as_deref(), &state);
@@ -734,6 +778,8 @@ fn handle_capabilities(stream: &mut TcpStream, cors_origin: Option<&str>, state:
         })
         .unwrap_or(0);
 
+    let plugins = installed_plugins_summary();
+    let max_upload_mb = state.config.max_upload_bytes / (1024 * 1024);
     let _ = send_json_response(
         stream,
         200,
@@ -742,16 +788,85 @@ fn handle_capabilities(stream: &mut TcpStream, cors_origin: Option<&str>, state:
         &json!({
             "ok": true,
             "protocol_version": PROTOCOL_VERSION,
+            "min_protocol_version": MIN_PROTOCOL_VERSION,
+            "max_protocol_version": MAX_PROTOCOL_VERSION,
+            "protocol_semver": PROTOCOL_SEMVER,
+            "core_abi_version": lmflow::ffi::ABI_VERSION,
+            "plugin_abi_version": lmflow::PLUGIN_ABI_VERSION,
+            "host_features": lmflow::plugin_compat::host_supported_feature_names(),
+            "protocol_features": PROTOCOL_FEATURES,
             "version": env!("CARGO_PKG_VERSION"),
             "os": env::consts::OS,
             "arch": env::consts::ARCH,
             "kernels": state.kernels,
+            "plugins": plugins,
             "tools": {
                 "ffmpeg": state.has_ffmpeg,
                 "ffprobe": state.has_ffprobe,
             },
-            "max_upload_mb": state.config.max_upload_bytes / (1024 * 1024),
+            "sandbox": {
+                "allow_host_paths": state.config.allow_host_paths,
+                "max_upload_mb": max_upload_mb,
+            },
+            "max_upload_mb": max_upload_mb,
             "active_jobs": active_jobs,
+        }),
+    );
+}
+
+fn handle_kernels(
+    stream: &mut TcpStream,
+    head: &HttpRequestHead,
+    cors_origin: Option<&str>,
+    state: &SharedState,
+) {
+    let include_contracts = !head
+        .query
+        .get("contracts")
+        .is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
+    let kernels: Vec<Value> = if include_contracts {
+        state.kernels.clone()
+    } else {
+        state
+            .kernels
+            .iter()
+            .map(|entry| {
+                let mut obj = entry.as_object().cloned().unwrap_or_default();
+                obj.remove("contract");
+                Value::Object(obj)
+            })
+            .collect()
+    };
+    let _ = send_json_response(
+        stream,
+        200,
+        "OK",
+        cors_origin,
+        &json!({
+            "ok": true,
+            "protocol_version": PROTOCOL_VERSION,
+            "protocol_semver": PROTOCOL_SEMVER,
+            "contracts_included": include_contracts,
+            "kernels": kernels,
+        }),
+    );
+}
+
+fn handle_plugins(stream: &mut TcpStream, cors_origin: Option<&str>) {
+    let plugins = installed_plugins_summary();
+    let _ = send_json_response(
+        stream,
+        200,
+        "OK",
+        cors_origin,
+        &json!({
+            "ok": true,
+            "protocol_version": PROTOCOL_VERSION,
+            "protocol_semver": PROTOCOL_SEMVER,
+            "core_abi_version": lmflow::ffi::ABI_VERSION,
+            "plugin_abi_version": lmflow::PLUGIN_ABI_VERSION,
+            "host_features": lmflow::plugin_compat::host_supported_feature_names(),
+            "plugins": plugins,
         }),
     );
 }
@@ -812,37 +927,91 @@ fn handle_check_config(
         return;
     }
 
+    let include_dot = req
+        .get("include_dot")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let mut param_args: Vec<String> = Vec::new();
+    if let Some(params_obj) = req.get("params").and_then(Value::as_object) {
+        for (k, v) in params_obj {
+            if !is_valid_parameter_key(k) {
+                let _ = fs::remove_dir_all(&check_dir);
+                let _ = send_json_response(
+                    stream,
+                    400,
+                    "Bad Request",
+                    cors_origin,
+                    &json!({ "ok": false, "error": format!("invalid task parameter key `{k}`") }),
+                );
+                return;
+            }
+            param_args.push(format!("{k}={}", json_scalar_to_param(v)));
+        }
+    }
+
     let yaml_path = check_dir.join("graph.yaml");
     let _ = fs::write(&yaml_path, yaml);
 
     let mut cmd = Command::new(&state.executable);
     cmd.arg("check-config").arg(&yaml_path).arg("--json");
-    if let Some(params_obj) = req.get("params").and_then(Value::as_object) {
-        if !params_obj.is_empty() {
-            cmd.arg("--");
-            for (k, v) in params_obj {
-                if !is_valid_parameter_key(k) {
-                    let _ = fs::remove_dir_all(&check_dir);
-                    let _ = send_json_response(
-                        stream,
-                        400,
-                        "Bad Request",
-                        cors_origin,
-                        &json!({ "ok": false, "error": format!("invalid task parameter key `{k}`") }),
-                    );
-                    return;
-                }
-                cmd.arg(format!("{k}={}", json_scalar_to_param(v)));
-            }
+    if !param_args.is_empty() {
+        cmd.arg("--");
+        for arg in &param_args {
+            cmd.arg(arg);
         }
     }
 
     let output = cmd.output();
+    let dot_output = if include_dot && output.as_ref().is_ok_and(|o| o.status.success()) {
+        let mut dot_cmd = Command::new(&state.executable);
+        dot_cmd.arg("check-config").arg(&yaml_path).arg("--dot");
+        if !param_args.is_empty() {
+            dot_cmd.arg("--");
+            for arg in &param_args {
+                dot_cmd.arg(arg);
+            }
+        }
+        dot_cmd
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    } else {
+        None
+    };
     let _ = fs::remove_dir_all(&check_dir);
+
+    let sandbox_check = if state.config.allow_host_paths {
+        json!({
+            "allow_host_paths": true,
+            "ok": true,
+            "error": Value::Null,
+        })
+    } else {
+        match validate_sandboxed_yaml(yaml) {
+            Ok(()) => json!({
+                "allow_host_paths": false,
+                "ok": true,
+                "error": Value::Null,
+            }),
+            Err(err) => json!({
+                "allow_host_paths": false,
+                "ok": false,
+                "error": err,
+            }),
+        }
+    };
 
     match output {
         Ok(out) => {
-            if let Ok(parsed) = serde_json::from_slice::<Value>(&out.stdout) {
+            if let Ok(mut parsed) = serde_json::from_slice::<Value>(&out.stdout) {
+                if let Some(obj) = parsed.as_object_mut() {
+                    obj.insert("sandbox".into(), sandbox_check);
+                    if let Some(dot) = dot_output {
+                        obj.insert("dot".into(), Value::String(dot));
+                    }
+                }
                 let code = if out.status.success() { 200 } else { 422 };
                 let _ = send_json_response(stream, code, status_text(code), cors_origin, &parsed);
             } else {
@@ -852,7 +1021,7 @@ fn handle_check_config(
                     422,
                     "Unprocessable Entity",
                     cors_origin,
-                    &json!({ "ok": false, "error": stderr }),
+                    &json!({ "ok": false, "error": stderr, "sandbox": sandbox_check }),
                 );
             }
         }
@@ -985,6 +1154,77 @@ fn handle_upload(
             "media_type": media_type,
         }),
     );
+}
+
+fn handle_upload_subroute(
+    stream: &mut TcpStream,
+    head: &HttpRequestHead,
+    cors_origin: Option<&str>,
+    state: &SharedState,
+) {
+    let rest = &head.path["/v1/uploads/".len()..];
+    let mut segs = rest.split('/').filter(|s| !s.is_empty());
+    let Some(upload_id) = segs.next() else {
+        let _ = send_json_response(
+            stream,
+            404,
+            "Not Found",
+            cors_origin,
+            &json!({ "ok": false, "error": "missing upload id" }),
+        );
+        return;
+    };
+    if segs.next().is_some() || !is_valid_job_id(upload_id) {
+        let _ = send_json_response(
+            stream,
+            400,
+            "Bad Request",
+            cors_origin,
+            &json!({ "ok": false, "error": "invalid upload id" }),
+        );
+        return;
+    }
+
+    match head.method.as_str() {
+        "DELETE" => {
+            let removed = state
+                .uploads
+                .lock()
+                .ok()
+                .and_then(|mut uploads| uploads.remove(upload_id));
+            let Some(record) = removed else {
+                let _ = send_json_response(
+                    stream,
+                    404,
+                    "Not Found",
+                    cors_origin,
+                    &json!({ "ok": false, "error": format!("unknown upload_id `{upload_id}`") }),
+                );
+                return;
+            };
+            let _ = fs::remove_file(&record.path);
+            let _ = send_json_response(
+                stream,
+                200,
+                "OK",
+                cors_origin,
+                &json!({
+                    "ok": true,
+                    "deleted": true,
+                    "upload_id": upload_id,
+                }),
+            );
+        }
+        _ => {
+            let _ = send_json_response(
+                stream,
+                405,
+                "Method Not Allowed",
+                cors_origin,
+                &json!({ "ok": false, "error": "only DELETE is supported on /v1/uploads/:id" }),
+            );
+        }
+    }
 }
 
 fn handle_create_job(
@@ -1154,8 +1394,10 @@ fn handle_create_job(
 
     let trace_path = job_dir.join("trace.json");
     let diag_dot_path = job_dir.join("diag.dot");
+    let metrics_path = job_dir.join("metrics.prom");
     let want_trace = req.get("trace").and_then(Value::as_bool).unwrap_or(true);
     let want_diag_dot = req.get("diag_dot").and_then(Value::as_bool).unwrap_or(true);
+    let want_metrics = req.get("metrics").and_then(Value::as_bool).unwrap_or(true);
 
     let mut record = JobRecord {
         id: job_id.clone(),
@@ -1168,10 +1410,12 @@ fn handle_create_job(
         progress: Some(0.0),
         message: "Queued for execution".into(),
         job_dir: job_dir.clone(),
+        graph_path: graph_path.clone(),
         output_name,
         output_path,
         trace_path: trace_path.clone(),
         diag_dot_path: diag_dot_path.clone(),
+        metrics_path: metrics_path.clone(),
         logs: Vec::new(),
         summary: None,
         diagnostics: Vec::new(),
@@ -1205,6 +1449,7 @@ fn handle_create_job(
             params,
             want_trace.then_some(trace_path),
             want_diag_dot.then_some(diag_dot_path),
+            want_metrics.then_some(metrics_path),
         );
     });
 
@@ -1218,6 +1463,7 @@ fn execute_job_worker(
     params: BTreeMap<String, String>,
     trace_path: Option<PathBuf>,
     diag_dot_path: Option<PathBuf>,
+    metrics_path: Option<PathBuf>,
 ) {
     let cancel_flag = {
         let mut job = entry.0.lock().unwrap();
@@ -1254,6 +1500,9 @@ fn execute_job_worker(
     }
     if let Some(ref dp) = diag_dot_path {
         cmd.arg("--diag-dot").arg(dp);
+    }
+    if let Some(ref mp) = metrics_path {
+        cmd.arg("--metrics-out").arg(mp);
     }
     if !params.is_empty() {
         cmd.arg("--");
@@ -1498,7 +1747,13 @@ fn handle_job_subroute(
             let _ = send_json_response(stream, 200, "OK", cors_origin, &payload);
         }
         ("GET", Some("events")) => {
-            stream_job_sse(stream, cors_origin, &entry, &state.shutdown);
+            let after_event_id = head
+                .headers
+                .get("last-event-id")
+                .or_else(|| head.query.get("after_event_id"))
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            stream_job_sse(stream, cors_origin, &entry, &state.shutdown, after_event_id);
         }
         ("GET", Some("output")) => {
             let (output_path, output_name) = {
@@ -1526,6 +1781,14 @@ fn handle_job_subroute(
             let path = entry.0.lock().unwrap().diag_dot_path.clone();
             serve_file_with_range(stream, head, cors_origin, &path, "diag.dot", false);
         }
+        ("GET", Some("metrics")) => {
+            let path = entry.0.lock().unwrap().metrics_path.clone();
+            serve_file_with_range(stream, head, cors_origin, &path, "metrics.prom", false);
+        }
+        ("GET", Some("yaml")) => {
+            let path = entry.0.lock().unwrap().graph_path.clone();
+            serve_file_with_range(stream, head, cors_origin, &path, "graph.yaml", false);
+        }
         _ => {
             let _ = send_json_response(
                 stream,
@@ -1543,6 +1806,7 @@ fn stream_job_sse(
     cors_origin: Option<&str>,
     entry: &Arc<(Mutex<JobRecord>, Condvar)>,
     shutdown: &AtomicBool,
+    after_event_id: u64,
 ) {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let mut header = String::from(
@@ -1558,7 +1822,16 @@ fn stream_job_sse(
         return;
     }
 
-    let mut cursor = 0usize;
+    let mut cursor = if after_event_id == 0 {
+        0usize
+    } else {
+        let guard = entry.0.lock().unwrap();
+        guard
+            .events
+            .iter()
+            .position(|ev| ev.id > after_event_id)
+            .unwrap_or(guard.events.len())
+    };
     loop {
         let (pending, terminal) = {
             let mut guard = entry.0.lock().unwrap();
@@ -1798,6 +2071,7 @@ fn send_json_response(
          Content-Type: application/json; charset=utf-8\r\n\
          Content-Length: {}\r\n\
          Cache-Control: no-store\r\n\
+         X-LMFlow-Protocol-Version: {PROTOCOL_SEMVER}\r\n\
          Connection: close\r\n",
         payload.len()
     );
@@ -1812,10 +2086,10 @@ fn append_cors_headers(buf: &mut String, cors_origin: Option<&str>, is_preflight
     if let Some(origin) = cors_origin {
         buf.push_str(&format!("Access-Control-Allow-Origin: {origin}\r\n"));
         buf.push_str("Vary: Origin\r\n");
-        buf.push_str("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Disposition\r\n");
+        buf.push_str("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Disposition, X-LMFlow-Protocol-Version\r\n");
         if is_preflight {
             buf.push_str("Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n");
-            buf.push_str("Access-Control-Allow-Headers: Authorization, Content-Type, X-LMFlow-Token, X-File-Name, Range\r\n");
+            buf.push_str("Access-Control-Allow-Headers: Authorization, Content-Type, X-LMFlow-Token, X-File-Name, Range, Last-Event-ID, X-LMFlow-Client-Protocol\r\n");
             buf.push_str("Access-Control-Allow-Private-Network: true\r\n");
             buf.push_str("Access-Control-Max-Age: 600\r\n");
         }
@@ -2054,6 +2328,7 @@ fn guess_content_type(filename: &str) -> &'static str {
         "gif" => "image/gif",
         "svg" => "image/svg+xml",
         "json" => "application/json; charset=utf-8",
+        "prom" => "text/plain; version=0.0.4; charset=utf-8",
         "txt" | "log" | "csv" | "yaml" | "yml" | "dot" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }

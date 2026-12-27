@@ -399,6 +399,67 @@ pub fn installed_shared_plugin_paths() -> Result<Vec<PathBuf>, String> {
     )
 }
 
+/// Returns a host-path-free JSON inventory of plugins installed in `$LMFLOW_PLUGIN_HOME`,
+/// annotated with runtime compatibility status for the running `lmflow` binary.
+///
+/// Purely local and read-only: returns an empty list if the plugin store does not exist.
+pub(crate) fn installed_plugins_summary() -> Vec<Value> {
+    let Ok(home) = plugin_home() else {
+        return Vec::new();
+    };
+    let path = manifest_path(&home);
+    if !path.exists() {
+        return Vec::new();
+    }
+    let Ok(store) = load_store(&home) else {
+        return Vec::new();
+    };
+    let current_target = host_target();
+    let host_ver = lmflow::host_runtime_version();
+    let host_mask = lmflow::host_feature_mask();
+
+    store
+        .plugins
+        .values()
+        .map(|entry| {
+            let dir = home.join(&entry.install_dir);
+            let present = match &entry.entrypoint {
+                Some(ep) => dir.join(ep).is_file(),
+                None => dir.join("plugin.json").is_file(),
+            };
+            let target_matches = entry.target == current_target;
+            let compat = if !target_matches {
+                Err(format!(
+                    "installed plugin `{}` targets `{}` but host target is `{}`",
+                    entry.name, entry.target, current_target
+                ))
+            } else {
+                check_installed_plugin_runtime_compat(entry, host_ver, host_mask)
+            };
+            json!({
+                "name": entry.name,
+                "version": entry.version,
+                "tag": entry.tag,
+                "target": entry.target,
+                "kind": entry.kind,
+                "core_abi": entry.core_abi,
+                "plugin_abi": entry.plugin_abi,
+                "min_lmflow_version": entry.min_lmflow_version,
+                "required_features": entry.required_features,
+                "optional_features": entry.optional_features,
+                "kernels": entry.kernels,
+                "present": present,
+                "compatible": present && compat.is_ok(),
+                "compatibility_error": if !present {
+                    Some("plugin artifact is missing on disk; run `lmflow plugin doctor`".to_string())
+                } else {
+                    compat.err()
+                },
+            })
+        })
+        .collect()
+}
+
 fn load_store(home: &Path) -> Result<InstalledStore, String> {
     let path = manifest_path(home);
     let raw = match fs::read_to_string(&path) {
