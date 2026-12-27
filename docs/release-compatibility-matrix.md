@@ -1,0 +1,146 @@
+# Cross-Repository Release Compatibility Matrix
+
+LMFlow publishes its Runtime, native C/C++ SDK, Python wheels, Apple XCFramework, official out-of-tree kernel plugins, and Homebrew formulas across multiple repositories under `lmflow-ai`. Green CI in each repository independently does not prove that a new Runtime release candidate (RC) remains compatible with published SDK consumers and official downstream repositories.
+
+Starting with `v0.11.0` (tracked in [#650](https://github.com/lmflow-ai/lmflow/issues/650)), every Runtime release / RC runs the repeatable cross-repository compatibility workflow ([compat-matrix.yml](../.github/workflows/compat-matrix.yml)) and attaches two evidence artifacts directly to the GitHub Release:
+
+- `compat-matrix-<tag>.json` — machine-readable evidence validated against [release-compat-matrix.schema.json](release-compat-matrix.schema.json)
+- `compat-matrix-<tag>.md` — human-readable release gate summary
+
+---
+
+## Core ABI & Governance Invariants
+
+- **Additive-only ABI preservation**: This release gate validates **Core ABI v6** and **Plugin ABI v3** compatibility (`0.5.x`–`0.10.x` and onward). It never authorizes ABI breaks.
+- **Published candidate artifacts, not workspace shortcuts**: External SDK consumer checks download and extract the exact packaged RC archive (e.g. `lmflow-<tag>-linux-x86_64.tar.gz`), verify its SHA-256 against `SHA256SUMS.txt`, and build/link/run an out-of-tree `find_package(lmflow CONFIG REQUIRED)` consumer against it.
+- **No silent `main` fallback for minimum-supported SDK tests**: When verifying a plugin against its declared `abi.min_lmflow_version` (from `plugin.yaml`), the harness MUST consume that exact published GitHub Release SDK archive (e.g. `v0.5.1`). Falling back to `main`, `master`, `HEAD`, or an unpinned branch is rejected as a hard failure.
+- **Honest verification boundaries**:
+  - Cross-compilation, packaging, or metadata-only checks MUST NOT claim `runtime_tested`. Physical device qualification remains tracked separately in [#534](https://github.com/lmflow-ai/lmflow/issues/534) and [support-tiers.md](support-tiers.md).
+  - Skipped or unavailable checks MUST report `skipped`, never `pass`.
+
+---
+
+## Support-Status Vocabulary
+
+Every matrix cell records both per-stage outcomes (`checks.build`, `checks.production_load`, `checks.representative_runtime_test`) and a monotonic `support_status`:
+
+| `support_status` | Meaning | Minimum Proof Required |
+|---|---|---|
+| `declared` | Metadata / manifest / checksum alignment checked (e.g. `Package.swift` or `Formula/lmflow.rb` checked on a non-native runner) | Manifest or formula parsed and compared against RC checksums; runtime execution is `skipped` or `not_applicable` |
+| `built` | Compiled/linked or packaged binary verified, or loaded into production host without executing a representative runtime graph | `checks.build == "pass"` or `checks.production_load == "pass"`; `checks.representative_runtime_test` is not `"pass"` |
+| `runtime_tested` | Loaded through the production LMFlow host and executed a representative graph or external consumer test | `checks.production_load == "pass"` AND `checks.representative_runtime_test == "pass"` (and `checks.build` is `"pass"` or `"not_applicable"`) |
+| `skipped` | Verification could not run in this environment (e.g. missing native OS runner or optional weights) | `outcome == "skipped"`; never counted as a pass |
+| `failed` | One or more verification stages failed (build, checksum, compatibility probe, load, or runtime graph) | `outcome == "fail"` |
+
+Per-stage check values are strictly `pass`, `fail`, `skipped`, or `not_applicable`.
+
+---
+
+## Gate Tiers & Staged Rollout
+
+The compatibility matrix separates checks into three visible tiers so early releases are gated on proven Tier-1 signals without blocking on flaky Tier-2 runners:
+
+| Gate Tier | Enforcement Semantics | Scope |
+|---|---|---|
+| **Required** | Release gate FAILS if any cell is `fail` or unexcused `skipped` (unless covered by an explicit recorded exception). | **Milestone 1**: External CMake SDK consumers against published RC archives (`linux-x86_64`, `linux-aarch64`); flagship `lmflow-ai/lmflow-onnx` source build + production load + CTest against **both** the RC SDK and its declared minimum released SDK (`v0.5.1`, no `main` fallback). |
+| **Conditional** | Required whenever the target platform or distribution channel is claimed in the release notes; otherwise reported with explicit rationale. | Graduated platform/distribution gates (e.g. macOS arm64 / Windows x64 external SDK consumers, `lmflow-apple` on macOS runners). |
+| **Informational** | Always executed and visibly reported in the published matrix; failures do not block the release gate prior to graduation. | **Milestone 2**: Remaining official plugins (`lmflow-whisper`, `lmflow-ncnn`, `lmflow-llama`, `lmflow-tts`) loaded through the production RC `lmflow` CLI with representative smoke graphs, plus `lmflow-apple` (`Package.swift` / XCFramework checksum check) and `homebrew-tap` (`Formula/lmflow.rb` generation & alignment check). |
+
+### Graduation Criteria (Milestone 2 -> Required / Conditional)
+
+An **Informational** check graduates to **Required** (for Tier-1 targets) or **Conditional** (for platform-claimed targets) once it achieves **2 consecutive clean Runtime releases** with:
+
+1. Zero unexcused failures or infrastructure flakes across both releases;
+2. Deterministic artifact hashing and immutable commit provenance recorded in `compat-matrix-<tag>.json`;
+3. Explicit maintainer sign-off in the release PR updating `gate_tier` in [compat-matrix.yml](../.github/workflows/compat-matrix.yml).
+
+---
+
+## Recording Exceptions
+
+If a release must proceed despite a known failure or unavailable check on a **Required** or **Conditional** cell, the exception MUST be declared explicitly in the exceptions JSON passed to `scripts/compat_matrix.py assemble --exceptions <file>`. Every exception requires all five fields:
+
+```json
+[
+  {
+    "entry_id": "sdk-consumer:linux-aarch64:rc",
+    "rationale": "GitHub ubuntu-24.04-arm runner outage during RC cut; verified manually on arm64 host.",
+    "owner": "@lmflow-maintainers",
+    "impact": "Automated arm64 external consumer check deferred until runner recovery.",
+    "followup_issue": "https://github.com/lmflow-ai/lmflow/issues/000"
+  }
+]
+```
+
+Incomplete exception objects are rejected by `scripts/compat_matrix.py assemble`.
+
+---
+
+## Tooling & Local Reproduction
+
+All matrix verification and assembly logic lives in [scripts/compat_matrix.py](../scripts/compat_matrix.py) (zero third-party Python dependencies):
+
+```bash
+# 1. Verify an external CMake consumer against a published SDK tarball
+python3 scripts/compat_matrix.py verify-sdk-consumer \
+  --sdk-tag v0.10.0 \
+  --target linux-x86_64 \
+  --gate-tier required \
+  --milestone 1 \
+  --out entries/sdk-consumer-linux-x86_64.json
+
+# 2. Verify lmflow-onnx from source against the RC SDK AND its declared min released SDK
+python3 scripts/compat_matrix.py verify-plugin-source \
+  --plugin-repo lmflow-ai/lmflow-onnx \
+  --plugin-ref v0.9.0 \
+  --sdk-mode min_released_sdk \
+  --target linux-x86_64 \
+  --ort-root /tmp/ort/onnxruntime-linux-x64-1.20.1 \
+  --gate-tier required \
+  --milestone 1 \
+  --out entries/plugin-lmflow-onnx-min-sdk.json
+
+# 3. Verify a published official plugin bundle through the production RC lmflow CLI
+python3 scripts/compat_matrix.py verify-plugin-artifact \
+  --plugin-name lmflow-ncnn \
+  --catalog docs/web/plugins.json \
+  --sdk-tag v0.10.0 \
+  --target linux-x86_64 \
+  --gate-tier informational \
+  --milestone 2 \
+  --out entries/plugin-lmflow-ncnn.json
+
+# 4. Verify lmflow-apple and homebrew-tap metadata against RC SHA256SUMS.txt
+python3 scripts/compat_matrix.py verify-apple-sdk \
+  --rc-tag v0.10.0 \
+  --checksums SHA256SUMS.txt \
+  --out entries/apple-sdk.json
+
+python3 scripts/compat_matrix.py verify-homebrew-tap \
+  --rc-tag v0.10.0 \
+  --checksums SHA256SUMS.txt \
+  --out entries/homebrew-tap.json
+
+# 5. Assemble, validate invariants, and emit JSON + Markdown release artifacts
+python3 scripts/compat_matrix.py assemble \
+  --tag v0.10.0 \
+  --commit "$(git rev-parse v0.10.0^{commit})" \
+  --entries-dir entries \
+  --out-json compat-matrix-v0.10.0.json \
+  --out-md compat-matrix-v0.10.0.md \
+  --strict-gate
+```
+
+---
+
+## References
+
+- [Organization Engineering Governance](https://github.com/lmflow-ai/.github/blob/main/docs/ENGINEERING_GOVERNANCE.md)
+- [Plugin Compatibility Contract](kernel-plugins.md)
+- [Platform & Backend Support Tiers](support-tiers.md)
+- [#528 — Out-of-tree plugin template](https://github.com/lmflow-ai/lmflow/issues/528)
+- [#534 — Physical hardware qualification tracker](https://github.com/lmflow-ai/lmflow/issues/534)
+- [#557 — Plugin provenance and trust policy](https://github.com/lmflow-ai/lmflow/issues/557)
+- [#566 — v0.7.0 release gates](https://github.com/lmflow-ai/lmflow/issues/566)
+- [#649 — Runtime & required-feature compatibility enforcement](https://github.com/lmflow-ai/lmflow/issues/649)
+- [#650 — Cross-repository compatibility matrix](https://github.com/lmflow-ai/lmflow/issues/650)

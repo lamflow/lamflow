@@ -44,6 +44,7 @@ LMFlow separates what CI proves from what requires real hardware:
 - **Compile/link/APK-build only** (Android/iOS SDKs, Android Vulkan API 31, Android YOLOv8n APK CI) verifies cross-compilation, exported symbols, and packaging, not on-device execution; physical-device qualification reports are recorded separately in [#534](https://github.com/lmflow-ai/lmflow/issues/534).
 - **Software ICD / headless runners** (POCL OpenCL, software Vulkan, synthetic FFmpeg streams) verify API contracts, memory/resource lifecycle, and failure handling, not physical GPU or capture-device driver behavior.
 - **Skipped optional tests** are reported explicitly as skipped, never as passes.
+- **Cross-repository release evidence** (SDK consumers, official plugins, `lmflow-apple`, and `homebrew-tap`) is recorded per release in the [Cross-Repository Release Compatibility Matrix](release-compatibility-matrix.md).
 
 ---
 

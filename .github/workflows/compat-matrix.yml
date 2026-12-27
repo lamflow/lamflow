@@ -1,0 +1,323 @@
+# Evidence-backed cross-repository compatibility matrix for LMFlow releases (Issue #650).
+#
+# Staged rollout:
+#   - Milestone 1 (Required):
+#       * External CMake find_package(lmflow) + lmflow_add_plugin() consumers consuming
+#         the ACTUAL published candidate SDK archives (linux-x86_64, linux-aarch64).
+#       * Flagship official plugin lmflow-ai/lmflow-onnx built from source, loaded through
+#         the production lmflow CLI, and tested via CTest against BOTH:
+#           1) the candidate RC SDK archive, AND
+#           2) its declared minimum released SDK (plugin.yaml abi.min_lmflow_version, e.g. v0.5.1)
+#              with a hard prohibition against silently falling back to main.
+#   - Milestone 2 (Informational -> graduate to Required/Conditional after 2 consecutive clean releases):
+#       * Official plugins (lmflow-whisper, lmflow-ncnn, lmflow-llama, lmflow-tts) loaded
+#         through the production RC lmflow CLI + representative synthetic smoke graphs.
+#       * lmflow-apple (Package.swift / CLmFlow XCFramework checksum verification).
+#       * homebrew-tap (Formula/lmflow.rb generation, syntax, and checksum alignment).
+name: compat-matrix
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        description: "Published or RC tag to verify (e.g. v0.11.0-rc.1 or v0.10.0)"
+        required: true
+        type: string
+      source_commit:
+        description: "Immutable 40-char commit SHA for release_tag"
+        required: false
+        type: string
+        default: ""
+      onnx_ref:
+        description: "Pinned lmflow-ai/lmflow-onnx tag to test"
+        required: false
+        type: string
+        default: "v0.9.0"
+      attach_to_release:
+        description: "Attach compat-matrix-<tag>.json and .md to the GitHub Release"
+        required: false
+        type: boolean
+        default: true
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Published or RC tag to verify (e.g. v0.10.0 or v0.11.0-rc.1)"
+        required: true
+        type: string
+        default: "v0.10.0"
+      onnx_ref:
+        description: "Pinned lmflow-ai/lmflow-onnx tag to test"
+        required: false
+        type: string
+        default: "v0.9.0"
+      attach_to_release:
+        description: "Attach compat-matrix-<tag>.json and .md to the GitHub Release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  ORT_VERSION: "1.20.1"
+
+jobs:
+  resolve-rc:
+    name: resolve release candidate identity
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      commit: ${{ steps.meta.outputs.commit }}
+      onnx_ref: ${{ steps.meta.outputs.onnx_ref }}
+      attach: ${{ steps.meta.outputs.attach }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Resolve immutable tag commit and inputs
+        id: meta
+        env:
+          TAG: ${{ inputs.release_tag }}
+          COMMIT_IN: ${{ inputs.source_commit }}
+          ONNX_REF: ${{ inputs.onnx_ref || 'v0.9.0' }}
+          ATTACH: ${{ inputs.attach_to_release }}
+        run: |
+          set -euo pipefail
+          if [ -n "$COMMIT_IN" ]; then
+            COMMIT="$COMMIT_IN"
+          else
+            git fetch origin "refs/tags/${TAG}:refs/tags/${TAG}" --no-tags || true
+            COMMIT="$(git rev-parse "${TAG}^{commit}")"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
+          echo "onnx_ref=${ONNX_REF}" >> "$GITHUB_OUTPUT"
+          echo "attach=${ATTACH}" >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------------------
+  # Milestone 1 (Required): External consumers against published RC SDK archives
+  # ---------------------------------------------------------------------------
+  sdk-consumer:
+    name: required · sdk consumer (${{ matrix.target }})
+    needs: [resolve-rc]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x86_64,  os: ubuntu-24.04 }
+          - { target: linux-aarch64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run external find_package(lmflow) + lmflow_add_plugin consumer against RC archive
+        id: verify
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/compat_matrix.py verify-sdk-consumer \
+            --sdk-tag "${{ needs.resolve-rc.outputs.tag }}" \
+            --source-commit "${{ needs.resolve-rc.outputs.commit }}" \
+            --target "${{ matrix.target }}" \
+            --gate-tier required \
+            --milestone 1 \
+            --out "compat-entries/sdk-consumer-${{ matrix.target }}.json"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: compat-entry-sdk-${{ matrix.target }}
+          path: compat-entries/*.json
+
+  # ---------------------------------------------------------------------------
+  # Milestone 1 (Required): Flagship lmflow-onnx against RC SDK and declared min SDK
+  # ---------------------------------------------------------------------------
+  plugin-lmflow-onnx:
+    name: required · lmflow-onnx (${{ matrix.label }})
+    needs: [resolve-rc]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: rc-sdk,  sdk_mode: rc_artifact,      use_rc_tag: true }
+          - { label: min-sdk, sdk_mode: min_released_sdk, use_rc_tag: false }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python test dependencies for lmflow-onnx asset generator
+        run: python3 -m pip install --upgrade numpy pillow
+      - name: Cache ONNX Runtime C/C++ SDK (v${{ env.ORT_VERSION }})
+        id: cache-ort
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ort/onnxruntime-linux-x64-${{ env.ORT_VERSION }}
+          key: compat-ort-linux-x86_64-${{ env.ORT_VERSION }}
+      - name: Download ONNX Runtime C/C++ SDK
+        if: steps.cache-ort.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/ort
+          curl -fsSL --retry 5 --retry-delay 3 \
+            "https://github.com/microsoft/onnxruntime/releases/download/v${{ env.ORT_VERSION }}/onnxruntime-linux-x64-${{ env.ORT_VERSION }}.tgz" \
+            -o /tmp/ort/ort.tgz
+          tar -xzf /tmp/ort/ort.tgz -C /tmp/ort
+          rm -f /tmp/ort/ort.tgz
+      - name: Build, load via production CLI, and run CTest for lmflow-onnx (${{ matrix.label }})
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ARGS=(
+            scripts/compat_matrix.py verify-plugin-source
+            --plugin-repo lmflow-ai/lmflow-onnx
+            --plugin-ref "${{ needs.resolve-rc.outputs.onnx_ref }}"
+            --sdk-mode "${{ matrix.sdk_mode }}"
+            --target linux-x86_64
+            --ort-root "/tmp/ort/onnxruntime-linux-x64-${{ env.ORT_VERSION }}"
+            --gate-tier required
+            --milestone 1
+            --out "compat-entries/plugin-lmflow-onnx-${{ matrix.label }}.json"
+          )
+          if [ "${{ matrix.use_rc_tag }}" = "true" ]; then
+            ARGS+=(--sdk-tag "${{ needs.resolve-rc.outputs.tag }}")
+          fi
+          python3 "${ARGS[@]}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: compat-entry-onnx-${{ matrix.label }}
+          path: compat-entries/*.json
+
+  # ---------------------------------------------------------------------------
+  # Milestone 2 (Informational): Remaining official plugins via production RC CLI
+  # ---------------------------------------------------------------------------
+  official-plugins-informational:
+    name: informational · ${{ matrix.plugin }} (linux-x86_64)
+    needs: [resolve-rc]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin:
+          - lmflow-whisper
+          - lmflow-ncnn
+          - lmflow-llama
+          - lmflow-tts
+    steps:
+      - uses: actions/checkout@v7
+      - name: Load published ${{ matrix.plugin }} archive through production RC lmflow CLI
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/compat_matrix.py verify-plugin-artifact \
+            --plugin-name "${{ matrix.plugin }}" \
+            --catalog docs/web/plugins.json \
+            --sdk-tag "${{ needs.resolve-rc.outputs.tag }}" \
+            --target linux-x86_64 \
+            --gate-tier informational \
+            --milestone 2 \
+            --out "compat-entries/plugin-${{ matrix.plugin }}.json"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: compat-entry-plugin-${{ matrix.plugin }}
+          path: compat-entries/*.json
+
+  # ---------------------------------------------------------------------------
+  # Milestone 2 (Informational): lmflow-apple and homebrew-tap metadata checks
+  # ---------------------------------------------------------------------------
+  ecosystem-metadata-informational:
+    name: informational · lmflow-apple & homebrew-tap metadata
+    needs: [resolve-rc]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify lmflow-apple Package.swift / XCFramework checksums
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/compat_matrix.py verify-apple-sdk \
+            --rc-tag "${{ needs.resolve-rc.outputs.tag }}" \
+            --gate-tier informational \
+            --milestone 2 \
+            --out compat-entries/apple-sdk.json
+      - name: Verify homebrew-tap formula generation & alignment
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/compat_matrix.py verify-homebrew-tap \
+            --rc-tag "${{ needs.resolve-rc.outputs.tag }}" \
+            --generator-script scripts/generate_homebrew_formula.py \
+            --gate-tier informational \
+            --milestone 2 \
+            --out compat-entries/homebrew-tap.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: compat-entry-ecosystem-metadata
+          path: compat-entries/*.json
+
+  # ---------------------------------------------------------------------------
+  # Assemble matrix, attach to GitHub Release, and enforce Required gate
+  # ---------------------------------------------------------------------------
+  publish-compat-matrix:
+    name: assemble & enforce compatibility gate
+    needs:
+      - resolve-rc
+      - sdk-consumer
+      - plugin-lmflow-onnx
+      - official-plugins-informational
+      - ecosystem-metadata-informational
+    if: always() && needs.resolve-rc.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: collected-entries
+          pattern: compat-entry-*
+          merge-multiple: true
+      - name: Assemble compatibility matrix JSON & Markdown
+        id: assemble
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.resolve-rc.outputs.tag }}"
+          mkdir -p compat-report
+          python3 scripts/compat_matrix.py assemble \
+            --tag "$TAG" \
+            --commit "${{ needs.resolve-rc.outputs.commit }}" \
+            --entries-dir collected-entries \
+            --out-json "compat-report/compat-matrix-${TAG}.json" \
+            --out-md "compat-report/compat-matrix-${TAG}.md" \
+            --strict-gate
+      - name: Publish job summary
+        if: always()
+        run: |
+          TAG="${{ needs.resolve-rc.outputs.tag }}"
+          if [ -f "compat-report/compat-matrix-${TAG}.md" ]; then
+            cat "compat-report/compat-matrix-${TAG}.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: compat-matrix-${{ needs.resolve-rc.outputs.tag }}
+          path: compat-report/*
+      - name: Attach compatibility matrix to GitHub Release
+        if: always() && needs.resolve-rc.outputs.attach == 'true' && hashFiles('compat-report/compat-matrix-*.json') != ''
+        uses: softprops/action-gh-release@v3.0.2
+        with:
+          tag_name: ${{ needs.resolve-rc.outputs.tag }}
+          files: compat-report/*
+      - name: Enforce Milestone 1 Required gate verdict
+        if: steps.assemble.outcome != 'success'
+        run: |
+          echo "::error::One or more Required (Milestone 1) compatibility gates failed. Inspect compat-matrix-${{ needs.resolve-rc.outputs.tag }}.md for details."
+          exit 1
