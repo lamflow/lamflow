@@ -260,6 +260,38 @@ Rejected. A worker blocked on a downstream queue can participate in a diamond-DA
 6. Run the full Rust, C/C++, Python, Studio, and release compatibility suites.
 7. Update the canonical ADR index/design record and mark ADR #19 superseded only when this proposal is accepted.
 
+## Proposed resolutions grounded in the current Scheduler
+
+The current implementation provides concrete compatibility constraints for the open questions above. The following resolutions are recommended for reviewer confirmation; they are proposals until this ADR is accepted.
+
+### A. Lossy dispatch is per-port and packet-ordered, not globally atomic
+
+For each consumer input port, process the producer batch in its original arrival order. Apply that port's configured overflow rule to each packet before considering the next packet. A fan-out dispatch may therefore have different outcomes at different consumers; there is no graph-wide atomic commit across consumers.
+
+This preserves the current `fixed_size` behavior, where each packet is appended in order and the oldest queued packet is evicted whenever capacity is reached. For a batch larger than capacity, `drop_oldest` retains the final `capacity` packets, while `drop_newest` retains the earliest packets that fit. `latest` clears the queued backlog on overflow and retains only the most recently arriving packet. `block` remains distinct: its existing producer flush reservation is all-or-nothing across affected consumers.
+
+The implementation must continue to move evicted/rejected payload destruction outside scheduler and queue locks.
+
+### B. Advance the input bound for the full dispatched timestamp range
+
+For a non-cancelled, non-error dispatch accepted by the consumer enqueue path, advance that input port's bound to `last_dispatched_timestamp.next_allowed_in_stream()`, regardless of whether the overflow policy retained every packet, some packets, or none. The bound describes what timestamp may arrive in the future; it is not a statement that every earlier packet remains queued.
+
+If enqueue is rejected because the graph is cancelled or has failed, do not advance the consumer input bound. Preserve the existing special-register close/retirement semantics and stream-close transition to `done()`.
+
+### C. Preserve exact timestamp alignment; missing packets are absent, never positionally substituted
+
+No new positional zip rule is needed. The existing `sync_align` selects the minimum queued timestamp and uses empty-port bounds to prove that no earlier packet can still arrive. Claim then uses `pop_if_timestamp(ts)`; a port with a later timestamp contributes no packet for this invocation. `sync_set` applies the same rule independently per group, and `batch_readiness` repeatedly applies the same alignment rule to construct aligned tuples.
+
+Therefore, asymmetric drops create timestamp gaps, not permission to pair adjacent queue entries. Tests must cover both queue orders and mixed per-port policies, proving that a port holding timestamp T+1 is never consumed as a substitute for a missing timestamp T.
+
+### D. Capacity counts queued backlog, with reservations added only for cooperative block
+
+For lossy policies, capacity bounds packets currently queued at the input port. Eviction may remove only queued packets. Producer staging is not part of that consumer queue, and packets already claimed by the Scheduler are no longer backlog and cannot be evicted (ADR #30).
+
+For `block`, preserve the current stronger accounting: `queued + reserved + incoming` must fit before the producer flush is committed. Reservations represent slots promised to a producer flush but not yet enqueued. Rollback releases reservations and publishes the capacity generation. No lossy policy may consume, evict, or invalidate another producer's reservations.
+
+This policy-dependent accounting must be explicit in configuration documentation and diagnostics rather than presented as one ambiguous queue-depth number.
+
 ## Open decisions blocking acceptance
 
 The rules above are proposals, not accepted runtime contracts. The following four areas must be resolved against the current implementation and historical invariants before this ADR can be accepted or Scheduler implementation begins.
