@@ -340,10 +340,83 @@ Review must define:
 - How concurrent dispatch, reservation rollback, dequeue, and claim serialize without exceeding capacity or evicting a claimed packet.
 - Whether a claimed packet immediately frees a queue slot for a later arrival, preserving the existing pop-at-claim contract.
 
+## Adversarial scenario matrix (proposed conformance tests)
+
+The following cases make the proposed rules executable. Timestamps are strictly increasing per producer edge. Queue contents are shown oldest to newest; the bound is the first timestamp that may still arrive.
+
+### 1. Oversized lossy dispatch
+
+With capacity 3 and an initially empty queue, dispatch `[10, 20, 30, 40, 50]` in one producer flush:
+
+| Policy | Final queue | Dropped packets | Bound after accepted dispatch |
+|---|---|---:|---:|
+| `drop_oldest` | `[30, 40, 50]` | 2 | 51 |
+| `drop_newest` | `[10, 20, 30]` | 2 | 51 |
+| `latest` | `[40, 50]` | 3 | 51 |
+
+For `latest`, the arrival `40` finds the queue full, clears `[10, 20, 30]`, and is enqueued. `50` then fits, so the final queue is `[40, 50]`. A later arrival `60` fills the third slot; arrival `70` would overflow again, clear `[40, 50, 60]`, and leave `[70]`. Thus `latest` means clear the current backlog on each overflow event, not unconditionally retain only the final packet of an entire producer flush. Every packet removed by such a clear contributes to the drop count.
+
+### 2. Mixed per-port policies under `sync`
+
+Assume two ports, capacity 2, after independently accepted dispatches:
+
+- Port A (`drop_newest`): queue `[10, 20]`, bound `41`.
+- Port B (`drop_oldest`): queue `[20, 40]`, bound `41`.
+
+The required `sync` claim sequence is:
+
+| Invocation timestamp | Port A | Port B |
+|---:|---|---|
+| 10 | packet 10 | absent |
+| 20 | packet 20 | packet 20 |
+| 40 | absent | packet 40 |
+
+This is intentionally not positional zipping. A later packet on one port is never substituted for a missing timestamp on another port. The same timestamp rule applies independently inside each `sync_set` group.
+
+### 3. Batch alignment with asymmetric timestamp gaps
+
+With `batch.size = 3`, port A has `[10, 20, 30]` and port B has `[10, 30]`. The aligned batch contains three rounds:
+
+| Tuple timestamp | Port A | Port B |
+|---:|---|---|
+| 10 | packet 10 | packet 10 |
+| 20 | packet 20 | absent |
+| 30 | packet 30 | packet 30 |
+
+The `BatchPlan` therefore takes 3 packets from A and 2 from B, and sets `last_ts = 30`. It must not pair B's packet 30 with A's packet 20.
+
+### 4. Claim racing with lossy eviction
+
+Use a barrier-controlled test to race `try_claim` against `drop_oldest` and `latest` dispatch on the same consumer. Destructive dispatch and claim must serialize under `consumer sched -> queue`; exactly one order wins. A packet already popped by claim is not in the queue and cannot be evicted. For `drop_newest`, the queue lock alone must atomically decide whether an arrival fits or is rejected; rejection must not mutate the existing prefix.
+
+### 5. Cancellation and close
+
+- If cancellation/error is observed by `enqueue_impl` under the queue lock, the dispatch is rejected: queue contents and input bound remain unchanged, and no overflow drop is recorded.
+- If enqueue succeeds and cancellation happens afterwards, the accepted dispatch retains its queue/drop accounting and advances the bound through its last timestamp.
+- A close/terminal transition must preserve the existing `done()` bound semantics and must not be overwritten by a later accepted send to a closed/retired special input.
+
+### 6. Reservation rollback and capacity
+
+Race two producer flush reservations against one bounded `block` queue, then force one flush to roll back. The invariant is `queued + reserved <= capacity` at every observable reservation point; rollback releases exactly its own reservation and publishes the capacity generation so a waiter can retry. Lossy policies never evict reservations or producer staging.
+
+## Additional proposed resolutions
+
+### `latest` capacity semantics
+
+Keep capacities greater than one valid. `latest` is intentionally distinct from `drop_oldest`: when a new packet arrives to a full queue, it clears the entire queued backlog and enqueues that packet; subsequent packets in the same producer flush may fill the now-empty queue until it fills again. Requiring capacity 1 would make `latest` behaviorally identical to `drop_oldest` at that port and erase the distinction this policy is intended to provide.
+
+### Batch capacity validation
+
+Preserve the existing preflight behavior for the new overflow policies: for a single forward driving input, a finite effective queue capacity smaller than `batch.size` remains a hard preflight error. For multiple driving inputs, retain the existing diagnostic warning when a finite port capacity is below batch size, because a statically valid aligned batch can contain fewer packets on a particular port when timestamps are absent there. This avoids introducing a policy-dependent loophole in the current Batch queue-stall guard.
+
+### Field-level inheritance
+
+Adopt independent inheritance for `packets` and `overflow`: an omitted per-port field inherits only that field from the node default; an explicit per-port `packets: 0` means unbounded even when the node default is bounded. Resolve the effective pair once during graph preflight and keep it immutable for the run.
+
 ## Review questions
 
 The following choices also require explicit confirmation before acceptance:
 
-1. Should `latest` retain exactly one packet after overflow regardless of configured capacity, as proposed, or should validation require `packets: 1`?
-2. Should the current Batch capacity behavior remain unchanged for lossy policies: reject a single-driving-input queue smaller than batch size, while retaining the existing multi-input warning?
-3. Is field-level inheritance (`packets` and `overflow` independently inherited) the preferred configuration rule?
+1. Confirm the proposed `latest` semantics: clear the entire queue only when the incoming packet finds it full, then allow subsequent arrivals to refill capacity.
+2. Confirm that the existing single-input Batch preflight error and multi-input diagnostic warning remain unchanged for all overflow policies.
+3. Confirm independent field-level inheritance for `packets` and `overflow`.
