@@ -12,7 +12,7 @@
 LMFlow currently exposes two independent mechanisms for forward-input queue behavior:
 
 1. `input_policy.type: fixed_size` gives a node's forward input queues a bounded, lossy, drop-oldest behavior.
-2. `input_queues` configures bounded, lossless queues. When full, producers retain their output staging, release the executor worker, and resume after downstream capacity becomes available.
+2. `input_queues` configures forward-input capacity and overflow. `block` on bounded internal edges retains producer staging, releases the executor worker, and resumes after downstream capacity becomes available; lossy policies evict or reject queued packets at dispatch.
 
 These mechanisms are mutually exclusive. Consequently, the trigger/grouping policy (`sync`, `immediate`, `sync_set`, `batch`) is coupled to one queue-overflow choice, and users cannot express queue capacity and overflow independently.
 
@@ -272,14 +272,14 @@ Rejected. A worker blocked on a downstream queue can participate in a diamond-DA
 - [ ] The final ADR specifies exact overflow behavior for single- and multi-packet dispatches.
 - [ ] `input_policy` contains only trigger/grouping policies.
 - [ ] `input_queues` is the sole forward-input queue capacity/overflow configuration surface.
-- [ ] Node defaults and per-port field-level overrides resolve deterministically.
+- [ ] Node defaults and per-port field-level overrides resolve deterministically, including the complete effective-value truth table.
 - [ ] `block` remains cooperative and lossless without occupying executor workers.
-- [ ] `drop_oldest`, `drop_newest`, and `latest` have deterministic, tested behavior.
+- [ ] `drop_oldest`, `drop_newest`, and capacity-one `latest` have deterministic, tested behavior.
 - [ ] Drop counters and diagnostics distinguish each lossy cause per input port.
 - [ ] Tests cover overflow with `sync`, `immediate`, `sync_set`, and `batch` wherever valid.
-- [ ] Tests cover timestamp gaps/bounds, stream close, cancellation, shutdown, and reservation rollback.
-- [ ] Tests preserve pop-at-claim, lock ordering, batch aligned-tuple accounting, and special-input semantics.
-- [ ] Global `max_queued_packets` behavior remains independent and unchanged.
+- [ ] Tests cover graph-input bounded-`block` rejection, timestamp gaps/bounds, stream close, cancellation, shutdown, reservation rollback, and Batch timeout invalidation after lossy eviction.
+- [ ] Tests preserve pop-at-claim, lock ordering, deferred rejected-payload destruction, per-key drop warning throttling, Graph::reset counter reset, DOT input-port drop counters, Batch aligned-tuple accounting, and special-input semantics.
+- [ ] Graph-input direct edges reject bounded `block` configuration; graph `send/try_send` continue using only the global `max_queued_packets` admission boundary.
 - [ ] Schema, Rust config/preflight, Studio, SDK docs, examples, fixtures, and conformance tests agree.
 - [ ] Old `fixed_size` YAML fails clearly; no legacy compatibility or migration path remains.
 - [ ] Core ABI v6 and Plugin ABI v3 remain unchanged.
@@ -409,12 +409,13 @@ The design is sufficiently specified to begin implementation once the ADR is acc
 
 ## Maintainer sign-off
 
-The following choices are specified as the implementation contract and are not open engineering questions:
+The implementation contract now resolves the previously raised acceptance blockers:
 
-- `latest` clears the entire queue only when an arrival finds it full; subsequent arrivals may refill the configured capacity.
-- The existing single-forward-input Batch hard preflight rejection and multi-forward-input diagnostic warning remain unchanged for every overflow policy.
-- `packets` and `overflow` inherit independently from node defaults to per-port overrides.
-- A lossy effective policy requires a finite effective packet capacity.
-- `block` reservation admission remains producer-flush-wide; lossy fan-out is independently applied only after that admission succeeds.
+- Graph-input direct bounded `block`: rejected during GraphPlan preflight (option B); use `max_queued_packets` for bounded ingress or a lossy per-port policy.
+- Effective inheritance: validate every final ordinary forward port. Explicit `packets: 0` inherits the node overflow unless the port explicitly overrides it; lossy + unbounded is invalid. Node defaults may be lossy with `packets: 0` only when every actual forward port overrides to a valid finite capacity. Non-default queue settings on a node with no ordinary forward inputs are rejected.
+- `latest`: capacity exactly 1, aligned with `PollerOverflow::Latest`.
+- Batch: preserve the single-input hard error and multi-input warning for all policies; invalidate stale Batch wait state after destructive eviction and on zero-round `NotReady`.
+- `drop_newest`: defer rejected owned packets, avoid cloning rejected packets for non-final fan-out recipients, release deferred payloads before scheduling consumers, and preserve the documented edge-serialization assumption.
+- Observability: per-port/per-cause counters and warning throttles, reset semantics, DOT counters, and the existing C ABI `packet_capacity` semantic change are specified.
 
-Maintainer review may still request changes before ADR acceptance. No implementation should begin from an older copy of this document; this ADR and its conformance matrix are the source of truth.
+These decisions close the engineering questions; maintainer acceptance is still required before Runtime implementation. No Runtime, schema, examples, Studio, or ABI code has been changed in this ADR-only review.
