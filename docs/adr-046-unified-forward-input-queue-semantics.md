@@ -67,7 +67,7 @@ Supported overflow values:
 | `block` | Cooperative, lossless backpressure. Preserve producer staging and release the worker; never wait while occupying an executor worker. |
 | `drop_oldest` | Evict the oldest queued packet(s) as needed, then accept the arriving packet(s). |
 | `drop_newest` | Preserve existing queued packets; reject arriving packet(s) that do not fit. |
-| `latest` | Discard the existing queued backlog and retain only the newest arriving packet. This is not an alias for `drop_oldest`, including when configured capacity is greater than one. |
+| `latest` | When an arrival finds the queue full, clear the entire queued backlog and enqueue that arrival; later arrivals may refill capacity until the next overflow. |
 
 Configuration rules:
 
