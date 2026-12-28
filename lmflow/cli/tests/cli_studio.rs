@@ -137,7 +137,7 @@ fn studio_help_and_cors_auth_guardrails() {
     assert_eq!(status, 200);
     assert!(headers.contains("Access-Control-Allow-Origin: https://lmflow-ai.github.io"));
     assert!(
-        headers.contains("X-LMFlow-Protocol-Version: 1.1.0"),
+        headers.contains("X-LMFlow-Protocol-Version: 1.2.0"),
         "missing protocol version header:\n{headers}"
     );
     let health: Value = serde_json::from_slice(&body).unwrap();
@@ -146,7 +146,7 @@ fn studio_help_and_cors_auth_guardrails() {
     assert_eq!(health["protocol_version"], 1);
     assert_eq!(health["min_protocol_version"], 1);
     assert_eq!(health["max_protocol_version"], 1);
-    assert_eq!(health["protocol_semver"], "1.1.0");
+    assert_eq!(health["protocol_semver"], "1.2.0");
     assert_eq!(health["core_abi_version"], lmflow::ffi::ABI_VERSION);
     assert_eq!(health["plugin_abi_version"], lmflow::PLUGIN_ABI_VERSION);
     assert_eq!(health["auth_required"], true);
@@ -160,6 +160,7 @@ fn studio_help_and_cors_auth_guardrails() {
     assert!(features.contains(&"sse_last_event_id"));
     assert!(features.contains(&"job_metrics"));
     assert!(features.contains(&"check_config_dot"));
+    assert!(features.contains(&"multi_upload"));
 
     // Preflight includes Chrome PNA header and v1.1 headers
     let (status, headers, _) = server.request(
@@ -207,7 +208,7 @@ fn studio_help_and_cors_auth_guardrails() {
         .collect();
     assert!(names.contains(&"FileSource"));
     assert!(names.contains(&"FileSink"));
-    assert_eq!(caps["protocol_semver"], "1.1.0");
+    assert_eq!(caps["protocol_semver"], "1.2.0");
     assert_eq!(caps["min_protocol_version"], 1);
     assert_eq!(caps["max_protocol_version"], 1);
     assert_eq!(caps["core_abi_version"], lmflow::ffi::ABI_VERSION);
@@ -643,7 +644,7 @@ fn studio_plugins_inventory_and_protocol_schema_valid() {
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     let info: Value = serde_json::from_str(line.trim()).unwrap();
-    assert_eq!(info["protocol_semver"], "1.1.0");
+    assert_eq!(info["protocol_semver"], "1.2.0");
     let port = info["port"].as_u64().unwrap() as u16;
     let server = StudioServer {
         child,
@@ -685,4 +686,168 @@ fn studio_plugins_inventory_and_protocol_schema_valid() {
 
     drop(server);
     let _ = std::fs::remove_dir_all(&plugin_home);
+}
+
+#[test]
+fn studio_multi_upload_job_and_sandbox_isolation() {
+    let server = StudioServer::spawn("multi-tok-99");
+    let auth = format!("Bearer {}", server.token);
+
+    let (st1, _, b1) = server.request(
+        "POST",
+        "/v1/uploads?filename=a.txt",
+        &[
+            ("Authorization", auth.as_str()),
+            ("Content-Type", "text/plain"),
+        ],
+        b"10\n20\n",
+    );
+    assert_eq!(st1, 201);
+    let u1: Value = serde_json::from_slice(&b1).unwrap();
+    let up1 = u1["upload_id"].as_str().unwrap().to_string();
+
+    let (st2, _, b2) = server.request(
+        "POST",
+        "/v1/uploads?filename=a.txt",
+        &[
+            ("Authorization", auth.as_str()),
+            ("Content-Type", "text/plain"),
+        ],
+        b"30\n40\n",
+    );
+    assert_eq!(st2, 201);
+    let u2: Value = serde_json::from_slice(&b2).unwrap();
+    let up2 = u2["upload_id"].as_str().unwrap().to_string();
+
+    // Reject reserved key `output` in uploads map
+    let bad_uploads = json!({
+        "pipeline": "bad-multi",
+        "yaml": "nodes:\n  - name: s\n    kernel: FileSource\n    output_ports: [v]\n    options: { path: ${input} }\n",
+        "uploads": { "output": up1 },
+    })
+    .to_string();
+    let (bad_st, _, _) = server.request(
+        "POST",
+        "/v1/jobs",
+        &[
+            ("Authorization", auth.as_str()),
+            ("Content-Type", "application/json"),
+        ],
+        bad_uploads.as_bytes(),
+    );
+    assert_eq!(bad_st, 400);
+
+    // Valid dual-upload job (even with identical filenames `a.txt`)
+    let dual_yaml = r#"nodes:
+  - name: src1
+    kernel: FileSource
+    output_ports: [a]
+    options:
+      path: ${input}
+  - name: src2
+    kernel: FileSource
+    output_ports: [b]
+    options:
+      path: ${extra_input}
+  - name: sink
+    kernel: FileSink
+    input_ports: [b]
+    options:
+      path: ${output}
+"#;
+    let create_body = json!({
+        "pipeline": "multi-upload-test",
+        "yaml": dual_yaml,
+        "uploads": {
+            "input": up1,
+            "extra_input": up2,
+        },
+        "params": {
+            "extra_input": "/etc/passwd",
+        },
+        "output_name": "out.txt",
+    })
+    .to_string();
+    let (create_st, _, create_resp_bytes) = server.request(
+        "POST",
+        "/v1/jobs",
+        &[
+            ("Authorization", auth.as_str()),
+            ("Content-Type", "application/json"),
+        ],
+        create_body.as_bytes(),
+    );
+    assert_eq!(create_st, 202, "body: {}", String::from_utf8_lossy(&create_resp_bytes));
+    let created: Value = serde_json::from_slice(&create_resp_bytes).unwrap();
+    let job_id = created["job_id"].as_str().unwrap();
+
+    // Poll until job completes
+    let mut final_status = String::new();
+    for _ in 0..80 {
+        let (st, _, b) = server.request(
+            "GET",
+            &format!("/v1/jobs/{job_id}"),
+            &[("Authorization", auth.as_str())],
+            &[],
+        );
+        assert_eq!(st, 200);
+        let j: Value = serde_json::from_slice(&b).unwrap();
+        final_status = j["status"].as_str().unwrap_or("").to_string();
+        if final_status == "completed" || final_status == "failed" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(final_status, "completed");
+
+    let (out_st, _, out_bytes) = server.request(
+        "GET",
+        &format!("/v1/jobs/{job_id}/output"),
+        &[("Authorization", auth.as_str())],
+        &[],
+    );
+    assert_eq!(out_st, 200);
+    let out_text = String::from_utf8_lossy(&out_bytes);
+    assert!(out_text.contains("30") && out_text.contains("40"), "unexpected output: {out_text}");
+    assert!(!out_text.contains("root:"), "sandbox allowed host path override!");
+
+    // Attempting to bind a path placeholder via params WITHOUT uploads must fail
+    let inject_body = json!({
+        "pipeline": "inject-test",
+        "yaml": dual_yaml,
+        "upload_id": up1,
+        "params": {
+            "extra_input": "/etc/passwd",
+        },
+        "output_name": "out2.txt",
+    })
+    .to_string();
+    let (inj_st, _, inj_bytes) = server.request(
+        "POST",
+        "/v1/jobs",
+        &[
+            ("Authorization", auth.as_str()),
+            ("Content-Type", "application/json"),
+        ],
+        inject_body.as_bytes(),
+    );
+    assert_eq!(inj_st, 202);
+    let inj: Value = serde_json::from_slice(&inj_bytes).unwrap();
+    let inj_id = inj["job_id"].as_str().unwrap();
+    let mut inj_status = String::new();
+    for _ in 0..80 {
+        let (_, _, b) = server.request(
+            "GET",
+            &format!("/v1/jobs/{inj_id}"),
+            &[("Authorization", auth.as_str())],
+            &[],
+        );
+        let j: Value = serde_json::from_slice(&b).unwrap();
+        inj_status = j["status"].as_str().unwrap_or("").to_string();
+        if inj_status == "completed" || inj_status == "failed" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(inj_status, "failed", "sandboxed path placeholder must not accept host path from params");
 }

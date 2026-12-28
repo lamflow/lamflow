@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lmflow-ai.github.io/schemas/studio-protocol-v1.schema.json",
-  "title": "LMFlow Studio Companion Protocol v1.1 Payloads",
-  "description": "Formal JSON Schema for HTTP responses emitted by `lmflow studio` under protocol major v1 (current semver 1.1.0).",
+  "title": "LMFlow Studio Companion Protocol v1.2 Payloads",
+  "description": "Formal JSON Schema for HTTP responses emitted by `lmflow studio` under protocol major v1 (current semver 1.2.0).",
   "$defs": {
     "protocolFeature": {
       "type": "string",
@@ -18,7 +18,8 @@
         "job_diag_dot",
         "job_yaml",
         "range_download",
-        "upload_delete"
+        "upload_delete",
+        "multi_upload"
       ]
     },
     "portSpec": {

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -18,7 +18,7 @@ use crate::{collect_registered_kernels, is_valid_parameter_key, mask_placeholder
 const PROTOCOL_VERSION: u32 = 1;
 const MIN_PROTOCOL_VERSION: u32 = 1;
 const MAX_PROTOCOL_VERSION: u32 = 1;
-const PROTOCOL_SEMVER: &str = "1.1.0";
+const PROTOCOL_SEMVER: &str = "1.2.0";
 const PROTOCOL_FEATURES: &[&str] = &[
     "check_config",
     "check_config_dot",
@@ -32,6 +32,7 @@ const PROTOCOL_FEATURES: &[&str] = &[
     "job_yaml",
     "range_download",
     "upload_delete",
+    "multi_upload",
 ];
 const DEFAULT_HOST: &str = "127.0.0.1";
 const DEFAULT_PORT: u16 = 8787;
@@ -990,7 +991,7 @@ fn handle_check_config(
         })
     } else {
         match validate_sandboxed_yaml(yaml) {
-            Ok(()) => json!({
+            Ok(_) => json!({
                 "allow_host_paths": false,
                 "ok": true,
                 "error": Value::Null,
@@ -1272,18 +1273,23 @@ fn handle_create_job(
         return;
     };
 
-    if !state.config.allow_host_paths {
-        if let Err(msg) = validate_sandboxed_yaml(yaml) {
-            let _ = send_json_response(
-                stream,
-                400,
-                "Bad Request",
-                cors_origin,
-                &json!({ "ok": false, "error": msg }),
-            );
-            return;
+    let path_placeholder_keys = if !state.config.allow_host_paths {
+        match validate_sandboxed_yaml(yaml) {
+            Ok(keys) => keys,
+            Err(msg) => {
+                let _ = send_json_response(
+                    stream,
+                    400,
+                    "Bad Request",
+                    cors_origin,
+                    &json!({ "ok": false, "error": msg }),
+                );
+                return;
+            }
         }
-    }
+    } else {
+        HashSet::new()
+    };
 
     let pipeline = req
         .get("pipeline")
@@ -1311,35 +1317,79 @@ fn handle_create_job(
                 );
                 return;
             }
-            if !state.config.allow_host_paths && (k == "input" || k == "output") {
+            if !state.config.allow_host_paths
+                && (k == "input" || k == "output" || path_placeholder_keys.contains(k))
+            {
                 continue;
             }
             params.insert(k.clone(), json_scalar_to_param(v));
         }
     }
 
-    let upload_record = if let Some(upload_id) = req.get("upload_id").and_then(Value::as_str) {
-        match state
-            .uploads
-            .lock()
-            .ok()
-            .and_then(|u| u.get(upload_id).cloned())
-        {
-            Some(rec) => Some(rec),
-            None => {
+    // Collect named upload bindings: supports both multi-file `uploads: { "<key>": "<upload_id>" }`
+    // and legacy single-file `upload_id: "<upload_id>"` (mapped to `input`).
+    let mut upload_bindings: BTreeMap<String, String> = BTreeMap::new();
+    if let Some(uploads_val) = req.get("uploads") {
+        let Some(uploads_obj) = uploads_val.as_object() else {
+            let _ = send_json_response(
+                stream,
+                400,
+                "Bad Request",
+                cors_origin,
+                &json!({ "ok": false, "error": "field `uploads` must be a JSON object mapping parameter keys to upload_ids" }),
+            );
+            return;
+        };
+        for (key, val) in uploads_obj {
+            if !is_valid_parameter_key(key) || key == "output" {
                 let _ = send_json_response(
                     stream,
-                    404,
-                    "Not Found",
+                    400,
+                    "Bad Request",
                     cors_origin,
-                    &json!({ "ok": false, "error": format!("unknown upload_id `{upload_id}`") }),
+                    &json!({ "ok": false, "error": format!("invalid upload parameter key `{key}`") }),
                 );
                 return;
             }
+            let Some(uid) = val.as_str() else {
+                let _ = send_json_response(
+                    stream,
+                    400,
+                    "Bad Request",
+                    cors_origin,
+                    &json!({ "ok": false, "error": format!("upload binding for `{key}` must be a string upload_id") }),
+                );
+                return;
+            };
+            upload_bindings.insert(key.clone(), uid.to_string());
         }
-    } else {
-        None
-    };
+    }
+    if let Some(upload_id) = req.get("upload_id").and_then(Value::as_str) {
+        upload_bindings
+            .entry("input".to_string())
+            .or_insert_with(|| upload_id.to_string());
+    }
+
+    let mut staged_uploads: Vec<(String, UploadRecord)> = Vec::with_capacity(upload_bindings.len());
+    if !upload_bindings.is_empty() {
+        let guard = state.uploads.lock().ok();
+        for (key, upload_id) in &upload_bindings {
+            let rec = guard.as_ref().and_then(|u| u.get(upload_id).cloned());
+            match rec {
+                Some(r) => staged_uploads.push((key.clone(), r)),
+                None => {
+                    let _ = send_json_response(
+                        stream,
+                        404,
+                        "Not Found",
+                        cors_origin,
+                        &json!({ "ok": false, "error": format!("unknown upload_id `{upload_id}`") }),
+                    );
+                    return;
+                }
+            }
+        }
+    }
 
     let job_id = state.next_unique_id("job");
     let job_dir = state.config.work_dir.join(&job_id);
@@ -1354,8 +1404,15 @@ fn handle_create_job(
         return;
     }
 
-    if let Some(rec) = &upload_record {
-        let input_dest = job_dir.join(&rec.filename);
+    let mut used_stage_names: HashSet<String> = HashSet::new();
+    for (key, rec) in &staged_uploads {
+        let stage_name = if key == "input" && !used_stage_names.contains(&rec.filename) {
+            rec.filename.clone()
+        } else {
+            format!("{key}__{}", rec.filename)
+        };
+        used_stage_names.insert(stage_name.clone());
+        let input_dest = job_dir.join(&stage_name);
         if let Err(error) = fs::hard_link(&rec.path, &input_dest)
             .or_else(|_| fs::copy(&rec.path, &input_dest).map(|_| ()))
         {
@@ -1365,12 +1422,13 @@ fn handle_create_job(
                 500,
                 "Internal Server Error",
                 cors_origin,
-                &json!({ "ok": false, "error": format!("cannot stage input file: {error}") }),
+                &json!({ "ok": false, "error": format!("cannot stage input file for `{key}`: {error}") }),
             );
             return;
         }
-        if yaml.contains("${input}") {
-            params.insert("input".into(), input_dest.to_string_lossy().into_owned());
+        let placeholder = format!("${{{key}}}");
+        if yaml.contains(&placeholder) {
+            params.insert(key.clone(), input_dest.to_string_lossy().into_owned());
         }
     }
 
@@ -2170,17 +2228,45 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn validate_sandboxed_yaml(yaml: &str) -> std::result::Result<(), String> {
-    let (masked, prefix, _) =
+fn validate_sandboxed_yaml(yaml: &str) -> std::result::Result<HashSet<String>, String> {
+    let (masked, prefix, keys) =
         mask_placeholders(yaml).map_err(|e| format!("invalid parameter placeholder: {e}"))?;
     let doc: serde_yaml::Value =
         serde_yaml::from_str(&masked).map_err(|e| format!("invalid YAML: {e}"))?;
-    check_yaml_paths(&doc, &prefix)
+    let mut path_placeholders = HashSet::new();
+    check_yaml_paths(&doc, &prefix, &keys, &mut path_placeholders)?;
+    Ok(path_placeholders)
+}
+
+fn extract_masked_placeholder_keys(
+    text: &str,
+    placeholder_prefix: &str,
+    keys: &[String],
+    out: &mut HashSet<String>,
+) {
+    if placeholder_prefix.is_empty() {
+        return;
+    }
+    let mut rest = text;
+    while let Some(pos) = rest.find(placeholder_prefix) {
+        let after = &rest[pos + placeholder_prefix.len()..];
+        let Some(end) = after.find("__") else {
+            break;
+        };
+        if let Ok(idx) = after[..end].parse::<usize>() {
+            if let Some(key) = keys.get(idx) {
+                out.insert(key.clone());
+            }
+        }
+        rest = &after[end + 2..];
+    }
 }
 
 fn check_yaml_paths(
     value: &serde_yaml::Value,
     placeholder_prefix: &str,
+    keys: &[String],
+    path_placeholders: &mut HashSet<String>,
 ) -> std::result::Result<(), String> {
     match value {
         serde_yaml::Value::Mapping(map) => {
@@ -2194,7 +2280,14 @@ fn check_yaml_paths(
                             let is_placeholder = path_str.starts_with("${")
                                 || (!placeholder_prefix.is_empty()
                                     && path_str.contains(placeholder_prefix));
-                            if !is_placeholder && is_unsafe_sandbox_path(path_str) {
+                            if is_placeholder {
+                                extract_masked_placeholder_keys(
+                                    path_str,
+                                    placeholder_prefix,
+                                    keys,
+                                    path_placeholders,
+                                );
+                            } else if is_unsafe_sandbox_path(path_str) {
                                 return Err(format!(
                                     "sandboxed mode forbids absolute or parent-traversal path `{path_str}` in `{key}` (start lmflow studio with --allow-host-paths to permit host paths)"
                                 ));
@@ -2202,12 +2295,12 @@ fn check_yaml_paths(
                         }
                     }
                 }
-                check_yaml_paths(v, placeholder_prefix)?;
+                check_yaml_paths(v, placeholder_prefix, keys, path_placeholders)?;
             }
         }
         serde_yaml::Value::Sequence(items) => {
             for item in items {
-                check_yaml_paths(item, placeholder_prefix)?;
+                check_yaml_paths(item, placeholder_prefix, keys, path_placeholders)?;
             }
         }
         _ => {}

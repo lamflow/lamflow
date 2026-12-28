@@ -351,7 +351,7 @@ void TestAudioRoundTrip(const TempDir& dir) {
             output_ports: [pcm]
             options: { format: ogg }
       )";
-  ExpectGraphFailure(invalid_format, "format must be mp3 or wav",
+  ExpectGraphFailure(invalid_format, "format must be mp3, wav, or auto",
                      "invalid AudioDecode format");
 
   std::printf("ffmpeg_graph_test: WAV <-> MP3 graph round-trip passed\n");
@@ -1240,7 +1240,7 @@ void TestVideoRoundTrip(const TempDir& dir) {
           "video codec mismatch error was not descriptive");
 
   ExpectGraphFailure(VideoGraph(h264_input, "av1", "h265", h265_output),
-                     "format must be h264 or h265",
+                     "format must be h264, h265, or auto",
                      "invalid VideoDecode format");
   ExpectGraphFailure(VideoGraph(h264_input, "h264", "av1", h265_output),
                      "format must be h264 or h265",
@@ -1420,6 +1420,191 @@ void TestMediaMux(const TempDir& dir) {
   ExpectGraphFailure(invalid_format, "format must be mp4", "invalid MediaMux format");
 
   std::printf("ffmpeg_graph_test: MediaMux audio/video graph passed\n");
+}
+
+void TestMediaMuxAsyncBranchesAndOptionalAudio(const TempDir& dir) {
+  if (!HasEncoder("libx264")) {
+    std::printf(
+        "ffmpeg_graph_test: skip MediaMux async/optional_audio; libx264 is unavailable\n");
+    return;
+  }
+
+  std::string error;
+  const std::vector<lmflow::ffmpeg::VideoFrame> frames = MakeVideoFrames();
+  std::vector<uint8_t> h264;
+  {
+    lmflow::ffmpeg::VideoEncoder video_encoder(AV_CODEC_ID_H264, "mp4");
+    for (const auto& frame : frames) {
+      Require(video_encoder.AddFrame(frame, &error),
+              "failed to encode async mux video fixture: " + error);
+    }
+    Require(video_encoder.Finish(&h264, &error),
+            "failed to finish async mux video fixture: " + error);
+  }
+
+  const fs::path silent_mp4 = dir.path() / "async-silent-h264.mp4";
+  WriteFile(silent_mp4, h264);
+
+  const fs::path wav_path = dir.path() / "async-dub.wav";
+  std::vector<int16_t> pcm(24000, 0);
+  for (size_t i = 0; i < pcm.size(); ++i) {
+    pcm[i] = static_cast<int16_t>(
+        12000.0 * std::sin(2.0 * 3.141592653589793 * 440.0 * static_cast<double>(i) / 48000.0));
+  }
+  WriteWav(wav_path, 48000, 1, pcm);
+
+  // 1) Dual-input transcode + WAV -> AAC encode -> MediaMux (both branches at POST_STREAM)
+  const fs::path av_mp4 = dir.path() / "async-h264-aac.mp4";
+  const std::string dub_yaml =
+      std::string(R"(
+        nodes:
+          - name: v_read
+            kernel: VideoFileRead
+            output_ports: [raw_video]
+            options: { path: )") + YamlQuote(silent_mp4.string()) + R"( }
+          - name: v_decode
+            kernel: VideoDecode
+            input_ports: [raw_video]
+            output_ports: [rgb]
+            options: { format: auto }
+          - name: v_encode
+            kernel: VideoEncode
+            input_ports: [rgb]
+            output_ports: [enc_video]
+            options: { format: h264 }
+          - name: a_read
+            kernel: AudioFileRead
+            output_ports: [raw_audio]
+            options: { path: )" + YamlQuote(wav_path.string()) + R"( }
+          - name: a_decode
+            kernel: AudioDecode
+            input_ports: [raw_audio]
+            output_ports: [pcm]
+            options: { format: auto }
+          - name: a_encode
+            kernel: AudioEncode
+            input_ports: [pcm]
+            output_ports: [enc_audio]
+            options: { format: aac }
+          - name: mux
+            kernel: MediaMux
+            input_ports: [enc_video, enc_audio]
+            output_ports: [muxed]
+            options: { format: mp4 }
+          - name: write
+            kernel: VideoFileWrite
+            input_ports: [muxed]
+            options: { path: )" + YamlQuote(av_mp4.string()) + R"( }
+      )";
+  RunGraph(dub_yaml, "VideoEncode + AudioEncode(aac) -> MediaMux");
+  const std::vector<uint8_t> av_bytes = ReadFile(av_mp4);
+  Require(!av_bytes.empty(), "H.264+AAC mux output is empty");
+  {
+    lmflow::ffmpeg::VideoDecoder vd;
+    Require(vd.OpenMemory(av_bytes, &error, AV_CODEC_ID_H264),
+            "H.264+AAC mux video open failed: " + error);
+    int v_frames = 0;
+    for (;;) {
+      lmflow::ffmpeg::VideoFrame vf;
+      bool eof = false;
+      Require(vd.NextFrame(&vf, &eof, &error), "H.264+AAC mux video decode failed: " + error);
+      if (eof) break;
+      ++v_frames;
+    }
+    Require(v_frames == static_cast<int>(frames.size()),
+            "H.264+AAC mux changed video frame count");
+    lmflow::ffmpeg::AudioDecoder ad;
+    Require(ad.OpenMemory(av_bytes, 0, 0, &error, AV_CODEC_ID_AAC),
+            "H.264+AAC mux AAC audio open failed: " + error);
+    int a_frames = 0;
+    for (;;) {
+      lmflow::ffmpeg::AudioFrame af;
+      bool eof = false;
+      Require(ad.NextFrame(&af, &eof, &error), "H.264+AAC mux audio decode failed: " + error);
+      if (eof) break;
+      ++a_frames;
+    }
+    Require(a_frames > 0, "H.264+AAC mux has no decodable AAC frames");
+  }
+
+  // 2) Mixed-timestamp dual-branch audio preservation: VideoEncode(POST_STREAM) + VideoFileRead(ts=0)
+  const fs::path preserved_mp4 = dir.path() / "async-preserved-av.mp4";
+  const std::string preserve_yaml =
+      std::string(R"(
+        nodes:
+          - name: read
+            kernel: VideoFileRead
+            output_ports: [raw_bytes]
+            options: { path: )") + YamlQuote(av_mp4.string()) + R"( }
+          - name: decode
+            kernel: VideoDecode
+            input_ports: [raw_bytes]
+            output_ports: [rgb]
+            options: { format: auto }
+          - name: encode
+            kernel: VideoEncode
+            input_ports: [rgb]
+            output_ports: [enc_video]
+            options: { format: h264 }
+          - name: mux
+            kernel: MediaMux
+            input_ports: [enc_video, raw_bytes]
+            output_ports: [muxed]
+            options: { format: mp4, optional_audio: true }
+          - name: write
+            kernel: VideoFileWrite
+            input_ports: [muxed]
+            options: { path: )" + YamlQuote(preserved_mp4.string()) + R"( }
+      )";
+  RunGraph(preserve_yaml, "Dual-branch transcode + original audio preservation");
+  const std::vector<uint8_t> preserved_bytes = ReadFile(preserved_mp4);
+  Require(!preserved_bytes.empty(), "Preserved AV MP4 is empty");
+  {
+    lmflow::ffmpeg::AudioDecoder ad;
+    Require(ad.OpenMemory(preserved_bytes, 0, 0, &error, AV_CODEC_ID_AAC),
+            "Preserved AV MP4 lost its AAC audio track: " + error);
+  }
+
+  // 3) Silent MP4 pass-through with optional_audio: true
+  const fs::path silent_out = dir.path() / "async-silent-out.mp4";
+  const std::string silent_yaml =
+      std::string(R"(
+        nodes:
+          - name: read
+            kernel: VideoFileRead
+            output_ports: [raw_bytes]
+            options: { path: )") + YamlQuote(silent_mp4.string()) + R"( }
+          - name: decode
+            kernel: VideoDecode
+            input_ports: [raw_bytes]
+            output_ports: [rgb]
+            options: { format: auto }
+          - name: encode
+            kernel: VideoEncode
+            input_ports: [rgb]
+            output_ports: [enc_video]
+            options: { format: h264 }
+          - name: mux
+            kernel: MediaMux
+            input_ports: [enc_video, raw_bytes]
+            output_ports: [muxed]
+            options: { format: mp4, optional_audio: true }
+          - name: write
+            kernel: VideoFileWrite
+            input_ports: [muxed]
+            options: { path: )" + YamlQuote(silent_out.string()) + R"( }
+      )";
+  RunGraph(silent_yaml, "Silent MP4 with optional_audio: true");
+  const std::vector<uint8_t> silent_out_bytes = ReadFile(silent_out);
+  Require(!silent_out_bytes.empty(), "Silent optional_audio MP4 is empty");
+  {
+    lmflow::ffmpeg::VideoDecoder vd;
+    Require(vd.OpenMemory(silent_out_bytes, &error, AV_CODEC_ID_H264),
+            "Silent optional_audio MP4 video open failed: " + error);
+  }
+
+  std::printf(
+      "ffmpeg_graph_test: MediaMux async dual-branch + AAC + optional_audio passed\n");
 }
 
 void TestMediaMuxGraphResetReuse(const TempDir& dir) {
@@ -2066,6 +2251,7 @@ int main(int argc, char** argv) {
     TestVideoRoundTrip(dir);
     TestVideoGraphResetReuse(dir);
     TestMediaMux(dir);
+    TestMediaMuxAsyncBranchesAndOptionalAudio(dir);
     TestMediaMuxGraphResetReuse(dir);
     TestCaptureGraphResetReuse();
     TestCaptureReconnectOptionsAndValidation();
