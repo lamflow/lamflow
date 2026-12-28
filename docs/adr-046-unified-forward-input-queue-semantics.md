@@ -160,6 +160,8 @@ Do not apply generic `input_queues` overflow configuration to:
 
 These remain separate input mechanisms with their existing lifecycle and overwrite semantics. Preflight must reject explicit per-port queue overrides targeting these special ports rather than silently ignoring them.
 
+For the unified configuration, any explicit per-port entry targeting a back-edge or sticky input is invalid, including an entry that specifies only `overflow`, explicitly sets `packets: 0`, or otherwise leaves the effective capacity unchanged. Node-level defaults apply only to ordinary forward inputs; they must not change special-register behavior. This prevents a syntactically accepted override from appearing effective when the runtime intentionally bypasses the generic queue path.
+
 ### 9. Observability
 
 All lossy behavior must remain visible and attributable:
