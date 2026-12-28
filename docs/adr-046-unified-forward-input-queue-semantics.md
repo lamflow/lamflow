@@ -166,10 +166,11 @@ For the unified configuration, any explicit per-port entry targeting a back-edge
 
 All lossy behavior must remain visible and attributable:
 
-- Maintain drop accounting per input port and overflow cause: `drop_oldest`, `drop_newest`, and `latest`.
-- Logs/diagnostics identify node, port, configured capacity, policy, and drop count, with rate-limited warnings.
-- Cooperative `block` events are backpressure, not drops, and must not increment drop counters.
-- Keep existing public dropped-count behavior compatible. Do not add or change C ABI functions as part of this configuration refactor.
+- Maintain internal drop counters per consumer input port and overflow cause: `drop_oldest`, `drop_newest`, and `latest`. Do not collapse the three causes back into the current generic `FixedSize` cause.
+- Preserve the existing edge-level aggregate dropped count exposed by current APIs; for fan-out, it continues to aggregate drop events across consumer recipients. The per-port/per-cause counters are additional runtime diagnostics, not a redefinition of that aggregate.
+- Rate-limited logs/diagnostics identify the consumer node, input port, configured capacity, overflow policy, per-port cause increment, and aggregate edge count.
+- Cooperative `block` events are backpressure, not drops, and must not increment drop counters. Feedback-register and sticky overwrite/retirement accounting retain their current distinct semantics.
+- Do not add or change C ABI functions as part of this configuration refactor. If per-port counters cannot be exposed through existing diagnostics without a C ABI change, keep them internal and expose them through Rust diagnostics/graph dump only; the existing C ABI aggregate remains unchanged.
 
 ### 10. Graph-wide memory protection
 
