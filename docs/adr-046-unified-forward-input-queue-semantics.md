@@ -4,7 +4,7 @@
 - **Date:** 2026-12-28
 - **Issue:** [#670](https://github.com/lmflow-ai/lmflow/issues/670)
 - **Related decisions:** ADR #11, #19, #20, #30, #36, #41
-- **Affected code:** `lmflow/core/src/config.rs`, `lmflow/core/src/graph/{admission,backpressure,build,lifecycle,node,scheduler,introspect,dot/snapshot}.rs`, `lmflow/core/src/expand.rs`, `lmflow/core/src/graph.rs`, `lmflow/core/src/graph/poller.rs` (semantic reference), `lmflow/core/src/ffi/graph/diagnostics.rs`, `lmflow/cli/src/{main,ui}.rs`, `lmflow/cli/src/ui_index.html`, `docs/lmflow-config.schema.json`, SDK bindings/docs, examples and `.agents/skills/lmflow/`.
+- **Affected code:** `lmflow/core/src/config.rs`, `lmflow/core/src/dot.rs`, `lmflow/core/src/graph/{admission,backpressure,build,lifecycle,node,scheduler,introspect,dot/mod,dot/snapshot}.rs`, `lmflow/core/src/expand.rs`, `lmflow/core/src/graph.rs`, `lmflow/core/src/graph/poller.rs` (semantic reference), `lmflow/core/src/ffi/graph/diagnostics.rs`, `lmflow/cli/src/{main,ui}.rs`, `lmflow/cli/src/ui_index.html`, `docs/lmflow-config.schema.json`, SDK bindings/docs, examples and `.agents/skills/lmflow/`.
 - **Compatibility:** Graph YAML breaking change; Core ABI v6 and Plugin ABI v3 remain unchanged.
 
 ## Context
@@ -12,7 +12,7 @@
 LMFlow currently exposes two independent mechanisms for forward-input queue behavior:
 
 1. `input_policy.type: fixed_size` gives a node's forward input queues a bounded, lossy, drop-oldest behavior.
-2. `input_queues` configures forward-input capacity and overflow. `block` on bounded internal edges retains producer staging, releases the executor worker, and resumes after downstream capacity becomes available; lossy policies evict or reject queued packets at dispatch.
+2. `input_queues` configures bounded, lossless queues. On internal edges when full, producers retain their output staging, release the executor worker, and resume after downstream capacity becomes available.
 
 These mechanisms are mutually exclusive. Consequently, the trigger/grouping policy (`sync`, `immediate`, `sync_set`, `batch`) is coupled to one queue-overflow choice, and users cannot express queue capacity and overflow independently.
 
@@ -53,6 +53,7 @@ input_queues:
   overflow: block
   ports:
     video: { packets: 2, overflow: drop_oldest }
+    preview: { packets: 1, overflow: latest }
     control: { packets: 0, overflow: block }
 ```
 
@@ -79,6 +80,7 @@ Resolve `{ packets, overflow }` independently for every ordinary forward input a
 | other positive value | `latest` | Invalid. |
 
 - Node default `packets: 4, overflow: drop_oldest` plus port `control: { packets: 0 }` resolves to `{0, drop_oldest}` and is rejected. To make that port unbounded, explicitly set `overflow: block` too.
+- `overflow: latest` does not implicitly default `packets` to `1`. Under independent field-level inheritance, omitting `packets` inherits the node default; preflight rejects any `latest` port whose resolved effective `packets` is not `1`.
 - Node default `packets: 0, overflow: drop_oldest` with every ordinary port overriding `packets` to a positive value is valid if every final effective pair is valid. Defaults are fallbacks, not independently instantiated queues.
 - A node with no ordinary forward inputs (source or special-input-only node) rejects any non-default `input_queues` setting; otherwise the setting has no runtime effect.
 - `packets: 0` means unbounded; default overflow is `block`.
@@ -92,7 +94,12 @@ Resolve `{ packets, overflow }` independently for every ordinary forward input a
 
 Use `max_queued_packets` for bounded graph ingress, or a finite lossy policy for a per-port bound at that boundary. An unbounded `block` setting is valid and adds no per-port limit. This deliberately does not add blocking admission to `Graph::send` or `try_send`: existing `send` may wait only on the global watermark, `try_send` returns `WouldBlock` for that watermark, and neither waits for a per-consumer `block` reservation. Since bounded `block` destinations are rejected, graph-input fan-out requires no new mixed reservation transaction or `wait_done`/deadlock semantics.
 
-The source migration is intentionally breaking: replace `input_policy: { type: fixed_size, capacity: N }` with `input_policy: { type: sync }` (or omit it) plus `input_queues: { packets: N, overflow: drop_oldest }`. No legacy parser, migration, fallback, or deprecation path. `input_policy.capacity` remains the Batch tuple count only.
+This rejection is an intentional breaking change in addition to removing `fixed_size`:
+
+- Multi-input nodes that join an internal edge with a direct graph input cannot rely on a bounded node-level `block` default alone; they must explicitly override the graph-input port to `{ packets: 0, overflow: block }` (or a valid lossy policy).
+- **Subgraph composability trade-off:** a subgraph whose boundary input port declares a bounded `block` queue is valid when instantiated downstream of an internal node, but fails preflight if instantiated directly on a top-level graph input (because subgraph instance nodes reject `input_queues` overrides). Reusable subgraphs intended for both direct graph ingress and internal composition should leave boundary input ports unbounded (`packets: 0`), apply a finite lossy policy at that boundary, or split ingress vs internal variants.
+
+For `fixed_size` migration, replace `input_policy: { type: fixed_size, capacity: N }` with `input_policy: { type: sync }` (or omit it) plus `input_queues: { packets: N, overflow: drop_oldest }`. No legacy parser, migration, fallback, or deprecation path. `input_policy.capacity` remains the Batch tuple count only.
 
 ### 3. Deterministic overflow semantics
 
@@ -160,15 +167,15 @@ For every overflow policy, preserve the single-driving-input hard preflight erro
 
 #### Batch timeout invalidation after lossy eviction
 
-The old mutual exclusion between Batch and `fixed_size` meant a partial aligned prefix could not be destructively removed before claim. The unified model must remove that assumption:
+The old mutual exclusion between Batch and `fixed_size` meant a partial aligned prefix could not be destructively removed before claim, so `batch_readiness` could not drop from `WaitForMore` back to zero aligned rounds (`NotReady`). The unified model must handle that transition without starving `max_wait_ms`:
 
-- If `drop_oldest` or `latest` removes any queued packet from a Batch input, clear its pending `batch_wait` (armed or expired) under the consumer scheduler lock and advance the wake generation. A stale timer callback must not revive the old expiration.
-- A later `WaitForMore` with a surviving aligned partial batch arms a fresh `max_wait_ms` deadline from that new partial batch.
-- `drop_newest` does not mutate the queued prefix; rejecting an arrival alone does not reset the deadline.
-- If `batch_readiness` returns `NotReady` (zero aligned rounds), clear any armed/expired wait and invalidate its generation. The next valid partial batch starts a fresh deadline.
+- Do **not** unconditionally clear or reset `batch_wait` on every `drop_oldest` or `latest` eviction. If a surviving aligned partial batch still exists (`rounds >= 1`), preserving the active deadline guarantees that continuous high-rate evictions cannot indefinitely postpone `max_wait_ms` (deadline starvation/livelock).
+- Whenever `batch_readiness` returns `ReadinessOutcome::NotReady` (zero aligned rounds)—both during `schedule_node -> try_claim` (including right after destructive dispatch) and during `wake_batch_on_worker -> try_claim`—clear any armed or expired `batch_wait` under `node.sched`, advance `batch_wake_gen`, and cancel the pending delayed wake generation on the executor. A stale timer callback must not revive an expired wait after aligned rounds drop to zero.
+- Once cleared on `NotReady`, the next `WaitForMore` that observes a valid aligned partial batch arms a fresh full `max_wait_ms` deadline.
+- `drop_newest` does not mutate the queued prefix and never resets an active deadline.
 - Preserve stream-close partial flush.
 
-Adversarial test: Batch size 4, `max_wait_ms=50`; A has timestamp 10 and B's bound is 11, so a partial round arms the timer. Before expiry, A loses timestamp 10 to `drop_oldest/latest`, leaving [20,30], while B's bound remains 11; readiness falls to zero rounds. Invalidate the old timer. When B later advances enough for one aligned round, it must receive a fresh full timeout, never an immediate flush from stale `expired=true`.
+Adversarial tests: (1) Zero-round invalidation: Batch size 4, `max_wait_ms=50`; A has timestamp 10 and B's bound is 11, so one aligned round arms the timer. Before expiry, A loses timestamp 10 to `drop_oldest/latest`, leaving `[20, 30]`, while B's bound remains 11; readiness drops to zero rounds (`NotReady`) and clears the timer/generation. When B later advances enough for one aligned round, it must receive a fresh full timeout, never an immediate flush from a stale `expired=true`. (2) Non-starvation under sustained eviction: Batch size 4, `max_wait_ms=50`; A (`packets: 4, overflow: drop_oldest`) receives frames every 10ms while B keeps aligned rounds between 1 and 3. Continuous evictions on A must not reset the deadline; `max_wait_ms` must still fire and flush the surviving partial batch.
 
 ### 8. Special inputs remain separate
 
@@ -205,7 +212,7 @@ Per-port overflow policies do not replace, weaken, or bypass the global budget. 
 - For non-final fan-out recipients, do not clone a packet that `drop_newest` will reject. For the final owned recipient, move rejected packets into deferred disposal rather than dropping them inside the queue critical section.
 - All evicted/rejected payloads are destroyed after both queue and scheduler locks are released, and before `schedule_consumers(edge)`. Preserve the existing ownership/CoW boundary before downstream `make_mutable`.
 - Roll back reservations exactly once on cancellation, shutdown, failed dispatch, or partial preflight failure.
-- Destructive lossy eviction that changes a Batch prefix invalidates its pending batch wait under the scheduler lock as specified in §7.
+- Zero-round `batch_readiness::NotReady` cleanup clears stale `batch_wait` state and advances `batch_wake_gen` under `node.sched` (cancelling the delayed wake generation outside locks) without resetting active deadlines when surviving aligned rounds remain, as specified in §7.
 
 ### 12. Configuration compatibility
 
@@ -213,9 +220,10 @@ This is an intentional graph-YAML breaking change:
 
 - Remove `input_policy.type: fixed_size`.
 - Remove the `fixed_size`-specific `input_policy.capacity` meaning.
+- Reject bounded `{ packets: N, overflow: block }` on ports directly fed by a graph input (including mixed internal/graph-input join nodes relying on a bounded node default and subgraphs instantiated directly on graph inputs); existing configs in that shape must explicitly override the graph-input port to `{ packets: 0, overflow: block }` or a valid lossy policy.
 - Do not retain a legacy parser, compatibility fallback, automatic migration, or deprecation period.
 - Old `fixed_size` configurations must fail validation with an actionable error identifying the removed field/value and the new configuration location.
-- Update the JSON schema, Rust config types and preflight validation, Studio, SDK documentation, examples, fixtures, generated references, and conformance tests in the same change.
+- Update the JSON schema, Rust config types and preflight validation, Studio, SDK documentation, examples, fixtures, generated references, and conformance tests (including existing `input_queues` tests and examples affected by the graph-input bounded-`block` rule) in the same change.
 
 Core ABI v6 and Plugin ABI v3 remain unchanged.
 
@@ -254,7 +262,7 @@ Rejected. A worker blocked on a downstream queue can participate in a diamond-DA
 
 Rejected for this ADR. It would introduce a second admission protocol into host ingress, with blocking `send`, `WouldBlock` behavior for `try_send`, fan-out reservation/commit rules, and new lifecycle questions around input close, cancellation, reset admission leases, and `wait_done`. It also needs careful proof that a blocked ingress send cannot participate in a host/executor wait cycle. The smaller, explicit contract is to reject this unsupported configuration at GraphPlan preflight and retain `max_queued_packets` as the graph-ingress bound.
 
-This is not a claim that option A is impossible; it is a separate design change requiring its own ADR and API/lifecycle review.
+Trade-off accepted by choosing option B: reusable subgraphs with bounded `block` boundary inputs cannot be instantiated directly on a top-level graph input without changing their boundary queue policy, and mixed internal/graph-input join nodes must explicitly override graph-input ports to unbounded or lossy. This is not a claim that option A is impossible—`GraphInner::send` already has a global-watermark wait/pump/cancellation loop—but extending it to per-port reservations is a separate design change requiring its own ADR and API/lifecycle review.
 
 ## Consequences
 
@@ -283,7 +291,7 @@ This is not a claim that option A is impossible; it is a separate design change 
 - [ ] `drop_oldest`, `drop_newest`, and capacity-one `latest` have deterministic, tested behavior.
 - [ ] Drop counters and diagnostics distinguish each lossy cause per input port.
 - [ ] Tests cover overflow with `sync`, `immediate`, `sync_set`, and `batch` wherever valid.
-- [ ] Tests cover graph-input bounded-`block` rejection, timestamp gaps/bounds, stream close, cancellation, shutdown, reservation rollback, and Batch timeout invalidation after lossy eviction.
+- [ ] Tests cover graph-input bounded-`block` rejection, timestamp gaps/bounds, stream close, cancellation, shutdown, reservation rollback, Batch stale-wait invalidation on zero-round `NotReady`, and Batch `max_wait_ms` non-starvation under sustained lossy eviction.
 - [ ] Tests preserve pop-at-claim, lock ordering, deferred rejected-payload destruction, per-key drop warning throttling, Graph::reset counter reset, DOT input-port drop counters, Batch aligned-tuple accounting, and special-input semantics.
 - [ ] Graph-input direct edges reject bounded `block` configuration; graph `send/try_send` continue using only the global `max_queued_packets` admission boundary.
 - [ ] Schema, Rust config/preflight, Studio, SDK docs, examples, fixtures, and conformance tests agree.
@@ -294,8 +302,8 @@ This is not a claim that option A is impossible; it is a separate design change 
 
 1. Accept this ADR and close the remaining acceptance checklist.
 2. Update Rust config/preflight and JSON Schema: effective-pair validation, graph-input bounded-`block` rejection, zero-forward-input settings, block-stage and subgraph-instance misuse.
-3. Implement per-port reservation and lossy queue algorithms; preserve deferred payload destruction and Batch wait invalidation.
-4. Add tests for every overflow/trigger combination, graph-input boundaries, Batch timeout invalidation, timestamp alignment, cancellation, shutdown, and concurrency.
+3. Implement per-port reservation and lossy queue algorithms; preserve deferred payload destruction and zero-round Batch wait cleanup (without resetting active deadlines on surviving partial batches).
+4. Add tests for every overflow/trigger combination, graph-input boundaries, Batch timeout invalidation and non-starvation, timestamp alignment, cancellation, shutdown, and concurrency.
 5. Update DOT diagnostics, CLI queue-watermark rendering, SDK/docs/examples/fixtures, and agent skills.
 6. Run full Rust, C/C++, Python, Studio WASM, and release compatibility suites; bump Studio's Core Git pin after Core merges.
 7. Update the canonical ADR index and mark ADR #19 superseded only after this ADR is accepted and implementation is merged.
@@ -360,13 +368,13 @@ For `drop_newest`, the queue lock decides admission/rejection without mutating t
 
 ### 6. Reservation rollback and capacity
 
-### 7. Batch wait invalidation after lossy eviction
-
-Configure Batch size 4 with `max_wait_ms=50`. A has timestamp 10 and B's bound is 11, so one aligned partial round arms a timer. Before expiry, A's `drop_oldest/latest` eviction removes timestamp 10 and leaves [20,30], while B remains at bound 11. Readiness now has zero aligned rounds. The old timer must be cleared and its generation invalidated. When B later advances enough to form one aligned round, the new partial batch gets a fresh full timeout; it must not flush immediately from a stale expired flag.
-
-Also verify that `drop_newest` does not reset a deadline when it rejects an arrival without changing the queued prefix, and that `batch_readiness::NotReady` always clears an obsolete armed/expired wait.
-
 Race two producer flush reservations against one bounded `block` queue, then force one flush to roll back. The invariant is `queued + reserved <= capacity` at every observable reservation point; rollback releases exactly its own reservation and publishes the capacity generation so a waiter can retry. Lossy policies never evict reservations or producer staging.
+
+### 7. Batch wait invalidation and non-starvation under lossy eviction
+
+1. **Zero-round invalidation:** Configure Batch size 4 with `max_wait_ms=50`. A has timestamp 10 and B's bound is 11, so one aligned partial round arms a timer. Before expiry, A's `drop_oldest/latest` eviction removes timestamp 10 and leaves `[20, 30]`, while B remains at bound 11. Readiness drops to zero aligned rounds (`batch_readiness::NotReady`), which must clear the armed/expired wait and invalidate/cancel its wake generation. When B later advances enough to form one aligned round, the new partial batch gets a fresh full timeout; it must not flush immediately from a stale expired flag.
+2. **Non-starvation under sustained eviction:** Configure Batch size 4 with `max_wait_ms=50`, Port A with `packets: 4, overflow: drop_oldest` receiving frames every 10ms, and Port B keeping aligned rounds between 1 and 3. Continuous evictions on A must not reset the active `batch_wait` deadline; `max_wait_ms` must still expire on time and flush the surviving partial batch.
+3. **Prefix-preserving `drop_newest`:** Verify that `drop_newest` rejecting an arrival never resets an active `batch_wait` deadline.
 
 ## Implementation readiness map
 
@@ -374,24 +382,24 @@ The design is sufficiently specified to begin implementation once the ADR is acc
 
 ### Core configuration and preflight
 
-- `lmflow/core/src/config.rs`
+- `lmflow/core/src/config.rs` (`GraphConfig` + `GraphPlan`)
   - Add a snake-case `OverflowPolicy` enum with `Block` default; add node-default and optional per-port overflow fields.
-  - Resolve and validate final effective `{ packets, overflow }` per ordinary forward port.
-  - Reject lossy+unbounded, `latest` capacity other than 1, bounded `block` on direct graph-input edges, non-default queue settings on nodes with no ordinary forward inputs, unknown ports, any special-input per-port entry, non-default queue settings on inline block stages, and non-default queue settings on subgraph instances.
+  - Perform all effective `{ packets, overflow }` resolution and validation once in `GraphPlan` (which already resolves `edges[edge].graph_input`, producers, and consumers for both `lmflow check-config` / `preflight_*` and runtime build, preserving single-source parity).
+  - Reject lossy+unbounded, `latest` capacity other than 1 (including omitted `packets` inheriting a non-1 default), bounded `block` on direct graph-input edges, non-default queue settings on nodes with no ordinary forward inputs, unknown ports, any special-input per-port entry, non-default queue settings on inline block stages, and non-default queue settings on subgraph instances.
   - Remove `fixed_size` from accepted `input_policy.type`; retain `input_policy.capacity` for Batch only.
   - Preserve single-input Batch hard error and multi-input diagnostic warning; update both messages to refer to effective queue capacity, not only lossless queues.
 - `lmflow/core/src/expand.rs`: reject non-default `input_queues` on subgraph instance nodes, including non-default overflow.
-- `docs/lmflow-config.schema.json`: remove `fixed_size`; add overflow to node/per-port schema; enforce `latest` capacity 1 where locally expressible; constrain `blockInputQueues` to `packets: 0`, no per-port entries, and `overflow: block`. Rust GraphPlan preflight is authoritative for inherited effective pairs, zero-forward-input nodes, and graph-input edge topology.
-- `lmflow/core/src/graph/build.rs`: resolve graph-input edges before validating effective block capacities; reject bounded `block` for ports directly fed by graph input.
+- `docs/lmflow-config.schema.json`: remove `fixed_size`; add overflow to node/per-port schema; enforce `latest` capacity 1 where locally expressible; constrain `blockInputQueues` to `packets: 0`, no per-port entries, and `overflow: block`. Rust `GraphPlan` preflight is authoritative for inherited effective pairs, zero-forward-input nodes, and graph-input edge topology.
+- `lmflow/core/src/graph/build.rs`: consume the effective `(capacity, overflow)` already validated by `GraphPlan` when constructing `InputPort` (do not duplicate graph-input validation in `build.rs`).
 - `lmflow/core/src/graph/admission.rs` / `scheduler.rs`: preserve current `send/try_send` ingress admission; no new per-port block waiting. Tests verify global watermark behavior and lossy dispatch at graph ingress.
 
 ### Runtime and scheduler
 
 - `lmflow/core/src/graph/node.rs`: store effective policy per ordinary input; implement block/drop_oldest/drop_newest/latest. Return evicted and rejected payloads for deferred disposal. Update bytes/global accounting only for actual queue insertions/removals.
 - `lmflow/core/src/graph/backpressure.rs`: reserve only block ports; preserve producer-flush-wide rollback. Add internal per-port/per-cause counters and reset them with input queue stats.
-- `lmflow/core/src/graph/scheduler.rs`: dispatch by effective per-port policy; preserve lock ordering and bound advancement. Rate-limit logs per (consumer, port, cause), include edge aggregate. Invalidate Batch wait on destructive prefix eviction; clear stale wait when readiness is NotReady. Release all deferred payloads before `schedule_consumers(edge)`.
+- `lmflow/core/src/graph/scheduler.rs`: dispatch by effective per-port policy; preserve lock ordering and bound advancement. Rate-limit logs per (consumer, port, cause), include edge aggregate. Clear stale `batch_wait` and cancel its wake generation when `batch_readiness` returns `NotReady` (without resetting active deadlines on evictions that leave surviving aligned rounds). Release all deferred payloads before `schedule_consumers(edge)`.
 - `lmflow/core/src/graph/lifecycle.rs`: ensure `Graph::reset()` resets per-port/per-cause drop and rate-limit counters.
-- `lmflow/core/src/graph/dot/snapshot.rs`: populate input-port `DotPressureCounters.dropped` from per-port totals.
+- `lmflow/core/src/dot.rs`, `lmflow/core/src/graph/dot/mod.rs`, `lmflow/core/src/graph/dot/snapshot.rs`: update static DOT queue labels for overflow policy, remove `InputPolicy::FixedSize` match arm, and populate input-port `DotPressureCounters.dropped` from per-port totals.
 - `lmflow/core/src/graph.rs`, `lmflow/core/src/ffi/graph/diagnostics.rs`, Python/Web bindings: keep C ABI layout/functions unchanged; document lossy `packet_capacity` reporting finite capacity while reservation/block fields remain zero.
 - `lmflow/cli/src/{main,ui}.rs`, `lmflow/cli/src/ui_index.html`: verify queue-watermark rendering with the new lossy packet capacity.
 
@@ -400,8 +408,13 @@ The design is sufficiently specified to begin implementation once the ADR is acc
 - Configuration: `lmflow/core/tests/config_preflight.rs`, schema parity tests, and graph-input admission tests. Cover the full effective-value truth table, no-forward-input nodes, inline block stages, subgraph instances, special inputs, and graph-input direct bounded-`block` rejection.
 - Queue behavior: unit tests around `InputPort::enqueue_impl`; integration tests for all four policies with `sync`, `immediate`, `sync_set`, and valid Batch combinations; mixed fan-out; timestamps/bounds; reservations; close/cancellation.
 - Ownership/concurrency: extend `lmflow/core/tests/payload_destructor_reentry.rs` for rejected `drop_newest`; assert rejected packets are not cloned for non-final recipients, destructed outside both locks, and disposed before downstream scheduling.
-- Batch: add the stale `batch_wait` eviction timeline above; cover fresh deadline, NotReady cleanup, and drop_newest prefix-preserving behavior.
+- Batch: add both Scenario #7 timelines—zero-round `NotReady` stale-`batch_wait` cleanup with fresh deadline, and sustained-eviction `max_wait_ms` non-starvation—plus `drop_newest` prefix-preserving behavior.
 - Observability: test per-key warning throttling, edge aggregate, DOT port drops, Graph::reset counter reset, and C ABI packet_capacity semantics.
+- Migrate existing non-`fixed_size` configs/tests affected by rejecting bounded `block` on direct graph inputs:
+  - `lmflow/core/tests/internal_backpressure.rs` (6 mixed internal + graph-input join tests: `wait_done_reports_open_inputs_before_backpressure_stall`, `reset_clears_input_queue_backpressure_stats`, `cancel_releases_blocked_staging`, `close_output_resumes_after_downstream_dequeue`, `impossible_alignment_reports_backpressure_stall`, `forced_termination_discards_end_run_output_in_every_close_path`)
+  - `lmflow/core/tests/config_preflight.rs` (`graph_plan_warns_for_multi_input_batch_capacity_below_batch_size`)
+  - `lmflow/core/tests/subgraph.rs` (boundary port remapping test instantiating `Sub` directly on top-level graph input `outer`)
+  - `lmflow/examples/python/production_route_async/production_route_async.py` (`detector` fed directly by graph input `frames` with `input_queues: { packets: 8 }`)
 - Migrate current `fixed_size` config docs/examples: RTSP, voice assistant, Python real-time pipeline, Android/iOS/HarmonyOS CameraX, RTSP plugin examples, C/C++ guide, Core README, English/Chinese README, header comments, Python dropped-count docs, and agent skill references. Preserve historical changelog/qualification evidence.
 - Studio uses Core's real parser through `studio-wasm`; after Core merges, bump `lmflow-ai/studio/crates/studio-wasm/Cargo.toml` from Core revision `4e6522b2cd4a216949a69ca52e2a0b028cc77054`, rebuild WASM, and run Studio validation/build tests. The YAML playground has no separate queue-policy schema.
 
@@ -420,7 +433,7 @@ The implementation contract now resolves the previously raised acceptance blocke
 - Graph-input direct bounded `block`: rejected during GraphPlan preflight (option B); use `max_queued_packets` for bounded ingress or a lossy per-port policy.
 - Effective inheritance: validate every final ordinary forward port. Explicit `packets: 0` inherits the node overflow unless the port explicitly overrides it; lossy + unbounded is invalid. Node defaults may be lossy with `packets: 0` only when every actual forward port overrides to a valid finite capacity. Non-default queue settings on a node with no ordinary forward inputs are rejected.
 - `latest`: capacity exactly 1, aligned with `PollerOverflow::Latest`.
-- Batch: preserve the single-input hard error and multi-input warning for all policies; invalidate stale Batch wait state after destructive eviction and on zero-round `NotReady`.
+- Batch: preserve the single-input hard error and multi-input warning for all policies; clear stale Batch wait state on zero-round `NotReady` while preserving active deadlines whenever surviving aligned rounds remain (preventing `max_wait_ms` starvation under sustained lossy eviction).
 - `drop_newest`: defer rejected owned packets, avoid cloning rejected packets for non-final fan-out recipients, release deferred payloads before scheduling consumers, and preserve the documented edge-serialization assumption.
 - Observability: per-port/per-cause counters and warning throttles, reset semantics, DOT counters, and the existing C ABI `packet_capacity` semantic change are specified.
 
