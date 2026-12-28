@@ -777,7 +777,12 @@ fn studio_multi_upload_job_and_sandbox_isolation() {
         ],
         create_body.as_bytes(),
     );
-    assert_eq!(create_st, 202, "body: {}", String::from_utf8_lossy(&create_resp_bytes));
+    assert_eq!(
+        create_st,
+        202,
+        "body: {}",
+        String::from_utf8_lossy(&create_resp_bytes)
+    );
     let created: Value = serde_json::from_slice(&create_resp_bytes).unwrap();
     let job_id = created["job_id"].as_str().unwrap();
 
@@ -808,8 +813,14 @@ fn studio_multi_upload_job_and_sandbox_isolation() {
     );
     assert_eq!(out_st, 200);
     let out_text = String::from_utf8_lossy(&out_bytes);
-    assert!(out_text.contains("30") && out_text.contains("40"), "unexpected output: {out_text}");
-    assert!(!out_text.contains("root:"), "sandbox allowed host path override!");
+    assert!(
+        out_text.contains("30") && out_text.contains("40"),
+        "unexpected output: {out_text}"
+    );
+    assert!(
+        !out_text.contains("root:"),
+        "sandbox allowed host path override!"
+    );
 
     // Attempting to bind a path placeholder via params WITHOUT uploads must fail
     let inject_body = json!({
@@ -849,5 +860,8 @@ fn studio_multi_upload_job_and_sandbox_isolation() {
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    assert_eq!(inj_status, "failed", "sandboxed path placeholder must not accept host path from params");
+    assert_eq!(
+        inj_status, "failed",
+        "sandboxed path placeholder must not accept host path from params"
+    );
 }
