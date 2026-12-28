@@ -300,15 +300,16 @@ The following cases make the proposed rules executable. Timestamps are strictly 
 
 ### 1. Oversized lossy dispatch
 
-With capacity 3 and an initially empty queue, dispatch `[10, 20, 30, 40, 50]` in one producer flush:
+With capacity 3 and an initially empty queue, dispatch `[10, 20, 30, 40, 50]`:
 
-| Policy | Final queue | Dropped packets | Bound after accepted dispatch |
-|---|---|---:|---:|
-| `drop_oldest` | `[30, 40, 50]` | 2 | 51 |
-| `drop_newest` | `[10, 20, 30]` | 2 | 51 |
-| `latest` | `[40, 50]` | 3 | 51 |
+| Policy | Final queue | Dropped |
+|---|---|---:|
+| `drop_oldest` | `[30, 40, 50]` | 2 |
+| `drop_newest` | `[10, 20, 30]` | 2 |
 
-For `latest`, the arrival `40` finds the queue full, clears `[10, 20, 30]`, and is enqueued. `50` then fits, so the final queue is `[40, 50]`. A later arrival `60` fills the third slot; arrival `70` would overflow again, clear `[40, 50, 60]`, and leave `[70]`. Thus `latest` means clear the current backlog on each overflow event, not unconditionally retain only the final packet of an entire producer flush. Every packet removed by such a clear contributes to the drop count.
+With `latest`, capacity is exactly 1. Dispatching `[10, 20, 30, 40, 50]` leaves `[50]` and drops 4. A `latest` capacity of 3 is invalid at preflight; a multi-packet sliding window must use `drop_oldest`.
+
+For every accepted dispatch, the input bound advances to `last_timestamp.next_allowed_in_stream()`, even if all packets were discarded.
 
 ### 2. Mixed per-port policies under `sync`
 
@@ -339,9 +340,11 @@ With `batch.size = 3`, port A has `[10, 20, 30]` and port B has `[10, 30]`. The 
 
 The `BatchPlan` therefore takes 3 packets from A and 2 from B, and sets `last_ts = 30`. It must not pair B's packet 30 with A's packet 20.
 
-### 4. Claim racing with lossy eviction
+### 4. Claim racing with lossy eviction and drop-newest ownership
 
-Use a barrier-controlled test to race `try_claim` against `drop_oldest` and `latest` dispatch on the same consumer. Destructive dispatch and claim must serialize under `consumer sched -> queue`; exactly one order wins. A packet already popped by claim is not in the queue and cannot be evicted. For `drop_newest`, the queue lock alone must atomically decide whether an arrival fits or is rejected; rejection must not mutate the existing prefix.
+Use a barrier-controlled test to race `try_claim` against `drop_oldest/latest` dispatch on the same consumer. Destructive dispatch and claim serialize under `consumer sched -> queue`; exactly one order wins. A packet already popped by claim cannot be evicted.
+
+For `drop_newest`, the queue lock decides admission/rejection without mutating the existing prefix. A non-final fan-out recipient must not clone a rejected packet. The final owned recipient must move rejected packets to deferred disposal. Prove a foreign payload destructor can re-enter graph APIs and that it runs only after both locks are released and before downstream consumers are scheduled.
 
 ### 5. Cancellation and close
 
@@ -350,6 +353,12 @@ Use a barrier-controlled test to race `try_claim` against `drop_oldest` and `lat
 - A close/terminal transition must preserve the existing `done()` bound semantics and must not be overwritten by a later accepted send to a closed/retired special input.
 
 ### 6. Reservation rollback and capacity
+
+### 7. Batch wait invalidation after lossy eviction
+
+Configure Batch size 4 with `max_wait_ms=50`. A has timestamp 10 and B's bound is 11, so one aligned partial round arms a timer. Before expiry, A's `drop_oldest/latest` eviction removes timestamp 10 and leaves [20,30], while B remains at bound 11. Readiness now has zero aligned rounds. The old timer must be cleared and its generation invalidated. When B later advances enough to form one aligned round, the new partial batch gets a fresh full timeout; it must not flush immediately from a stale expired flag.
+
+Also verify that `drop_newest` does not reset a deadline when it rejects an arrival without changing the queued prefix, and that `batch_readiness::NotReady` always clears an obsolete armed/expired wait.
 
 Race two producer flush reservations against one bounded `block` queue, then force one flush to roll back. The invariant is `queued + reserved <= capacity` at every observable reservation point; rollback releases exactly its own reservation and publishes the capacity generation so a waiter can retry. Lossy policies never evict reservations or producer staging.
 
@@ -360,43 +369,35 @@ The design is sufficiently specified to begin implementation once the ADR is acc
 ### Core configuration and preflight
 
 - `lmflow/core/src/config.rs`
-  - Add a snake-case `OverflowPolicy` enum with `Block` as the default.
-  - Add node-default `input_queues.overflow` and optional per-port `overflow`; keep `packets` inheritance independent.
-  - Resolve an immutable effective `{ capacity, overflow }` for each ordinary forward input.
-  - Reject lossy policy with effective unbounded capacity, unknown port names, every explicit generic per-port entry on back-edge/sticky ports, and non-default queue settings on inline `block` stages.
-  - Remove `fixed_size` from accepted `input_policy.type` values. Keep `input_policy.capacity` only for Batch.
-  - Preserve the single-forward-input Batch hard build rejection and multi-forward-input diagnostic warning.
-- `docs/lmflow-config.schema.json`
-  - Remove `fixed_size` from the input-policy enum and its node `oneOf` branch.
-  - Add `overflow` enum/default surface to `inputQueues` and per-port limits, including nullable/inherited per-port fields.
-  - Keep `blockInputQueues` constrained to unbounded capacity, no per-port entries, and `overflow: block`.
-  - Update schema/config parity tests and add enum/inheritance/invalid-combination schema cases.
+  - Add a snake-case `OverflowPolicy` enum with `Block` default; add node-default and optional per-port overflow fields.
+  - Resolve and validate final effective `{ packets, overflow }` per ordinary forward port.
+  - Reject lossy+unbounded, `latest` capacity other than 1, bounded `block` on direct graph-input edges, non-default queue settings on nodes with no ordinary forward inputs, unknown ports, any special-input per-port entry, non-default queue settings on inline block stages, and non-default queue settings on subgraph instances.
+  - Remove `fixed_size` from accepted `input_policy.type`; retain `input_policy.capacity` for Batch only.
+  - Preserve single-input Batch hard error and multi-input diagnostic warning; update both messages to refer to effective queue capacity, not only lossless queues.
+- `lmflow/core/src/expand.rs`: reject non-default `input_queues` on subgraph instance nodes, including non-default overflow.
+- `docs/lmflow-config.schema.json`: remove `fixed_size`; add overflow to node/per-port schema; enforce `latest` capacity 1 and block-stage constraints including overflow `block`; schema must not permit overflow-only non-default settings where they are invalid.
+- `lmflow/core/src/graph/build.rs`: resolve graph-input edges before validating effective block capacities; reject bounded `block` for ports directly fed by graph input.
+- `lmflow/core/src/graph/admission.rs` / `scheduler.rs`: preserve current `send/try_send` ingress admission; no new per-port block waiting. Tests verify global watermark behavior and lossy dispatch at graph ingress.
 
 ### Runtime and scheduler
 
-- `lmflow/core/src/graph/node.rs`
-  - Store the resolved overflow policy on each ordinary forward `InputPort`; keep back-edge/sticky paths special.
-  - Replace the single `lossy_cap` behavior with explicit `block`, `drop_oldest`, `drop_newest`, and `latest` enqueue handling.
-  - Return both evicted queued packets and rejected incoming packets for deferred disposal. Update byte/global accounting only for packets that actually entered or left the queue.
-- `lmflow/core/src/graph/backpressure.rs`
-  - Make reservation admission consult the destination port's effective policy. Reserve only `block` ports; lossy ports bypass reservations and the `count > capacity` hard error.
-  - Preserve producer-flush-wide reservation rollback and the existing worker-yield/wakeup path.
-  - Add internal per-port counters for each lossy cause; reset them with the existing input queue statistics. Do not add these fields to `LMFlowInputQueueStats`.
-- `lmflow/core/src/graph/scheduler.rs`
-  - Select destructive queue behavior per destination port, serialize it with claim using `consumer sched -> queue`, and preserve fan-out order.
-  - Advance bounds only for enqueue paths accepted under the queue lock, including accepted dispatches where all arrivals were dropped; do not advance on cancellation/error rejection.
-  - Preserve the edge-level aggregate `dropped_count` and rate-limited diagnostics; report node/port/policy/cause.
-- `lmflow/core/src/graph.rs`, FFI diagnostics, Python and Web bindings
-  - Keep the existing public edge aggregate and all C ABI structs/functions unchanged. Per-port cause counters remain internal unless a later ABI ADR explicitly changes this constraint.
+- `lmflow/core/src/graph/node.rs`: store effective policy per ordinary input; implement block/drop_oldest/drop_newest/latest. Return evicted and rejected payloads for deferred disposal. Update bytes/global accounting only for actual queue insertions/removals.
+- `lmflow/core/src/graph/backpressure.rs`: reserve only block ports; preserve producer-flush-wide rollback. Add internal per-port/per-cause counters and reset them with input queue stats.
+- `lmflow/core/src/graph/scheduler.rs`: dispatch by effective per-port policy; preserve lock ordering and bound advancement. Rate-limit logs per (consumer, port, cause), include edge aggregate. Invalidate Batch wait on destructive prefix eviction; clear stale wait when readiness is NotReady. Release all deferred payloads before `schedule_consumers(edge)`.
+- `lmflow/core/src/graph/lifecycle.rs`: ensure `Graph::reset()` resets per-port/per-cause drop and rate-limit counters.
+- `lmflow/core/src/graph/dot/snapshot.rs`: populate input-port `DotPressureCounters.dropped` from per-port totals.
+- `lmflow/core/src/graph.rs`, `lmflow/core/src/ffi/graph/diagnostics.rs`, Python/Web bindings: keep C ABI layout/functions unchanged; document lossy `packet_capacity` reporting finite capacity while reservation/block fields remain zero.
+- `lmflow/cli/src/{main,ui}.rs`, `lmflow/cli/src/ui_index.html`: verify queue-watermark rendering with the new lossy packet capacity.
 
 ### Tests and compatibility surfaces
 
-- Configuration: `lmflow/core/tests/config_preflight.rs`, `lmflow/core/src/config.rs` schema tests, and `lmflow/core/tests/internal_backpressure.rs`.
-- Queue behavior: unit tests around `InputPort::enqueue_impl` plus integration coverage for all four policies, oversized batches, per-port inheritance, mixed fan-out, Batch, `sync`, `immediate`, and `sync_set`. Explicitly prove that a `drop_newest` rejected payload destructor can re-enter graph APIs without deadlocking.
-- Concurrency/lifecycle: extend `lmflow/core/tests/payload_destructor_reentry.rs` for rejected `drop_newest` payloads; extend cancellation, close, reservation rollback, pop-at-claim and soak/stress coverage.
-- Update current configuration examples and docs that teach `fixed_size`: RTSP, voice assistant, Python real-time pipeline, Android CameraX, iOS AVFoundation, HarmonyOS CameraX, RTSP plugin examples, C/C++ guide, Core README, English/Chinese README, design doc, header comments, Python `dropped_count` docstring, and agent skill references.
-- Preserve historical release records and benchmark reports as historical evidence; do not rewrite old changelog/qualification claims merely to erase the old name.
-- LMFlow Studio uses the real Core parser through `studio-wasm`, but pins Core by Git revision in `lmflow-ai/studio/crates/studio-wasm/Cargo.toml`. Studio currently pins Core revision `4e6522b2cd4a216949a69ca52e2a0b028cc77054`. After Core merges, bump that exact Git dependency revision to the merged Core commit, rebuild WASM, and run Studio validation/build tests. The YAML playground has no separate queue-policy schema to maintain; Core `GraphConfig::from_yaml` remains the source of truth.
+- Configuration: `lmflow/core/tests/config_preflight.rs`, schema parity tests, and graph-input admission tests. Cover the full effective-value truth table, no-forward-input nodes, inline block stages, subgraph instances, special inputs, and graph-input direct bounded-`block` rejection.
+- Queue behavior: unit tests around `InputPort::enqueue_impl`; integration tests for all four policies with `sync`, `immediate`, `sync_set`, and valid Batch combinations; mixed fan-out; timestamps/bounds; reservations; close/cancellation.
+- Ownership/concurrency: extend `lmflow/core/tests/payload_destructor_reentry.rs` for rejected `drop_newest`; assert rejected packets are not cloned for non-final recipients, destructed outside both locks, and disposed before downstream scheduling.
+- Batch: add the stale `batch_wait` eviction timeline above; cover fresh deadline, NotReady cleanup, and drop_newest prefix-preserving behavior.
+- Observability: test per-key warning throttling, edge aggregate, DOT port drops, Graph::reset counter reset, and C ABI packet_capacity semantics.
+- Migrate current `fixed_size` config docs/examples: RTSP, voice assistant, Python real-time pipeline, Android/iOS/HarmonyOS CameraX, RTSP plugin examples, C/C++ guide, Core README, English/Chinese README, header comments, Python dropped-count docs, and agent skill references. Preserve historical changelog/qualification evidence.
+- Studio uses Core's real parser through `studio-wasm`; after Core merges, bump `lmflow-ai/studio/crates/studio-wasm/Cargo.toml` from Core revision `4e6522b2cd4a216949a69ca52e2a0b028cc77054`, rebuild WASM, and run Studio validation/build tests. The YAML playground has no separate queue-policy schema.
 
 ### Non-goals and release boundary
 
