@@ -250,6 +250,12 @@ Rejected. A global graph-input budget is not a per-port real-time freshness poli
 
 Rejected. A worker blocked on a downstream queue can participate in a diamond-DAG wait cycle and consume executor capacity needed to make progress. The existing cooperative staging mechanism is the required implementation.
 
+### E. Enforce bounded `block` on direct graph-input edges inside `send/try_send`
+
+Rejected for this ADR. It would introduce a second admission protocol into host ingress, with blocking `send`, `WouldBlock` behavior for `try_send`, fan-out reservation/commit rules, and new lifecycle questions around input close, cancellation, reset admission leases, and `wait_done`. It also needs careful proof that a blocked ingress send cannot participate in a host/executor wait cycle. The smaller, explicit contract is to reject this unsupported configuration at GraphPlan preflight and retain `max_queued_packets` as the graph-ingress bound.
+
+This is not a claim that option A is impossible; it is a separate design change requiring its own ADR and API/lifecycle review.
+
 ## Consequences
 
 ### Positive
@@ -375,7 +381,7 @@ The design is sufficiently specified to begin implementation once the ADR is acc
   - Remove `fixed_size` from accepted `input_policy.type`; retain `input_policy.capacity` for Batch only.
   - Preserve single-input Batch hard error and multi-input diagnostic warning; update both messages to refer to effective queue capacity, not only lossless queues.
 - `lmflow/core/src/expand.rs`: reject non-default `input_queues` on subgraph instance nodes, including non-default overflow.
-- `docs/lmflow-config.schema.json`: remove `fixed_size`; add overflow to node/per-port schema; enforce `latest` capacity 1 and block-stage constraints including overflow `block`; schema must not permit overflow-only non-default settings where they are invalid.
+- `docs/lmflow-config.schema.json`: remove `fixed_size`; add overflow to node/per-port schema; enforce `latest` capacity 1 where locally expressible; constrain `blockInputQueues` to `packets: 0`, no per-port entries, and `overflow: block`. Rust GraphPlan preflight is authoritative for inherited effective pairs, zero-forward-input nodes, and graph-input edge topology.
 - `lmflow/core/src/graph/build.rs`: resolve graph-input edges before validating effective block capacities; reject bounded `block` for ports directly fed by graph input.
 - `lmflow/core/src/graph/admission.rs` / `scheduler.rs`: preserve current `send/try_send` ingress admission; no new per-port block waiting. Tests verify global watermark behavior and lossy dispatch at graph ingress.
 
