@@ -279,7 +279,7 @@ Rejected. A worker blocked on a downstream queue can participate in a diamond-DA
 6. Run the full Rust, C/C++, Python, Studio, and release compatibility suites.
 7. Update the canonical ADR index/design record and mark ADR #19 superseded only when this proposal is accepted.
 
-## Proposed resolutions grounded in the current Scheduler
+## Scheduler-grounded implementation contract
 
 The current implementation provides concrete compatibility constraints for the open questions above. The following resolutions are recommended for reviewer confirmation; they are proposals until this ADR is accepted.
 
@@ -402,7 +402,7 @@ Use a barrier-controlled test to race `try_claim` against `drop_oldest` and `lat
 
 Race two producer flush reservations against one bounded `block` queue, then force one flush to roll back. The invariant is `queued + reserved <= capacity` at every observable reservation point; rollback releases exactly its own reservation and publishes the capacity generation so a waiter can retry. Lossy policies never evict reservations or producer staging.
 
-## Additional proposed resolutions
+## Additional resolved configuration decisions
 
 ### `latest` capacity semantics
 
@@ -416,9 +416,62 @@ Preserve the existing preflight behavior for the new overflow policies: for a si
 
 Adopt independent inheritance for `packets` and `overflow`: an omitted per-port field inherits only that field from the node default; an explicit per-port `packets: 0` means unbounded even when the node default is bounded. Resolve the effective pair once during graph preflight and keep it immutable for the run.
 
+## Implementation readiness map
+
+The design is sufficiently specified to begin implementation once the ADR is accepted. The following file-level map is the execution contract; implementation must not broaden the ABI or alter unrelated scheduler behavior.
+
+### Core configuration and preflight
+
+- `lmflow/core/src/config.rs`
+  - Add a snake-case `OverflowPolicy` enum with `Block` as the default.
+  - Add node-default `input_queues.overflow` and optional per-port `overflow`; keep `packets` inheritance independent.
+  - Resolve an immutable effective `{ capacity, overflow }` for each ordinary forward input.
+  - Reject lossy policy with effective unbounded capacity, unknown port names, every explicit generic per-port entry on back-edge/sticky ports, and non-default queue settings on inline `block` stages.
+  - Remove `fixed_size` from accepted `input_policy.type` values. Keep `input_policy.capacity` only for Batch.
+  - Preserve the single-forward-input Batch hard build rejection and multi-forward-input diagnostic warning.
+- `docs/lmflow-config.schema.json`
+  - Remove `fixed_size` from the input-policy enum and its node `oneOf` branch.
+  - Add `overflow` enum/default surface to `inputQueues` and per-port limits, including nullable/inherited per-port fields.
+  - Keep `blockInputQueues` constrained to unbounded capacity, no per-port entries, and `overflow: block`.
+  - Update schema/config parity tests and add enum/inheritance/invalid-combination schema cases.
+
+### Runtime and scheduler
+
+- `lmflow/core/src/graph/node.rs`
+  - Store the resolved overflow policy on each ordinary forward `InputPort`; keep back-edge/sticky paths special.
+  - Replace the single `lossy_cap` behavior with explicit `block`, `drop_oldest`, `drop_newest`, and `latest` enqueue handling.
+  - Return both evicted queued packets and rejected incoming packets for deferred disposal. Update byte/global accounting only for packets that actually entered or left the queue.
+- `lmflow/core/src/graph/backpressure.rs`
+  - Make reservation admission consult the destination port's effective policy. Reserve only `block` ports; lossy ports bypass reservations and the `count > capacity` hard error.
+  - Preserve producer-flush-wide reservation rollback and the existing worker-yield/wakeup path.
+  - Add internal per-port counters for each lossy cause; reset them with the existing input queue statistics. Do not add these fields to `LMFlowInputQueueStats`.
+- `lmflow/core/src/graph/scheduler.rs`
+  - Select destructive queue behavior per destination port, serialize it with claim using `consumer sched -> queue`, and preserve fan-out order.
+  - Advance bounds only for enqueue paths accepted under the queue lock, including accepted dispatches where all arrivals were dropped; do not advance on cancellation/error rejection.
+  - Preserve the edge-level aggregate `dropped_count` and rate-limited diagnostics; report node/port/policy/cause.
+- `lmflow/core/src/graph.rs`, FFI diagnostics, Python and Web bindings
+  - Keep the existing public edge aggregate and all C ABI structs/functions unchanged. Per-port cause counters remain internal unless a later ABI ADR explicitly changes this constraint.
+
+### Tests and compatibility surfaces
+
+- Configuration: `lmflow/core/tests/config_preflight.rs`, `lmflow/core/src/config.rs` schema tests, and `lmflow/core/tests/internal_backpressure.rs`.
+- Queue behavior: unit tests around `InputPort::enqueue_impl` plus integration coverage for all four policies, oversized batches, per-port inheritance, mixed fan-out, Batch, `sync`, `immediate`, and `sync_set`.
+- Concurrency/lifecycle: extend `lmflow/core/tests/payload_destructor_reentry.rs` for rejected `drop_newest` payloads; extend cancellation, close, reservation rollback, pop-at-claim and soak/stress coverage.
+- Update current configuration examples and docs that teach `fixed_size`: RTSP, voice assistant, Python real-time pipeline, Android CameraX, iOS AVFoundation, HarmonyOS CameraX, RTSP plugin examples, C/C++ guide, Core README, English/Chinese README, design doc, header comments, Python `dropped_count` docstring, and agent skill references.
+- Preserve historical release records and benchmark reports as historical evidence; do not rewrite old changelog/qualification claims merely to erase the old name.
+- LMFlow Studio uses the real Core parser through `studio-wasm`, but pins Core by Git revision in `lmflow-ai/studio/crates/studio-wasm/Cargo.toml`. After Core merges, bump that pin, rebuild WASM, and run Studio validation/build tests. The YAML playground has no separate queue-policy schema to maintain; Core `GraphConfig::from_yaml` remains the source of truth.
+
+### Non-goals and release boundary
+
+- No C ABI or Plugin ABI change; Core ABI v6 and Plugin ABI v3 remain unchanged.
+- No legacy `fixed_size` parser, migration, fallback, or deprecation window.
+- No partial fan-out commit across a blocked `block` destination.
+- No byte-based queue capacity, global-watermark redesign, or change to back-edge/sticky semantics.
+- Do not mark ADR #19 superseded or close Issue #670 until the ADR is accepted and implementation is merged.
+
 ## Maintainer sign-off
 
-The following choices are now specified as the implementation contract and are not open engineering questions:
+The following choices are specified as the implementation contract and are not open engineering questions:
 
 - `latest` clears the entire queue only when an arrival finds it full; subsequent arrivals may refill the configured capacity.
 - The existing single-forward-input Batch hard preflight rejection and multi-forward-input diagnostic warning remain unchanged for every overflow policy.
