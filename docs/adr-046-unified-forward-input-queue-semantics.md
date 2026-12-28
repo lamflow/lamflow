@@ -260,11 +260,58 @@ Rejected. A worker blocked on a downstream queue can participate in a diamond-DA
 6. Run the full Rust, C/C++, Python, Studio, and release compatibility suites.
 7. Update the canonical ADR index/design record and mark ADR #19 superseded only when this proposal is accepted.
 
+## Open decisions blocking acceptance
+
+The rules above are proposals, not accepted runtime contracts. The following four areas must be resolved against the current implementation and historical invariants before this ADR can be accepted or Scheduler implementation begins.
+
+### 1. Multi-packet enqueue and dispatch atomicity
+
+The current cooperative `block` path reserves a producer flush across its affected consumers before publishing it. The lossy path currently evicts and appends during dispatch. Unifying the configuration must not accidentally impose one path's atomicity model on the other.
+
+Review must decide and specify:
+
+- Whether lossy dispatch accepts/drops packets independently in arrival order, or treats the producer flush as an atomic unit.
+- What happens when the producer flush is larger than the configured capacity.
+- Whether per-port outcomes may differ for the same fan-out dispatch.
+- How rejected/evicted payload ownership and destruction remain outside scheduler and queue locks.
+
+### 2. Timestamp-bound advancement after drops
+
+The current dispatch path advances an input port's timestamp bound from the last timestamp in the dispatched packet batch after a successful enqueue operation. The unified lossy paths must preserve the watermark contract even when some or all packets are dropped.
+
+Review must decide and test:
+
+- Whether the bound always advances to the last dispatched timestamp, regardless of which packets were retained.
+- How empty batches, rejected arrivals, closed ports, and cancellation affect bound advancement.
+- How a dropped timestamp range is represented to downstream readiness/alignment.
+- How bound advancement interacts with stream close and the terminal timestamp.
+
+### 3. `sync` alignment with mixed per-port overflow policies
+
+Per-port overrides allow different ports of the same node to use different overflow policies. This creates timestamp gaps that may be asymmetric across ports.
+
+Review must define:
+
+- How `sync` selects a matching timestamp when one port has dropped packets and another has retained them.
+- Whether and when stale unmatched packets are discarded as the opposite port's bound advances.
+- How the same rules apply to each `sync_set` group and to each aligned tuple in `batch`.
+- A strict invariant that packets from different logical timestamps are never paired merely because they occupy the same queue position.
+
+### 4. Capacity accounting across reservations and pop-at-claim
+
+The lossless path accounts for both queued packets and producer reservations; ADR #30 removes packets from queued backlog at claim time. The unified model must state exactly what capacity measures for each overflow policy.
+
+Review must define:
+
+- Whether the configured capacity covers queued packets only, or queued plus reserved/staged packets.
+- Whether lossy eviction can target only queued packets, never producer-staged, reserved, or already-claimed packets.
+- How concurrent dispatch, reservation rollback, dequeue, and claim serialize without exceeding capacity or evicting a claimed packet.
+- Whether a claimed packet immediately frees a queue slot for a later arrival, preserving the existing pop-at-claim contract.
+
 ## Review questions
 
-The following points need explicit reviewer confirmation before this ADR can be accepted:
+The following choices also require explicit confirmation before acceptance:
 
-1. Is packet-by-packet partial acceptance the desired contract for lossy multi-packet dispatch, or should a lossy dispatch be atomic?
-2. Should `latest` retain exactly one packet after overflow regardless of configured capacity, as proposed, or should configuration validation require `packets: 1`?
-3. Should the current single-driving-input `batch` capacity preflight rejection remain unconditional for lossy policies, or should timeout-enabled partial batching permit a smaller queue?
-4. Is field-level inheritance (`packets` and `overflow` independently inherited) the preferred configuration rule?
+1. Should `latest` retain exactly one packet after overflow regardless of configured capacity, as proposed, or should validation require `packets: 1`?
+2. Should the current Batch capacity behavior remain unchanged for lossy policies: reject a single-driving-input queue smaller than batch size, while retaining the existing multi-input warning?
+3. Is field-level inheritance (`packets` and `overflow` independently inherited) the preferred configuration rule?
