@@ -72,7 +72,7 @@ Supported overflow values:
 Configuration rules:
 
 - `packets: 0` means unbounded, preserving the existing `input_queues` meaning.
-- The default overflow is `block`; when capacity is unbounded, the overflow choice has no effect.
+- The default overflow is `block`. An unbounded effective capacity is valid only with `block`; lossy overflow on an unbounded queue is rejected during preflight.
 - A per-port `packets` or `overflow` field independently overrides the corresponding node default.
 - Omitted per-port fields inherit the node default; an explicit per-port `packets: 0` overrides a bounded node default to unbounded.
 - The effective configuration is resolved once during graph preflight and is immutable for the run.
@@ -283,7 +283,7 @@ Rejected. A worker blocked on a downstream queue can participate in a diamond-DA
 
 ## Scheduler-grounded implementation contract
 
-The current implementation provides concrete compatibility constraints for the open questions above. The following resolutions are recommended for reviewer confirmation; they are proposals until this ADR is accepted.
+The current implementation provides concrete compatibility constraints for the resolved design decisions above. The following sections record the Scheduler-grounded rationale and executable invariants for those decisions; they do not reopen the decisions.
 
 ### A. Lossy dispatch is per-port and packet-ordered, not globally atomic
 
