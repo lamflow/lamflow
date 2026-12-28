@@ -84,7 +84,7 @@ Overflow is applied in packet arrival order at the consumer input port.
 
 - `drop_oldest`: for each arriving packet, evict the oldest queued packet until one slot is available, then enqueue the arrival. If a single dispatch contains more packets than capacity, the queue retains the newest `capacity` packets from that dispatch.
 - `drop_newest`: enqueue arrivals while capacity remains; reject each subsequent arrival that does not fit. A multi-packet dispatch is processed in order and may be partially accepted. It is not an all-or-nothing transaction.
-- `latest`: on overflow, clear the existing queued backlog and retain the newest arriving packet. If one dispatch contains multiple packets and causes overflow, only its final arrival remains. The configured capacity may be greater than one, but `latest` deliberately retains at most one packet after an overflow event.
+- `latest`: when an arriving packet finds the queue full, clear the entire queued backlog and enqueue that arriving packet. Later packets in the same producer flush are processed normally and may refill the queue until the next overflow. Capacity may be greater than one; see the adversarial sequence below.
 - `block`: preserve the existing all-or-nothing reservation of a producer flush across its affected consumers. If capacity cannot be reserved, retain staging and resume cooperatively when capacity is released.
 
 For lossy policies, packets already removed from the queue by Scheduler claim are no longer queued backlog and are never eligible for eviction. The Scheduler must not attempt to retract packets already claimed by an invocation.
