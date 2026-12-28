@@ -278,9 +278,9 @@ The current implementation provides concrete compatibility constraints for the o
 
 ### A. Lossy dispatch is per-port and packet-ordered, not globally atomic
 
-For each consumer input port, process the producer batch in its original arrival order. Apply that port's configured overflow rule to each packet before considering the next packet. A fan-out dispatch may therefore have different outcomes at different consumers; there is no graph-wide atomic commit across consumers.
+For each consumer input port, process the producer batch in its original arrival order. Apply that port's configured overflow rule to each packet before considering the next packet. Once the producer flush passes reservation preflight for every `block` destination, lossy destinations may have different outcomes at different consumers. A blocked `block` destination still defers the entire producer flush, including delivery to lossy destinations; partial fan-out commit is out of scope.
 
-This preserves the current `fixed_size` behavior, where each packet is appended in order and the oldest queued packet is evicted whenever capacity is reached. For a batch larger than capacity, `drop_oldest` retains the final `capacity` packets, while `drop_newest` retains the earliest packets that fit. `latest` clears the queued backlog on overflow and retains only the most recently arriving packet. `block` remains distinct: its existing producer flush reservation is all-or-nothing across affected consumers.
+This preserves the current `fixed_size` behavior, where each packet is appended in order and the oldest queued packet is evicted whenever capacity is reached. For a batch larger than capacity, `drop_oldest` retains the final `capacity` packets, while `drop_newest` retains the earliest packets that fit. `latest` clears the queue whenever an arrival finds it full, then processes subsequent arrivals normally; those later packets may refill the queue. `block` remains distinct: its existing producer flush reservation is all-or-nothing across affected consumers.
 
 The implementation must continue to move evicted/rejected payload destruction outside scheduler and queue locks.
 
