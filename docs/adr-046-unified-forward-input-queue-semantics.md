@@ -77,6 +77,10 @@ Configuration rules:
 - Omitted per-port fields inherit the node default; an explicit per-port `packets: 0` overrides a bounded node default to unbounded.
 - The effective configuration is resolved once during graph preflight and is immutable for the run.
 - Lossy overflow requires an observable bounded queue at the affected port; invalid combinations must fail preflight with the node and port named.
+- If an effective port capacity is unbounded (`packets: 0`) and its effective overflow is lossy, preflight rejects the configuration. A lossy policy without a finite queue bound has no meaningful overflow event and must not silently behave as unbounded buffering.
+- The effective pair is resolved for every ordinary forward input port after port declarations, back-edges, and sticky inputs are known. Any explicit per-port queue entry targeting a back-edge or sticky input is rejected, regardless of whether it changes the inherited value.
+- `input_policy.capacity` remains the Batch tuple count; it is not renamed as part of this change. The removed `fixed_size` policy no longer consumes that field.
+- Inline `block` stages are not independent runtime queue boundaries. Preserve their existing restricted configuration: no per-port queue entries or finite queue capacity, and overflow must remain `block`.
 
 ### 3. Deterministic overflow semantics
 
@@ -166,7 +170,7 @@ For the unified configuration, any explicit per-port entry targeting a back-edge
 
 All lossy behavior must remain visible and attributable:
 
-- Maintain internal drop counters per consumer input port and overflow cause: `drop_oldest`, `drop_newest`, and `latest`. Do not collapse the three causes back into the current generic `FixedSize` cause.
+- Maintain internal drop counters per consumer input port and overflow cause: `drop_oldest`, `drop_newest`, and `latest`. Do not collapse the three causes back into the current generic `FixedSize` cause. Counters live with the per-input queue statistics and reset with the graph; they must be updated exactly once for each discarded packet.
 - Preserve the existing edge-level aggregate dropped count exposed by current APIs; for fan-out, it continues to aggregate drop events across consumer recipients. The per-port/per-cause counters are additional runtime diagnostics, not a redefinition of that aggregate.
 - Rate-limited logs/diagnostics identify the consumer node, input port, configured capacity, overflow policy, per-port cause increment, and aggregate edge count.
 - Cooperative `block` events are backpressure, not drops, and must not increment drop counters. Feedback-register and sticky overwrite/retirement accounting retain their current distinct semantics.
@@ -285,7 +289,7 @@ For each consumer input port, process the producer batch in its original arrival
 
 This preserves the current `fixed_size` behavior, where each packet is appended in order and the oldest queued packet is evicted whenever capacity is reached. For a batch larger than capacity, `drop_oldest` retains the final `capacity` packets, while `drop_newest` retains the earliest packets that fit. `latest` clears the queue whenever an arrival finds it full, then processes subsequent arrivals normally; those later packets may refill the queue. `block` remains distinct: its existing producer flush reservation is all-or-nothing across affected consumers.
 
-The implementation must continue to move evicted/rejected payload destruction outside scheduler and queue locks.
+The implementation must continue to move evicted/rejected payload destruction outside scheduler and queue locks. For `drop_newest`, the rejected incoming packet itself must be retained in the deferred-disposal collection until after lock release; merely counting the drop and letting the local packet value fall out of scope while the queue lock is held is not sufficient.
 
 ### B. Advance the input bound for the full dispatched timestamp range
 
@@ -307,53 +311,37 @@ For `block`, preserve the current stronger accounting: `queued + reserved + inco
 
 This policy-dependent accounting must be explicit in configuration documentation and diagnostics rather than presented as one ambiguous queue-depth number.
 
-## Open decisions blocking acceptance
+## Resolved design decisions
 
-The rules above are proposals, not accepted runtime contracts. The following four areas must be resolved against the current implementation and historical invariants before this ADR can be accepted or Scheduler implementation begins.
+The four Scheduler-level questions below have been resolved into the proposed implementation contract. They are no longer open implementation questions; the conformance tests in the next section are the acceptance evidence.
 
 ### 1. Multi-packet enqueue and dispatch atomicity
 
-The current cooperative `block` path reserves a producer flush across its affected consumers before publishing it. The lossy path currently evicts and appends during dispatch. Unifying the configuration must not accidentally impose one path's atomicity model on the other.
+Lossy policies are applied independently to each arriving packet in original order at each consumer input port. A producer flush is not atomic with respect to lossy acceptance: a port may accept a prefix, evict older queued packets, clear its backlog, or reject a suffix according to its own policy.
 
-Review must decide and specify:
+The producer flush admission boundary remains atomic for every `block` destination. If any required `block` reservation fails, no consumer in that flush (including lossy consumers in a mixed fan-out) receives the flush. Once all required `block` reservations succeed, each lossy consumer applies its own packet-ordered policy. Partial fan-out delivery across a blocked `block` destination is explicitly out of scope.
 
-- Whether lossy dispatch accepts/drops packets independently in arrival order, or treats the producer flush as an atomic unit.
-- What happens when the producer flush is larger than the configured capacity.
-- Whether per-port outcomes may differ for the same fan-out dispatch.
-- How rejected/evicted payload ownership and destruction remain outside scheduler and queue locks.
+Any packet evicted from a queue or rejected by `drop_newest` must be moved into a deferred-disposal collection. Its destructor must run only after both the consumer scheduler lock and input queue lock are released. This applies to cloned packets and packets transferred from producer staging; a rejected owned packet must not be implicitly dropped inside the queue critical section.
 
 ### 2. Timestamp-bound advancement after drops
 
-The current dispatch path advances an input port's timestamp bound from the last timestamp in the dispatched packet batch after a successful enqueue operation. The unified lossy paths must preserve the watermark contract even when some or all packets are dropped.
+For a non-cancelled, non-error dispatch accepted by the consumer enqueue path, advance that input port's bound to `last_dispatched_timestamp.next_allowed_in_stream()`, regardless of whether the overflow policy retained every packet, some packets, or none. The bound describes what timestamp may arrive in the future; it does not assert that every earlier packet remains queued.
 
-Review must decide and test:
+If enqueue is rejected because cancellation or graph error is observed under the queue lock, do not advance the consumer input bound and do not count an overflow drop. Preserve special-register close/retirement semantics and stream-close transition to `done()`. Empty dispatches do not advance a bound.
 
-- Whether the bound always advances to the last dispatched timestamp, regardless of which packets were retained.
-- How empty batches, rejected arrivals, closed ports, and cancellation affect bound advancement.
-- How a dropped timestamp range is represented to downstream readiness/alignment.
-- How bound advancement interacts with stream close and the terminal timestamp.
+### 3. Timestamp alignment under mixed per-port policies
 
-### 3. `sync` alignment with mixed per-port overflow policies
+Preserve exact timestamp alignment. `sync` selects the minimum queued timestamp and uses empty-port bounds to prove that no earlier packet can still arrive; claim uses `pop_if_timestamp(ts)`. A later packet is never substituted for a missing timestamp. `sync_set` applies the same rule independently to each group. `batch` repeatedly applies the same alignment rule to build aligned tuples; per-port item counts may differ.
 
-Per-port overrides allow different ports of the same node to use different overflow policies. This creates timestamp gaps that may be asymmetric across ports.
+A dropped timestamp is an absent packet, not a tombstone and not permission to positionally zip queues. Existing bound advancement is the proof that an absent earlier timestamp cannot arrive later. No new stale-packet pruning algorithm is introduced by this ADR; the current readiness/claim rules remain authoritative and must be covered by regression tests.
 
-Review must define:
+### 4. Capacity accounting, reservations, and pop-at-claim
 
-- How `sync` selects a matching timestamp when one port has dropped packets and another has retained them.
-- Whether and when stale unmatched packets are discarded as the opposite port's bound advances.
-- How the same rules apply to each `sync_set` group and to each aligned tuple in `batch`.
-- A strict invariant that packets from different logical timestamps are never paired merely because they occupy the same queue position.
+For lossy policies, capacity bounds packets currently queued at the input port. Only queued packets are eligible for eviction. Producer staging, reserved slots, and packets already removed by Scheduler claim are not lossy queue backlog and cannot be evicted.
 
-### 4. Capacity accounting across reservations and pop-at-claim
+For `block`, preserve the current stronger accounting: `queued + reserved + incoming <= capacity` before the producer flush is committed. Reservation rollback releases exactly its own slots and publishes the capacity generation. Lossy policies never reserve, consume, evict, or invalidate another producer's reservations.
 
-The lossless path accounts for both queued packets and producer reservations; ADR #30 removes packets from queued backlog at claim time. The unified model must state exactly what capacity measures for each overflow policy.
-
-Review must define:
-
-- Whether the configured capacity covers queued packets only, or queued plus reserved/staged packets.
-- Whether lossy eviction can target only queued packets, never producer-staged, reserved, or already-claimed packets.
-- How concurrent dispatch, reservation rollback, dequeue, and claim serialize without exceeding capacity or evicting a claimed packet.
-- Whether a claimed packet immediately frees a queue slot for a later arrival, preserving the existing pop-at-claim contract.
+A successful claim immediately frees a queue slot under the existing pop-at-claim contract. Queue capacity is not a bound on the number of packets already claimed into active invocations, nor on producer-side staging. The graph-wide `max_queued_packets` remains a separate global guard.
 
 ## Adversarial scenario matrix (proposed conformance tests)
 
@@ -428,10 +416,14 @@ Preserve the existing preflight behavior for the new overflow policies: for a si
 
 Adopt independent inheritance for `packets` and `overflow`: an omitted per-port field inherits only that field from the node default; an explicit per-port `packets: 0` means unbounded even when the node default is bounded. Resolve the effective pair once during graph preflight and keep it immutable for the run.
 
-## Review questions
+## Maintainer sign-off
 
-The following choices also require explicit confirmation before acceptance:
+The following choices are now specified as the implementation contract and are not open engineering questions:
 
-1. Confirm the proposed `latest` semantics: clear the entire queue only when the incoming packet finds it full, then allow subsequent arrivals to refill capacity.
-2. Confirm that the existing single-input Batch preflight error and multi-input diagnostic warning remain unchanged for all overflow policies.
-3. Confirm independent field-level inheritance for `packets` and `overflow`.
+- `latest` clears the entire queue only when an arrival finds it full; subsequent arrivals may refill the configured capacity.
+- The existing single-forward-input Batch hard preflight rejection and multi-forward-input diagnostic warning remain unchanged for every overflow policy.
+- `packets` and `overflow` inherit independently from node defaults to per-port overrides.
+- A lossy effective policy requires a finite effective packet capacity.
+- `block` reservation admission remains producer-flush-wide; lossy fan-out is independently applied only after that admission succeeds.
+
+Maintainer review may still request changes before ADR acceptance. No implementation should begin from an older copy of this document; this ADR and its conformance matrix are the source of truth.
