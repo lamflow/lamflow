@@ -106,6 +106,18 @@ The capacity is a forward-input queue admission limit, not a promise that every 
 
 For lossy policies, destructive eviction and enqueue happen at dispatch. Reservation behavior must not accidentally turn a lossy policy into a blocking one.
 
+#### Reservation preflight and mixed-policy fan-out
+
+The current `reserve_internal_capacity` path is node-policy based: it skips reservations for an entire `fixed_size` node, while ordinary `input_queues` ports reserve capacity before dispatch. The unified model must replace that node-wide branch with a per-consumer-port decision based on the resolved effective overflow policy:
+
+- `block` ports participate in the existing all-or-nothing reservation preflight. The existing `count > capacity` rejection applies only to these ports.
+- Lossy ports do not reserve slots and must not cause producer blocking. Their per-packet acceptance/eviction/rejection occurs in dispatch.
+- A failed reservation for any `block` destination defers the producer flush before dispatch. In a mixed fan-out, this also delays delivery to lossy destinations; once all `block` reservations succeed, each lossy destination is processed independently in dispatch order.
+- This is deliberate preservation of the existing producer-flush commit boundary, not a claim that lossy destinations can make progress independently of a blocked lossless destination. Supporting partial fan-out commit (delivering to lossy destinations while retaining the same flush for blocked `block` destinations) would require per-recipient staging/commit state and is out of scope for this ADR unless separately designed.
+- A fan-out containing only lossy destinations has no reservation gate; each consumer may retain or drop a different subset according to its own policy.
+- Tests must cover mixed fan-out with one full `block` destination and one lossy destination, proving the lossy destination receives nothing before the block reservation commits, then receives exactly one dispatch when the flush is released. Also cover multiple `block` destinations to prove reservation rollback remains all-or-nothing.
+
+
 ### 5. Trigger-policy composition
 
 Queue overflow must not change trigger semantics:
