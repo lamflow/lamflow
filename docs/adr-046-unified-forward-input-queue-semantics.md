@@ -1,0 +1,270 @@
+# ADR-046: Unify forward-input queue capacity and overflow semantics
+
+- **Status:** Proposed
+- **Date:** 2026-12-28
+- **Issue:** [#670](https://github.com/lmflow-ai/lmflow/issues/670)
+- **Related decisions:** ADR #11, #19, #20, #30, #36, #41
+- **Affected code:** `lmflow/core/src/config.rs`, `lmflow/core/src/graph/node.rs`, `lmflow/core/src/graph/scheduler.rs`, `docs/lmflow-config.schema.json`
+- **Compatibility:** Graph YAML breaking change; Core ABI v6 and Plugin ABI v3 remain unchanged.
+
+## Context
+
+LMFlow currently exposes two independent mechanisms for forward-input queue behavior:
+
+1. `input_policy.type: fixed_size` gives a node's forward input queues a bounded, lossy, drop-oldest behavior.
+2. `input_queues` configures bounded, lossless queues. When full, producers retain their output staging, release the executor worker, and resume after downstream capacity becomes available.
+
+These mechanisms are mutually exclusive. Consequently, the trigger/grouping policy (`sync`, `immediate`, `sync_set`, `batch`) is coupled to one queue-overflow choice, and users cannot express queue capacity and overflow independently.
+
+The distinction is architectural, not merely syntactic:
+
+- `fixed_size` performs destructive eviction during dispatch.
+- `input_queues` reserves capacity and uses cooperative producer backpressure.
+- Trigger policies determine readiness, timestamp alignment, and which ports participate in an invocation.
+- The graph-wide `max_queued_packets` budget is a separate memory guard enforced at graph inputs.
+
+A consolidation must preserve these separate responsibilities and the concurrency/timestamp invariants already relied upon by the Scheduler.
+
+## Decision (proposed)
+
+### 1. Separate trigger policy from queue policy
+
+Keep `input_policy` exclusively responsible for invocation triggering and grouping:
+
+- `sync`
+- `immediate`
+- `sync_set`
+- `batch`
+
+Remove `fixed_size` from `input_policy`. Its capacity and drop-oldest behavior move into the common forward-input queue configuration.
+
+Make `input_queues` the only configuration surface for forward-input queue capacity and overflow behavior.
+
+### 2. Configuration shape
+
+Use a node default and per-port overrides. The following shape is proposed for review; exact naming can change during ADR review, but the inheritance semantics below should remain explicit.
+
+```yaml
+input_policy:
+  type: sync
+
+input_queues:
+  packets: 4
+  overflow: block
+  ports:
+    video:
+      packets: 2
+      overflow: latest
+    audio:
+      packets: 16
+      overflow: drop_oldest
+```
+
+Supported overflow values:
+
+| Value | Full-queue behavior |
+|---|---|
+| `block` | Cooperative, lossless backpressure. Preserve producer staging and release the worker; never wait while occupying an executor worker. |
+| `drop_oldest` | Evict the oldest queued packet(s) as needed, then accept the arriving packet(s). |
+| `drop_newest` | Preserve existing queued packets; reject arriving packet(s) that do not fit. |
+| `latest` | Discard the existing queued backlog and retain only the newest arriving packet. This is not an alias for `drop_oldest`, including when configured capacity is greater than one. |
+
+Configuration rules:
+
+- `packets: 0` means unbounded, preserving the existing `input_queues` meaning.
+- The default overflow is `block`; when capacity is unbounded, the overflow choice has no effect.
+- A per-port `packets` or `overflow` field independently overrides the corresponding node default.
+- Omitted per-port fields inherit the node default; an explicit per-port `packets: 0` overrides a bounded node default to unbounded.
+- The effective configuration is resolved once during graph preflight and is immutable for the run.
+- Lossy overflow requires an observable bounded queue at the affected port; invalid combinations must fail preflight with the node and port named.
+
+### 3. Deterministic overflow semantics
+
+Overflow is applied in packet arrival order at the consumer input port.
+
+- `drop_oldest`: for each arriving packet, evict the oldest queued packet until one slot is available, then enqueue the arrival. If a single dispatch contains more packets than capacity, the queue retains the newest `capacity` packets from that dispatch.
+- `drop_newest`: enqueue arrivals while capacity remains; reject each subsequent arrival that does not fit. A multi-packet dispatch is processed in order and may be partially accepted. It is not an all-or-nothing transaction.
+- `latest`: on overflow, clear the existing queued backlog and retain the newest arriving packet. If one dispatch contains multiple packets and causes overflow, only its final arrival remains. The configured capacity may be greater than one, but `latest` deliberately retains at most one packet after an overflow event.
+- `block`: preserve the existing all-or-nothing reservation of a producer flush across its affected consumers. If capacity cannot be reserved, retain staging and resume cooperatively when capacity is released.
+
+For lossy policies, packets already removed from the queue by Scheduler claim are no longer queued backlog and are never eligible for eviction. The Scheduler must not attempt to retract packets already claimed by an invocation.
+
+The per-packet rules above intentionally make lossy multi-packet dispatch behavior deterministic. They do not promise atomic delivery of an entire output batch for lossy policies.
+
+### 4. Capacity accounting and cooperative backpressure
+
+Preserve the existing cooperative mechanism for `block`:
+
+1. A producer attempts to reserve the complete pending flush against downstream input capacity.
+2. Capacity checks account for both queued packets and already reserved packets.
+3. If any required reservation cannot be acquired, roll back the reservations acquired for that flush, retain producer staging, and mark the producer blocked.
+4. Return the worker to the executor; do not block or park the worker waiting for downstream consumption.
+5. A downstream dequeue releases capacity and wakes/re-schedules the blocked producer.
+6. Cancellation, graph error, forced close, and shutdown must release reservations and retained staging through the existing cleanup paths.
+
+The capacity is a forward-input queue admission limit, not a promise that every packet retained elsewhere in the graph is included in that port's queue length. Keep queued, reserved, and producer-staging diagnostics distinct.
+
+For lossy policies, destructive eviction and enqueue happen at dispatch. Reservation behavior must not accidentally turn a lossy policy into a blocking one.
+
+### 5. Trigger-policy composition
+
+Queue overflow must not change trigger semantics:
+
+- `sync` continues to align driving forward inputs by timestamp.
+- `immediate` continues to trigger independently for each driving input.
+- `sync_set` continues to require a complete partition of driving inputs and aligns only within the selected set.
+- `batch` continues to collect aligned tuples and deliver the existing per-port item counts.
+
+The overflow policy is resolved per input port and applies independently of which trigger policy is selected. Tests must cover every valid trigger/overflow combination, including multiple input ports with different effective queue policies.
+
+### 6. Timestamp and alignment rules
+
+Keep the existing timestamp-bound contract:
+
+- After a dispatch from an edge, advance that input port's bound to the next allowed timestamp after the last timestamp in the dispatch, including when one or more packets from that dispatch were dropped.
+- Do not rewind or derive the bound from the newest packet still present in the queue.
+- Queue eviction must preserve arrival order among retained packets.
+- `sync` and `sync_set` continue to use timestamp alignment; they must never pair packets solely by queue position.
+- `batch` continues to construct its aligned-tuple plan from timestamp prefixes. Lossy overflow may reduce the available tuples, but must not create cross-port pairing that the timestamp alignment algorithm would otherwise reject.
+
+Add explicit tests for gaps created by each lossy policy, including asymmetric per-port policies and timestamp-bound advancement.
+
+### 7. Batch constraints
+
+Preserve ADR #41:
+
+- Batch capacity counts aligned tuples, not independent per-port packet counts.
+- Each tuple is formed by the existing timestamp alignment algorithm; per-port item counts may differ.
+- Preserve partial-batch flush on the existing timeout and stream-close conditions.
+- Preserve the current preflight rejection for a single driving input whose effective bounded queue capacity is smaller than the batch size, unless a separately reviewed change proves the combination safe.
+- Define and test how lossy overflow interacts with partial batches and timeout/close flushes before implementation is considered complete.
+
+### 8. Special inputs remain separate
+
+Do not apply generic `input_queues` overflow configuration to:
+
+- `back_edges`: capacity-one latest-value feedback registers, consumed once, excluded from normal readiness, termination, and timestamp alignment.
+- `sticky_inputs`: capacity-one latest-value caches, not consumed on read, not independently triggering, and not blocking node close.
+
+These remain separate input mechanisms with their existing lifecycle and overwrite semantics. Preflight must reject explicit per-port queue overrides targeting these special ports rather than silently ignoring them.
+
+### 9. Observability
+
+All lossy behavior must remain visible and attributable:
+
+- Maintain drop accounting per input port and overflow cause: `drop_oldest`, `drop_newest`, and `latest`.
+- Logs/diagnostics identify node, port, configured capacity, policy, and drop count, with rate-limited warnings.
+- Cooperative `block` events are backpressure, not drops, and must not increment drop counters.
+- Keep existing public dropped-count behavior compatible. Do not add or change C ABI functions as part of this configuration refactor.
+
+### 10. Graph-wide memory protection
+
+Keep `max_queued_packets` as an independent graph-wide in-flight packet budget applied at graph inputs.
+
+Per-port overflow policies do not replace, weaken, or bypass the global budget. `max_queue_size` remains a soft warning watermark, not a hard queue limit. Byte-depth metrics remain diagnostic unless separately designed and reviewed.
+
+### 11. Concurrency, locking, and payload destruction
+
+Preserve these invariants:
+
+- Pop-at-claim (ADR #30): readiness determination and input pop remain atomic under the node scheduler lock; claimed packets are not queue backlog.
+- Lock ordering (ADR #36): any destructive dispatch that can evict from an input queue acquires `node.sched` before the queue lock.
+- Non-destructive append paths must not introduce a reverse lock order.
+- Evicted/rejected packet payloads are destroyed only after releasing both the queue lock and scheduler lock; foreign destructors may re-enter host code or acquire the GIL.
+- Capacity reservations are rolled back exactly once on cancellation, shutdown, failed dispatch, or partial preflight failure.
+
+### 12. Configuration compatibility
+
+This is an intentional graph-YAML breaking change:
+
+- Remove `input_policy.type: fixed_size`.
+- Remove the `fixed_size`-specific `input_policy.capacity` meaning.
+- Do not retain a legacy parser, compatibility fallback, automatic migration, or deprecation period.
+- Old `fixed_size` configurations must fail validation with an actionable error identifying the removed field/value and the new configuration location.
+- Update the JSON schema, Rust config types and preflight validation, Studio, SDK documentation, examples, fixtures, generated references, and conformance tests in the same change.
+
+Core ABI v6 and Plugin ABI v3 remain unchanged.
+
+## Historical decisions and relationship
+
+| Decision | Existing constraint | Treatment in this proposal |
+|---|---|---|
+| ADR #11 | Original policy: only graph inputs are throttled; internal-edge hard blocking risks diamond-DAG deadlock. | Refined by the already-existing cooperative `input_queues` mechanism. The new `block` policy must preserve cooperative staging and worker release; direct worker blocking remains prohibited. |
+| ADR #19 | Input trigger and lossy `fixed_size` queue behavior share one node-level pluggable policy. | Superseded: trigger/grouping and queue overflow become independent configuration dimensions. |
+| ADR #20 | Graph-wide `max_queued_packets` is the independent in-flight memory guard. | Preserved unchanged; per-input overflow does not replace it. |
+| ADR #30 | Inputs are popped at claim; claimed packets are outside queued backlog. | Preserved unchanged. |
+| ADR #36 | `try_claim` and destructive dispatch synchronize using `node.sched → queue`. | Preserved for every new eviction path. |
+| ADR #41 | Multi-input batch capacity counts aligned tuples. | Preserved unchanged; overflow must not bypass timestamp alignment. |
+
+This proposal does not rewrite accepted historical decisions. Once this ADR is accepted, update the status/relationship of ADR #19 in the canonical design record and link this ADR as its replacement. ADR #11 should be annotated as refined by the cooperative bounded-input-queue mechanism, not treated as permission to block executor workers.
+
+## Alternatives considered
+
+### A. Keep `fixed_size` as a separate input policy
+
+Rejected. It preserves the current mutual exclusion and prevents users from composing trigger semantics with queue semantics.
+
+### B. Add overflow fields to `input_policy`
+
+Rejected. This keeps queue capacity/overflow coupled to invocation triggering and continues to overload one configuration object with independent concerns.
+
+### C. Make all internal queues lossless and rely only on `max_queued_packets`
+
+Rejected. A global graph-input budget is not a per-port real-time freshness policy. Camera/video workloads still need a deliberate lossy policy to bound stale input backlog and prefer recent frames.
+
+### D. Implement `block` by waiting inside dispatch
+
+Rejected. A worker blocked on a downstream queue can participate in a diamond-DAG wait cycle and consume executor capacity needed to make progress. The existing cooperative staging mechanism is the required implementation.
+
+## Consequences
+
+### Positive
+
+- Trigger semantics and queue behavior become independently configurable.
+- A single forward-input queue model supports lossless backpressure and explicit lossy freshness policies.
+- Per-port policy differences become expressible without creating additional trigger-policy variants.
+- The configuration surface becomes easier to validate, document, expose in Studio, and use consistently across SDKs.
+
+### Costs and risks
+
+- This is a graph-YAML breaking change requiring coordinated updates across all configuration surfaces.
+- Scheduler dispatch gains multiple destructive overflow paths and per-cause observability requirements.
+- Timestamp alignment and batch behavior become more subtle under lossy per-port policies.
+- Lock ordering, reservation rollback, and payload destructor placement require focused concurrency regression coverage.
+
+## Acceptance criteria
+
+- [ ] Architecture review accepts the configuration shape and inheritance rules.
+- [ ] The final ADR specifies exact overflow behavior for single- and multi-packet dispatches.
+- [ ] `input_policy` contains only trigger/grouping policies.
+- [ ] `input_queues` is the sole forward-input queue capacity/overflow configuration surface.
+- [ ] Node defaults and per-port field-level overrides resolve deterministically.
+- [ ] `block` remains cooperative and lossless without occupying executor workers.
+- [ ] `drop_oldest`, `drop_newest`, and `latest` have deterministic, tested behavior.
+- [ ] Drop counters and diagnostics distinguish each lossy cause per input port.
+- [ ] Tests cover overflow with `sync`, `immediate`, `sync_set`, and `batch` wherever valid.
+- [ ] Tests cover timestamp gaps/bounds, stream close, cancellation, shutdown, and reservation rollback.
+- [ ] Tests preserve pop-at-claim, lock ordering, batch aligned-tuple accounting, and special-input semantics.
+- [ ] Global `max_queued_packets` behavior remains independent and unchanged.
+- [ ] Schema, Rust config/preflight, Studio, SDK docs, examples, fixtures, and conformance tests agree.
+- [ ] Old `fixed_size` YAML fails clearly; no legacy compatibility or migration path remains.
+- [ ] Core ABI v6 and Plugin ABI v3 remain unchanged.
+
+## Implementation sequence
+
+1. Complete this ADR review and resolve all comments before implementation.
+2. Update the Rust configuration model and preflight validation; remove `fixed_size` parsing.
+3. Implement the unified per-port overflow dispatcher while preserving cooperative reservation for `block`.
+4. Add deterministic unit and integration tests for queue semantics, timestamp alignment, batch behavior, cancellation, shutdown, and concurrency.
+5. Update JSON schema, Studio, SDK documentation, examples, fixtures, and configuration conformance tests together.
+6. Run the full Rust, C/C++, Python, Studio, and release compatibility suites.
+7. Update the canonical ADR index/design record and mark ADR #19 superseded only when this proposal is accepted.
+
+## Review questions
+
+The following points need explicit reviewer confirmation before this ADR can be accepted:
+
+1. Is packet-by-packet partial acceptance the desired contract for lossy multi-packet dispatch, or should a lossy dispatch be atomic?
+2. Should `latest` retain exactly one packet after overflow regardless of configured capacity, as proposed, or should configuration validation require `packets: 1`?
+3. Should the current single-driving-input `batch` capacity preflight rejection remain unconditional for lossy policies, or should timeout-enabled partial batching permit a smaller queue?
+4. Is field-level inheritance (`packets` and `overflow` independently inherited) the preferred configuration rule?
