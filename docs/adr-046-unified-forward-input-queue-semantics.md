@@ -78,7 +78,9 @@ Configuration rules:
 - The effective configuration is resolved once during graph preflight and is immutable for the run.
 - Lossy overflow requires an observable bounded queue at the affected port; invalid combinations must fail preflight with the node and port named.
 - If an effective port capacity is unbounded (`packets: 0`) and its effective overflow is lossy, preflight rejects the configuration. A lossy policy without a finite queue bound has no meaningful overflow event and must not silently behave as unbounded buffering.
-- The effective pair is resolved for every ordinary forward input port after port declarations, back-edges, and sticky inputs are known. Any explicit per-port queue entry targeting a back-edge or sticky input is rejected, regardless of whether it changes the inherited value.
+- The effective pair is resolved for every ordinary forward input port after port declarations, back-edges, and sticky inputs are known.
+
+The in-repository source migration is mechanical and intentionally breaking at runtime. Replace `input_policy: { type: fixed_size, capacity: N }` with `input_policy: { type: sync }` (or omit it for the default) plus `input_queues: { packets: N, overflow: drop_oldest }`. Do not add a parser that accepts the old shape. Per-port real-time policies should move the relevant `packets` and `overflow` values into `input_queues.ports.<port>`. Any explicit per-port queue entry targeting a back-edge or sticky input is rejected, regardless of whether it changes the inherited value.
 - `input_policy.capacity` remains the Batch tuple count; it is not renamed as part of this change. The removed `fixed_size` policy no longer consumes that field.
 - Inline `block` stages are not independent runtime queue boundaries. Preserve their existing restricted configuration: no per-port queue entries or finite queue capacity, and overflow must remain `block`.
 
@@ -455,11 +457,11 @@ The design is sufficiently specified to begin implementation once the ADR is acc
 ### Tests and compatibility surfaces
 
 - Configuration: `lmflow/core/tests/config_preflight.rs`, `lmflow/core/src/config.rs` schema tests, and `lmflow/core/tests/internal_backpressure.rs`.
-- Queue behavior: unit tests around `InputPort::enqueue_impl` plus integration coverage for all four policies, oversized batches, per-port inheritance, mixed fan-out, Batch, `sync`, `immediate`, and `sync_set`.
+- Queue behavior: unit tests around `InputPort::enqueue_impl` plus integration coverage for all four policies, oversized batches, per-port inheritance, mixed fan-out, Batch, `sync`, `immediate`, and `sync_set`. Explicitly prove that a `drop_newest` rejected payload destructor can re-enter graph APIs without deadlocking.
 - Concurrency/lifecycle: extend `lmflow/core/tests/payload_destructor_reentry.rs` for rejected `drop_newest` payloads; extend cancellation, close, reservation rollback, pop-at-claim and soak/stress coverage.
 - Update current configuration examples and docs that teach `fixed_size`: RTSP, voice assistant, Python real-time pipeline, Android CameraX, iOS AVFoundation, HarmonyOS CameraX, RTSP plugin examples, C/C++ guide, Core README, English/Chinese README, design doc, header comments, Python `dropped_count` docstring, and agent skill references.
 - Preserve historical release records and benchmark reports as historical evidence; do not rewrite old changelog/qualification claims merely to erase the old name.
-- LMFlow Studio uses the real Core parser through `studio-wasm`, but pins Core by Git revision in `lmflow-ai/studio/crates/studio-wasm/Cargo.toml`. After Core merges, bump that pin, rebuild WASM, and run Studio validation/build tests. The YAML playground has no separate queue-policy schema to maintain; Core `GraphConfig::from_yaml` remains the source of truth.
+- LMFlow Studio uses the real Core parser through `studio-wasm`, but pins Core by Git revision in `lmflow-ai/studio/crates/studio-wasm/Cargo.toml`. Studio currently pins Core revision `4e6522b2cd4a216949a69ca52e2a0b028cc77054`. After Core merges, bump that exact Git dependency revision to the merged Core commit, rebuild WASM, and run Studio validation/build tests. The YAML playground has no separate queue-policy schema to maintain; Core `GraphConfig::from_yaml` remains the source of truth.
 
 ### Non-goals and release boundary
 
