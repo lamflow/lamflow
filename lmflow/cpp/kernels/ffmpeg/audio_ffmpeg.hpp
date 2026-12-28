@@ -800,7 +800,8 @@ class AudioEncoder {
     context->sample_fmt = codec->sample_fmts ? codec->sample_fmts[0] : AV_SAMPLE_FMT_NONE;
 #endif
     context->time_base = AVRational{1, sample_rate_};
-    context->bit_rate = codec_id_ == AV_CODEC_ID_MP3 ? 192000 : 0;
+    context->bit_rate =
+        (codec_id_ == AV_CODEC_ID_MP3 || codec_id_ == AV_CODEC_ID_AAC) ? 192000 : 0;
     if (format->oformat->flags & AVFMT_GLOBALHEADER)
       context->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     int result = avcodec_open2(context.get(), codec, nullptr);

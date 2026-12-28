@@ -31,9 +31,12 @@ class AudioDecodeKernel : public lmflow::Kernel {
     } else if (selected == "wav") {
       codec_id_ = AV_CODEC_ID_NONE;
       format_name_ = "wav";
+    } else if (selected == "auto") {
+      codec_id_ = AV_CODEC_ID_NONE;
+      format_name_ = nullptr;
     } else {
       return cc.Fail(
-          ("AudioDecode option format must be mp3 or wav, got " + selected)
+          ("AudioDecode option format must be mp3, wav, or auto, got " + selected)
               .c_str());
     }
     return lmflow::Status::Ok();

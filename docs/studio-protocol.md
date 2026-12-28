@@ -1,4 +1,4 @@
-# LMFlow Studio Companion Protocol (`v1.1.0`)
+# LMFlow Studio Companion Protocol (`v1.2.0`)
 
 `lmflow studio` exposes a versioned, loopback-first HTTP + Server-Sent Events (SSE) companion protocol so browser workbenches (such as [LMFlow Studio](https://github.com/lmflow-ai/studio)) and external tools can inspect installed kernels/plugins, validate graphs with `lmflow check-config`, execute native pipelines, and retrieve Chrome Trace, Graphviz DOT, Prometheus metrics, and reproducible YAML artifacts.
 
@@ -15,7 +15,7 @@ Formal payload definitions live in [`docs/studio-protocol.schema.json`](./studio
 
 ## 2. Protocol Negotiation & Versioning
 
-Every JSON response carries `X-LMFlow-Protocol-Version: 1.1.0`. Clients may send `X-LMFlow-Client-Protocol: <semver>` on requests.
+Every JSON response carries `X-LMFlow-Protocol-Version: 1.2.0`. Clients may send `X-LMFlow-Client-Protocol: <semver>` on requests.
 
 ### Handshake Flow
 
@@ -28,9 +28,9 @@ Every JSON response carries `X-LMFlow-Protocol-Version: 1.1.0`. Clients may send
 ### Versioning Policy
 
 - **Major bump (`/v2/...`, `protocol_version: 2`)**: breaking request/response changes or removed endpoints.
-- **Minor bump (`1.1.0`)**: strictly additive fields, optional query/body parameters, or new endpoints guarded by `protocol_features`. Existing `1.0` clients continue working unmodified.
+- **Minor bump (`1.x.0`)**: strictly additive fields, optional query/body parameters, or new endpoints guarded by `protocol_features`. Existing `1.0` / `1.1` clients continue working unmodified.
 
-### `protocol_features` Flags (`1.1.0`)
+### `protocol_features` Flags (`1.2.0`)
 
 | Flag | Meaning |
 | --- | --- |
@@ -46,6 +46,7 @@ Every JSON response carries `X-LMFlow-Protocol-Version: 1.1.0`. Clients may send
 | `job_yaml` | Jobs serve the exact executed `graph.yaml` at `GET /v1/jobs/:id/yaml` for CLI reproducibility. |
 | `range_download` | Job output and artifacts support HTTP `Range` / `206 Partial Content` seeking. |
 | `upload_delete` | `DELETE /v1/uploads/:id` deletes a staged input file from the workspace. |
+| `multi_upload` | `POST /v1/jobs` accepts `uploads: { "<key>": "<upload_id>" }` to stage multiple named upload files (e.g., `input` video + `audio_input` track) under sandbox isolation. |
 
 ---
 
@@ -54,7 +55,7 @@ Every JSON response carries `X-LMFlow-Protocol-Version: 1.1.0`. Clients may send
 - **Loopback by default**: binds `127.0.0.1:8787` unless `--host` is explicitly overridden.
 - **Per-session token authentication**: all routes except `GET /v1/health` and `OPTIONS` require constant-time verified token via `Authorization: Bearer <token>`, `X-LMFlow-Token: <token>`, or `?token=<token>` (for browser `EventSource` / `<video src>`), unless started with `--no-auth`.
 - **Origin allowlist & Chrome Private Network Access (PNA)**: only `https://lmflow-ai.github.io`, loopback origins (`localhost`, `127.0.0.1`, `[::1]`), and explicit `--allow-origin` entries are permitted; disallowed origins receive `403 Forbidden`. Preflight responses advertise `Access-Control-Allow-Private-Network: true`.
-- **Sandboxed YAML paths**: unless started with `--allow-host-paths`, `POST /v1/jobs` rejects absolute paths, parent-directory traversal (`..`), and Windows drive prefixes inside `path`, `include`, `file`, `input_path`, and `output_path` fields; job inputs must arrive via `POST /v1/uploads` and `${input}` / `${output}` placeholders.
+- **Sandboxed YAML paths**: unless started with `--allow-host-paths`, `POST /v1/jobs` rejects absolute paths, parent-directory traversal (`..`), and Windows drive prefixes inside `path`, `include`, `file`, `input_path`, and `output_path` fields, and strips client `params` matching any placeholder used in those path-bearing fields; job inputs must arrive via `POST /v1/uploads` bound through `upload_id` or `uploads`.
 - **No host path leakage in plugin inventory**: `plugins` entries in `/v1/capabilities` and `/v1/plugins` omit host filesystem install directories.
 
 ---
@@ -72,10 +73,10 @@ Returns liveness and protocol/ABI negotiation metadata:
   "protocol_version": 1,
   "min_protocol_version": 1,
   "max_protocol_version": 1,
-  "protocol_semver": "1.1.0",
+  "protocol_semver": "1.2.0",
   "core_abi_version": 6,
   "plugin_abi_version": 3,
-  "protocol_features": ["check_config", "check_config_dot", "kernel_contracts", "plugins", "sse_events", "sse_last_event_id", "job_metrics", "job_trace", "job_diag_dot", "job_yaml", "range_download", "upload_delete"],
+  "protocol_features": ["check_config", "check_config_dot", "kernel_contracts", "plugins", "sse_events", "sse_last_event_id", "job_metrics", "job_trace", "job_diag_dot", "job_yaml", "range_download", "upload_delete", "multi_upload"],
   "version": "0.11.0",
   "auth_required": true
 }
@@ -114,7 +115,7 @@ Runs `lmflow check-config --json` (and optionally `--dot` when `include_dot: tru
 
 ### `POST /v1/jobs` & `GET /v1/jobs` (Authenticated)
 
-- `POST /v1/jobs`: submits a native execution job (`pipeline`, `yaml`, optional `upload_id`, `output_name`, `params`, `trace`, `diag_dot`, `metrics`). Returns `202 Accepted` with the initial job snapshot.
+- `POST /v1/jobs`: submits a native execution job (`pipeline`, `yaml`, optional `upload_id` and/or `uploads: { "<param_key>": "<upload_id>" }`, `output_name`, `params`, `trace`, `diag_dot`, `metrics`). Returns `202 Accepted` with the initial job snapshot.
 - `GET /v1/jobs`: lists all jobs in the current session, newest first.
 
 ### `GET|DELETE /v1/jobs/:id` (Authenticated)

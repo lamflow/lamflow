@@ -24,9 +24,11 @@ class AudioEncodeKernel : public lmflow::Kernel {
     } else if (selected == "wav") {
       encoder_ = std::make_unique<lmflow::ffmpeg::AudioEncoder>(
           AV_CODEC_ID_PCM_S16LE, "wav");
+    } else if (selected == "aac") {
+      encoder_ = std::make_unique<lmflow::ffmpeg::AudioEncoder>(AV_CODEC_ID_AAC, "mp4");
     } else {
       return cc.Fail(
-          ("AudioEncode option format must be mp3 or wav, got " + selected)
+          ("AudioEncode option format must be mp3, wav, or aac, got " + selected)
               .c_str());
     }
     return lmflow::Status::Ok();

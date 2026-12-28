@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -73,23 +74,16 @@ bool WritePacket(AVFormatContext *context, MuxInput *input,
 }
 
 bool Mux(const std::vector<uint8_t> &video_bytes,
-         const std::vector<uint8_t> &audio_bytes,
+         const std::vector<uint8_t> &audio_bytes, bool optional_audio,
          std::vector<uint8_t> *output_bytes, int64_t *packet_count,
-         std::string *error) {
+         bool *audio_present, std::string *error) {
   lmflow::ffmpeg::MemoryInput video_input(video_bytes);
-  lmflow::ffmpeg::MemoryInput audio_input(audio_bytes);
   AVFormatContext *video_context_raw = nullptr;
-  AVFormatContext *audio_context_raw = nullptr;
   if (!video_input.Open(&video_context_raw, error)) {
     *error = "video input: " + *error;
     return false;
   }
   lmflow::ffmpeg::FormatContextPtr video_context(video_context_raw);
-  if (!audio_input.Open(&audio_context_raw, error)) {
-    *error = "audio input: " + *error;
-    return false;
-  }
-  lmflow::ffmpeg::FormatContextPtr audio_context(audio_context_raw);
 
   const int video_index = av_find_best_stream(
       video_context.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
@@ -97,9 +91,25 @@ bool Mux(const std::vector<uint8_t> &video_bytes,
     if (error) *error = "video input has no usable video stream";
     return false;
   }
-  const int audio_index = av_find_best_stream(
-      audio_context.get(), AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
-  if (audio_index < 0) {
+
+  // Keep audio_input declared before audio_context so audio_context closes
+  // while its borrowed AVIOContext is still alive.
+  std::unique_ptr<lmflow::ffmpeg::MemoryInput> audio_input;
+  lmflow::ffmpeg::FormatContextPtr audio_context;
+  int audio_index = -1;
+  if (!audio_bytes.empty()) {
+    audio_input = std::make_unique<lmflow::ffmpeg::MemoryInput>(audio_bytes);
+    AVFormatContext *audio_context_raw = nullptr;
+    if (!audio_input->Open(&audio_context_raw, error)) {
+      *error = "audio input: " + *error;
+      return false;
+    }
+    audio_context.reset(audio_context_raw);
+    audio_index = av_find_best_stream(
+        audio_context.get(), AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+  }
+  const bool has_audio = audio_index >= 0;
+  if (!has_audio && !optional_audio) {
     if (error) *error = "audio input has no usable audio stream";
     return false;
   }
@@ -110,8 +120,8 @@ bool Mux(const std::vector<uint8_t> &video_bytes,
   AVStream *video_stream =
       avformat_new_stream(output_context, nullptr);
   AVStream *audio_stream =
-      avformat_new_stream(output_context, nullptr);
-  if (!video_stream || !audio_stream) {
+      has_audio ? avformat_new_stream(output_context, nullptr) : nullptr;
+  if (!video_stream || (has_audio && !audio_stream)) {
     if (error) *error = "avformat_new_stream failed";
     return false;
   }
@@ -121,11 +131,15 @@ bool Mux(const std::vector<uint8_t> &video_bytes,
   video.input_stream = video_context->streams[video_index];
   video.output_stream = video_stream;
   MuxInput audio;
-  audio.context = audio_context.get();
-  audio.input_stream = audio_context->streams[audio_index];
-  audio.output_stream = audio_stream;
+  if (has_audio) {
+    audio.context = audio_context.get();
+    audio.input_stream = audio_context->streams[audio_index];
+    audio.output_stream = audio_stream;
+  }
 
-  for (MuxInput *input : {&video, &audio}) {
+  std::vector<MuxInput *> inputs = {&video};
+  if (has_audio) inputs.push_back(&audio);
+  for (MuxInput *input : inputs) {
     int code = avcodec_parameters_copy(input->output_stream->codecpar,
                                        input->input_stream->codecpar);
     if (code < 0) {
@@ -150,7 +164,7 @@ bool Mux(const std::vector<uint8_t> &video_bytes,
 
   int64_t packets = 0;
   bool video_eof = false;
-  bool audio_eof = false;
+  bool audio_eof = !has_audio;
   while (!video_eof || !audio_eof) {
     if (!video_eof && !video.packet) {
       const ReadResult result = ReadNextPacket(&video, error);
@@ -190,6 +204,7 @@ bool Mux(const std::vector<uint8_t> &video_bytes,
   }
   if (!output.Finish(output_bytes, error)) return false;
   *packet_count = packets;
+  if (audio_present) *audio_present = has_audio;
   return true;
 }
 
@@ -205,6 +220,7 @@ class MediaMuxKernel : public lmflow::Kernel {
     std::vector<uint8_t>().swap(video_bytes_);
     std::vector<uint8_t>().swap(audio_bytes_);
     emitted_ = false;
+    optional_audio_ = cc.OptionBool("optional_audio", false);
     const std::string format(cc.OptionStr("format", "mp4"));
     if (format != "mp4")
       return cc.Fail(("MediaMux option format must be mp4, got " + format).c_str());
@@ -214,6 +230,10 @@ class MediaMuxKernel : public lmflow::Kernel {
   lmflow::Status Process(lmflow::Context &cc) override {
     for (int port = 0; port < 2; ++port) {
       lmflow::Packet packet = cc.TakeInput(port);
+      // Mixed-timestamp dual-branch graphs (e.g., VideoEncode at POST_STREAM
+      // joined with VideoFileRead/AudioFileRead at ts=0) deliver one port per
+      // timestamp under default Sync input policy. Skip absent ports cleanly.
+      if (packet.IsEmpty()) continue;
       std::vector<uint8_t> bytes;
       if (!lmflow::ffmpeg::ReadBytesPacket(packet, &bytes))
         return cc.Fail("MediaMux inputs must be BYTES packets");
@@ -232,9 +252,9 @@ class MediaMuxKernel : public lmflow::Kernel {
     // LMFLOW_TS_POST_STREAM in their EndRun(). Returning from a POST_STREAM
     // Process() without emitting advances the output bound to OneOverPostStream,
     // which would reject a later EndRun() emission at POST_STREAM. Emit
-    // immediately once both streams are buffered at the POST_STREAM barrier.
+    // immediately once inputs are buffered at the POST_STREAM barrier.
     if (cc.InputTimestamp() == LMFLOW_TS_POST_STREAM && !emitted_ &&
-        !video_bytes_.empty() && !audio_bytes_.empty()) {
+        !video_bytes_.empty() && (!audio_bytes_.empty() || optional_audio_)) {
       return EmitMuxed(cc);
     }
     return lmflow::Status::Ok();
@@ -262,13 +282,15 @@ class MediaMuxKernel : public lmflow::Kernel {
     audio_bytes.swap(audio_bytes_);
     if (video_bytes.empty())
       return cc.Fail("MediaMux requires a non-empty video input on port 0");
-    if (audio_bytes.empty())
+    if (audio_bytes.empty() && !optional_audio_)
       return cc.Fail("MediaMux requires a non-empty audio input on port 1");
 
     std::vector<uint8_t> output_bytes;
     std::string error;
     int64_t packet_count = 0;
-    if (!Mux(video_bytes, audio_bytes, &output_bytes, &packet_count, &error))
+    bool audio_present = false;
+    if (!Mux(video_bytes, audio_bytes, optional_audio_, &output_bytes,
+             &packet_count, &audio_present, &error))
       return cc.Fail(("MediaMux: " + error).c_str());
     lmflow::Packet packet =
         lmflow::ffmpeg::MakeBytesPacket(output_bytes).At(LMFLOW_TS_POST_STREAM);
@@ -276,6 +298,7 @@ class MediaMuxKernel : public lmflow::Kernel {
       return cc.Fail("MediaMux: failed to allocate output packet");
     cc.Emit(0, std::move(packet));
     cc.CounterAdd("media.packets_muxed", packet_count);
+    cc.CounterAdd("media.audio_present", audio_present ? 1 : 0);
     cc.CounterAdd("media.bytes_out", static_cast<int64_t>(output_bytes.size()));
     emitted_ = true;
     return lmflow::Status::Ok();
@@ -284,6 +307,7 @@ class MediaMuxKernel : public lmflow::Kernel {
   std::vector<uint8_t> video_bytes_;
   std::vector<uint8_t> audio_bytes_;
   bool emitted_ = false;
+  bool optional_audio_ = false;
 };
 
 } // namespace

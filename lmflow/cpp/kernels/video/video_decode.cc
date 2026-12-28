@@ -20,9 +20,11 @@ class VideoDecodeKernel : public lmflow::Kernel {
       codec_id_ = AV_CODEC_ID_H264;
     } else if (selected == "h265") {
       codec_id_ = AV_CODEC_ID_H265;
+    } else if (selected == "auto") {
+      codec_id_ = AV_CODEC_ID_NONE;
     } else {
       return cc.Fail(
-          ("VideoDecode option format must be h264 or h265, got " + selected)
+          ("VideoDecode option format must be h264, h265, or auto, got " + selected)
               .c_str());
     }
     return lmflow::Status::Ok();

@@ -135,6 +135,35 @@ if(EXISTS "${H264}")
   if(NOT _muxed_hex MATCHES "^........66747970")
     message(FATAL_ERROR "MediaMux plugin did not produce MP4 bytes: ${_muxed_hex}")
   endif()
+
+  # Dual-branch transcode + preserve original audio via MediaMux(optional_audio: true)
+  file(TO_CMAKE_PATH "${TEST_DIR}/transcode-av.mp4" _transcode_av)
+  file(WRITE "${TEST_DIR}/transcode-av.yaml"
+    "nodes:\n"
+    "  - name: read\n    kernel: VideoFileRead\n    output_ports: [raw_bytes]\n    options: { path: \"${_muxed}\" }\n"
+    "  - name: decode\n    kernel: VideoDecode\n    input_ports: [raw_bytes]\n    output_ports: [rgb]\n    options: { format: auto }\n"
+    "  - name: encode\n    kernel: VideoEncode\n    input_ports: [rgb]\n    output_ports: [enc_video]\n    options: { format: h264 }\n"
+    "  - name: mux\n    kernel: MediaMux\n    input_ports: [enc_video, raw_bytes]\n    output_ports: [out_bytes]\n    options: { format: mp4, optional_audio: true }\n"
+    "  - name: write\n    kernel: VideoFileWrite\n    input_ports: [out_bytes]\n    options: { path: \"${_transcode_av}\" }\n")
+  _run_cli(_transcode_av_run run "${TEST_DIR}/transcode-av.yaml" --json)
+  if(NOT _transcode_av_run MATCHES "\"ok\":true" OR NOT _transcode_av_run MATCHES "\"media.audio_present\":1")
+    message(FATAL_ERROR "dual-branch audio-preserving transcode failed: ${_transcode_av_run}")
+  endif()
+
+  # WAV -> AAC audio dub muxed with video into MP4
+  file(TO_CMAKE_PATH "${TEST_DIR}/dubbed-aac.mp4" _dubbed_aac)
+  file(WRITE "${TEST_DIR}/dub-wav-aac.yaml"
+    "nodes:\n"
+    "  - name: v_read\n    kernel: VideoFileRead\n    output_ports: [raw_video]\n    options: { path: \"${_h264}\" }\n"
+    "  - name: a_read\n    kernel: AudioFileRead\n    output_ports: [raw_audio]\n    options: { path: \"${_wav}\" }\n"
+    "  - name: a_decode\n    kernel: AudioDecode\n    input_ports: [raw_audio]\n    output_ports: [pcm]\n    options: { format: auto }\n"
+    "  - name: a_encode\n    kernel: AudioEncode\n    input_ports: [pcm]\n    output_ports: [aac_bytes]\n    options: { format: aac }\n"
+    "  - name: mux\n    kernel: MediaMux\n    input_ports: [raw_video, aac_bytes]\n    output_ports: [out_bytes]\n    options: { format: mp4 }\n"
+    "  - name: write\n    kernel: VideoFileWrite\n    input_ports: [out_bytes]\n    options: { path: \"${_dubbed_aac}\" }\n")
+  _run_cli(_dub_run run "${TEST_DIR}/dub-wav-aac.yaml" --json)
+  if(NOT _dub_run MATCHES "\"ok\":true" OR NOT _dub_run MATCHES "\"media.audio_present\":1")
+    message(FATAL_ERROR "WAV -> AAC + MediaMux graph failed: ${_dub_run}")
+  endif()
 endif()
 
 message(STATUS "ffmpeg_plugin_cli_test: plugin discovery and media round-trips passed")
