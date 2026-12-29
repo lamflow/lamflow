@@ -23,7 +23,9 @@ fn init() {
         common::register_test_kernels();
         register_kernel::<TwoInputSink>("QueueDestructorTwoInputSink").unwrap();
         for name in [
-            "lmflow.test.QueueDestructorFixedSize",
+            "lmflow.test.QueueDestructorInputDropOldest",
+            "lmflow.test.QueueDestructorInputDropNewest",
+            "lmflow.test.QueueDestructorInputLatest",
             "lmflow.test.QueueDestructorDropOldest",
             "lmflow.test.QueueDestructorLatest",
             "lmflow.test.QueueDestructorClear",
@@ -90,33 +92,33 @@ fn finish(graph: &Graph) {
     graph.wait_done_timeout(TIMEOUT).unwrap();
 }
 
-static FIXED_SIZE_GRAPH: OnceLock<Arc<Graph>> = OnceLock::new();
-static FIXED_SIZE_REENTERED: AtomicBool = AtomicBool::new(false);
+static INPUT_DROP_OLDEST_GRAPH: OnceLock<Arc<Graph>> = OnceLock::new();
+static INPUT_DROP_OLDEST_REENTERED: AtomicBool = AtomicBool::new(false);
 
-unsafe extern "C" fn fixed_size_drop(ptr: *mut c_void) {
-    let reentered = FIXED_SIZE_GRAPH
+unsafe extern "C" fn input_drop_oldest_drop(ptr: *mut c_void) {
+    let reentered = INPUT_DROP_OLDEST_GRAPH
         .get()
-        .expect("fixed-size graph was not installed")
+        .expect("drop_oldest graph was not installed")
         .input_queue_stats(0, 0)
         .is_some();
     if reentered {
-        FIXED_SIZE_REENTERED.store(true, Ordering::SeqCst);
+        INPUT_DROP_OLDEST_REENTERED.store(true, Ordering::SeqCst);
     }
     unsafe { drop_foreign(ptr) };
 }
 
-fn fixed_size_packet() -> Packet {
+fn input_drop_oldest_packet() -> Packet {
     unsafe {
         Packet::from_foreign(
             Box::into_raw(Box::new(0u8)) as *mut c_void,
-            fnv1a_type_id("lmflow.test.QueueDestructorFixedSize"),
-            Some(fixed_size_drop),
+            fnv1a_type_id("lmflow.test.QueueDestructorInputDropOldest"),
+            Some(input_drop_oldest_drop),
         )
     }
 }
 
 #[test]
-fn fixed_size_eviction_drops_payload_after_input_queue_unlock() {
+fn drop_oldest_eviction_drops_payload_after_input_queue_unlock() {
     init();
     let graph = Arc::new(
         common::graph_from_yaml(
@@ -129,31 +131,183 @@ nodes:
     executor: host
     input_ports: [in, gate]
     output_ports: []
-    input_policy: { type: fixed_size, capacity: 1 }
+    input_queues:
+      ports:
+        in: { packets: 1, overflow: drop_oldest }
 input_ports: [in, gate]
 "#,
         )
         .unwrap(),
     );
-    FIXED_SIZE_GRAPH.set(Arc::clone(&graph)).unwrap();
-    FIXED_SIZE_REENTERED.store(false, Ordering::SeqCst);
+    INPUT_DROP_OLDEST_GRAPH.set(Arc::clone(&graph)).unwrap();
+    INPUT_DROP_OLDEST_REENTERED.store(false, Ordering::SeqCst);
     graph.start().unwrap();
 
     let producer = Arc::clone(&graph);
-    run_with_timeout("fixed-size eviction", move || {
+    run_with_timeout("drop_oldest eviction", move || {
         let input = producer.input("in").unwrap();
-        input.send(fixed_size_packet().at(Timestamp(0))).unwrap();
+        input
+            .send(input_drop_oldest_packet().at(Timestamp(0)))
+            .unwrap();
         assert_eq!(
             producer.input_queue_stats(0, 0).unwrap().queued_packets,
             1,
             "first packet was not queued"
         );
-        input.send(fixed_size_packet().at(Timestamp(1))).unwrap();
+        input
+            .send(input_drop_oldest_packet().at(Timestamp(1)))
+            .unwrap();
     });
 
     assert!(
-        FIXED_SIZE_REENTERED.load(Ordering::SeqCst),
+        INPUT_DROP_OLDEST_REENTERED.load(Ordering::SeqCst),
         "evicted payload destructor did not reenter input_queue_stats"
+    );
+    assert_eq!(graph.input_queue_stats(0, 0).unwrap().queued_packets, 1);
+    finish(&graph);
+}
+
+static INPUT_DROP_NEWEST_GRAPH: OnceLock<Arc<Graph>> = OnceLock::new();
+static INPUT_DROP_NEWEST_REENTERED: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "C" fn input_drop_newest_drop(ptr: *mut c_void) {
+    let reentered = INPUT_DROP_NEWEST_GRAPH
+        .get()
+        .expect("drop_newest graph was not installed")
+        .input_queue_stats(0, 0)
+        .is_some();
+    if reentered {
+        INPUT_DROP_NEWEST_REENTERED.store(true, Ordering::SeqCst);
+    }
+    unsafe { drop_foreign(ptr) };
+}
+
+fn input_drop_newest_packet() -> Packet {
+    unsafe {
+        Packet::from_foreign(
+            Box::into_raw(Box::new(0u8)) as *mut c_void,
+            fnv1a_type_id("lmflow.test.QueueDestructorInputDropNewest"),
+            Some(input_drop_newest_drop),
+        )
+    }
+}
+
+#[test]
+fn drop_newest_rejection_drops_payload_after_input_queue_unlock() {
+    init();
+    let graph = Arc::new(
+        common::graph_from_yaml(
+            r#"
+executors:
+  - { name: host, type: DelegatingExecutor }
+nodes:
+  - name: sink
+    kernel: QueueDestructorTwoInputSink
+    executor: host
+    input_ports: [in, gate]
+    output_ports: []
+    input_queues:
+      ports:
+        in: { packets: 1, overflow: drop_newest }
+input_ports: [in, gate]
+"#,
+        )
+        .unwrap(),
+    );
+    INPUT_DROP_NEWEST_GRAPH.set(Arc::clone(&graph)).unwrap();
+    INPUT_DROP_NEWEST_REENTERED.store(false, Ordering::SeqCst);
+    graph.start().unwrap();
+
+    let producer = Arc::clone(&graph);
+    run_with_timeout("drop_newest rejection", move || {
+        let input = producer.input("in").unwrap();
+        input
+            .send(input_drop_newest_packet().at(Timestamp(0)))
+            .unwrap();
+        assert_eq!(
+            producer.input_queue_stats(0, 0).unwrap().queued_packets,
+            1,
+            "first packet was not queued"
+        );
+        input
+            .send(input_drop_newest_packet().at(Timestamp(1)))
+            .unwrap();
+    });
+
+    assert!(
+        INPUT_DROP_NEWEST_REENTERED.load(Ordering::SeqCst),
+        "drop_newest rejected payload destructor did not reenter input_queue_stats"
+    );
+    assert_eq!(graph.input_queue_stats(0, 0).unwrap().queued_packets, 1);
+    finish(&graph);
+}
+
+static INPUT_LATEST_GRAPH: OnceLock<Arc<Graph>> = OnceLock::new();
+static INPUT_LATEST_REENTERED: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "C" fn input_latest_drop(ptr: *mut c_void) {
+    let reentered = INPUT_LATEST_GRAPH
+        .get()
+        .expect("latest graph was not installed")
+        .input_queue_stats(0, 0)
+        .is_some();
+    if reentered {
+        INPUT_LATEST_REENTERED.store(true, Ordering::SeqCst);
+    }
+    unsafe { drop_foreign(ptr) };
+}
+
+fn input_latest_packet() -> Packet {
+    unsafe {
+        Packet::from_foreign(
+            Box::into_raw(Box::new(0u8)) as *mut c_void,
+            fnv1a_type_id("lmflow.test.QueueDestructorInputLatest"),
+            Some(input_latest_drop),
+        )
+    }
+}
+
+#[test]
+fn latest_eviction_drops_payload_after_input_queue_unlock() {
+    init();
+    let graph = Arc::new(
+        common::graph_from_yaml(
+            r#"
+executors:
+  - { name: host, type: DelegatingExecutor }
+nodes:
+  - name: sink
+    kernel: QueueDestructorTwoInputSink
+    executor: host
+    input_ports: [in, gate]
+    output_ports: []
+    input_queues:
+      ports:
+        in: { packets: 1, overflow: latest }
+input_ports: [in, gate]
+"#,
+        )
+        .unwrap(),
+    );
+    INPUT_LATEST_GRAPH.set(Arc::clone(&graph)).unwrap();
+    INPUT_LATEST_REENTERED.store(false, Ordering::SeqCst);
+    graph.start().unwrap();
+
+    let producer = Arc::clone(&graph);
+    run_with_timeout("latest eviction", move || {
+        let input = producer.input("in").unwrap();
+        input.send(input_latest_packet().at(Timestamp(0))).unwrap();
+        assert_eq!(
+            producer.input_queue_stats(0, 0).unwrap().queued_packets,
+            1,
+            "first packet was not queued"
+        );
+        input.send(input_latest_packet().at(Timestamp(1))).unwrap();
+    });
+
+    assert!(
+        INPUT_LATEST_REENTERED.load(Ordering::SeqCst),
+        "latest evicted payload destructor did not reenter input_queue_stats"
     );
     assert_eq!(graph.input_queue_stats(0, 0).unwrap().queued_packets, 1);
     finish(&graph);

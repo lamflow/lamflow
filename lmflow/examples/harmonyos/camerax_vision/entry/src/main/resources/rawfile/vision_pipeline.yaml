@@ -13,7 +13,7 @@
 #   - max_queue_size: 2       soft warning watermark
 #   - max_queued_packets: 4   hard ingress watermark -> lmflow_input_try_send returns WOULD_BLOCK
 #                             so CameraKit ImageReceiver callback thread never stalls
-#   - input_policy fixed_size(2) on each node drops stale frames instead of building latency
+#   - input_queues (packets=2, overflow=drop_oldest) on each node drops stale frames instead of building latency
 #   - output pollers use capacity=1 + LMFLOW_POLLER_LATEST (never block workers)
 #   - buffer_pool_max_bytes: 8 MiB reuses overlay RGBA buffers across frames
 #
@@ -38,9 +38,9 @@ nodes:
     executor: vision_pool
     input_ports: [camera_frame]
     output_ports: [resized_frame]
-    input_policy:
-      type: fixed_size
-      capacity: 2
+    input_queues:
+      packets: 2
+      overflow: drop_oldest
     options:
       width: 320
       height: 240
@@ -51,9 +51,9 @@ nodes:
     executor: vision_pool
     input_ports: [resized_frame]
     output_ports: [metrics_json, edge_rgba]
-    input_policy:
-      type: fixed_size
-      capacity: 2
+    input_queues:
+      packets: 2
+      overflow: drop_oldest
     on_error: skip
     options:
       mode: edges

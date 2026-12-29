@@ -14,7 +14,7 @@ AVCaptureSession (720p NV12 or 32BGRA)
        └─ CVPixelBufferLockBaseAddress(.readOnly)
             └─ lmflow_packet_adopt_buffer(LMFLOW_BUF_FLAG_READONLY, strides=[bytesPerRow, ...])
                  ├─ WOULD_BLOCK -> lmflow_packet_drop -> CVPixelBufferUnlockBaseAddress (zero stall)
-                 └─ Accepted -> LMFlow ThreadPoolExecutor (2 threads, fixed_size(2))
+                 └─ Accepted -> LMFlow ThreadPoolExecutor (2 threads, input_queues: packets=2, overflow=drop_oldest)
                       ├─ preprocess: ResizeKernel (live-resizable 320x240 / 480x360 / 640x480)
                       └─ analyze:    CameraVisionKernel (edges / motion / thermal / luma / color)
                            ├─ metrics_json  (Poller LATEST, cap=1) ─┐

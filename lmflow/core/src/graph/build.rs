@@ -202,17 +202,22 @@ impl GraphInner {
 
             let input_ports = input_edges
                 .into_iter()
-                .zip(ins.names().iter())
+                .zip(plan.input_queue_configs[idx].iter().copied())
                 .zip(back_edge_mask[idx].iter().copied())
                 .zip(sticky_input_mask[idx].iter().copied())
-                .map(|(((edge, port_name), is_back_edge), sticky_flag)| {
+                .map(|(((edge, queue_cfg), is_back_edge), sticky_flag)| {
                     let (is_sticky, sticky_require_initial) = match sticky_flag {
                         Some(require_initial) => (true, require_initial),
                         None => (false, false),
                     };
+                    let (capacity, overflow) = match queue_cfg {
+                        Some(resolved) => (resolved.capacity, resolved.overflow),
+                        None => (None, crate::config::OverflowPolicy::Block),
+                    };
                     InputPort::new(
                         edge,
-                        n.input_queues.effective_capacity(port_name),
+                        capacity,
+                        overflow,
                         is_back_edge,
                         is_sticky,
                         sticky_require_initial,

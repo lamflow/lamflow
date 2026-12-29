@@ -351,3 +351,67 @@ output_ports: [high, low]
     assert!(dot.contains("confidence gte 0.8"), "{dot}");
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn input_queues_overflow_reports_in_json_and_dot_and_rejects_fixed_size() {
+    let valid_path = write_config(
+        r#"
+nodes:
+  - name: consumer
+    kernel: NotLinkedYet
+    input_ports: [in]
+    output_ports: [out]
+    input_queues: { packets: 2, overflow: drop_oldest }
+input_ports: [in]
+output_ports: [out]
+"#,
+    );
+    let json_output = Command::new(env!("CARGO_BIN_EXE_lmflow"))
+        .args(["check-config", valid_path.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(json_output.status.success(), "{json_output:?}");
+    let value: serde_json::Value = serde_json::from_slice(&json_output.stdout).unwrap();
+    assert_eq!(value["nodes"][0]["input_queue_packets"], 2);
+    assert_eq!(value["nodes"][0]["input_queue_overflow"], "drop_oldest");
+
+    let dot_output = Command::new(env!("CARGO_BIN_EXE_lmflow"))
+        .args(["check-config", valid_path.to_str().unwrap(), "--dot"])
+        .output()
+        .unwrap();
+    assert!(dot_output.status.success(), "{dot_output:?}");
+    let dot = String::from_utf8(dot_output.stdout).unwrap();
+    assert!(
+        dot.contains(r#"xlabel="queue 2 packets (drop_oldest)""#),
+        "{dot}"
+    );
+    std::fs::remove_file(valid_path).unwrap();
+
+    let legacy_path = write_config(
+        r#"
+nodes:
+  - name: consumer
+    kernel: NotLinkedYet
+    input_ports: [in]
+    output_ports: [out]
+    input_policy: { type: fixed_size, capacity: 2 }
+input_ports: [in]
+output_ports: [out]
+"#,
+    );
+    let legacy_out = Command::new(env!("CARGO_BIN_EXE_lmflow"))
+        .args(["check-config", legacy_path.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(!legacy_out.status.success());
+    let legacy_json: serde_json::Value = serde_json::from_slice(&legacy_out.stdout).unwrap();
+    assert_eq!(legacy_json["ok"], false);
+    assert!(
+        legacy_json["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("fixed_size"),
+        "{legacy_json}"
+    );
+    std::fs::remove_file(legacy_path).unwrap();
+}

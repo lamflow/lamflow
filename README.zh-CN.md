@@ -242,7 +242,7 @@ class PassThroughKernel : public lmflow::Kernel {
 | `Graph` | 通过 YAML 声明的计算图，负责建图校验、启动、输入关闭、复位复用与终止 |
 | `Node` | 图中的节点，持有一个算子实例（另支持 `type: route` / `type: block` 控制流节点） |
 | `Kernel` | 业务逻辑实现，包含 `Initialize / BeginRun / Process / EndRun / Shutdown` 与 `GetContract` |
-| `Edge / Port` | 具名端口连接，承载有界时间戳包队列，支持 `sync` / `immediate` / `fixed_size` / `sync_set` / `batch` 输入策略与 `back_edges` 反馈回路 |
+| `Edge / Port` | 具名端口连接，承载时间戳包队列，支持 `sync` / `immediate` / `sync_set` / `batch` 输入策略、按端口配置的 `input_queues`（`block` / `drop_oldest` / `drop_newest` / `latest`）与 `back_edges` 反馈回路 |
 | `Packet` | 不可变 `Arc` 共享载荷 + 微秒时间戳；支持 O(1) 零拷贝转发与写时复制（CoW） |
 | `Contract` | 建图期跨边静态校验端口类型契约，并可通过 `lmflow kernels --contracts` 机器可读探测 |
 | `Poller / Observer` | 拉取或推送消费图输出；有界 Poller 支持 `block` / `drop` / `latest` 策略 |

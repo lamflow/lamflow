@@ -10,7 +10,7 @@ Ready-to-run RTSP ingestion, H.264 decode + browser preview, deterministic `.lmr
 | [`run_demo.py`](run_demo.py) | One-command launcher that starts the mock camera (or connects to `--rtsp-url`), discovers plugins, opens Web Inspector + live control plane, and supports `--check` and `--smoke`. |
 | [`live_control.py`](live_control.py) | Zero-dependency CLI client for `GET /api/snapshot` and `GET/POST /api/nodes/<name>/options` (`--ui-control`). |
 | [`rtsp_ingest.yaml`](rtsp_ingest.yaml) | Pure-socket zero-FFmpeg RTSP ingest (`RtspSource -> SinkKernel`). |
-| [`rtsp_decode_preview.yaml`](rtsp_decode_preview.yaml) | Live RTSP -> FFmpeg `VideoDecode (h264, on_error: skip)` -> `MjpegHttpSink` with lossy `fixed_size(2)` preview queue. |
+| [`rtsp_decode_preview.yaml`](rtsp_decode_preview.yaml) | Live RTSP -> FFmpeg `VideoDecode (h264, on_error: skip)` -> `MjpegHttpSink` with lossy `input_queues: { packets: 2, overflow: drop_oldest }` preview queue. |
 | [`rtsp_record.yaml`](rtsp_record.yaml) | Capture live RTSP H.264 access units and timestamps to a deterministic `.lmrec` archive (`PacketRecorder`). |
 | [`rtsp_replay_preview.yaml`](rtsp_replay_preview.yaml) | Deterministically replay a `.lmrec` capture through `VideoDecode -> MjpegHttpSink` offline. |
 

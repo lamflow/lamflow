@@ -168,17 +168,20 @@ pub(crate) fn render_plan(plan: &crate::config::GraphPlan) -> String {
         if let Some(producer) = edge.producer {
             dot.push_str(&format!("  node_{producer} -> {edge_id};\n"));
         }
-        for consumer in &edge.consumers {
-            let node = &plan.config.nodes[*consumer];
-            let capacity = node
-                .input_queues
-                .ports
-                .get(&edge.name)
-                .and_then(|limits| limits.packets)
-                .unwrap_or(node.input_queues.packets);
+        for &(consumer, port) in &edge.consumer_ports {
+            let node = &plan.config.nodes[consumer];
             let mut attributes = vec![format!("label=\"{}\"", escape(&edge.name))];
-            if capacity != 0 {
-                attributes.push(format!("xlabel=\"queue {capacity} packets\""));
+            if let Some(queue_cfg) = plan.input_queue_configs[consumer][port] {
+                if let Some(capacity) = queue_cfg.capacity {
+                    if queue_cfg.overflow.is_lossy() {
+                        attributes.push(format!(
+                            "xlabel=\"queue {capacity} packets ({})\"",
+                            queue_cfg.overflow.as_str()
+                        ));
+                    } else {
+                        attributes.push(format!("xlabel=\"queue {capacity} packets\""));
+                    }
+                }
             }
             if node.back_edges.contains(&edge.name) {
                 attributes.extend([

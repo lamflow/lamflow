@@ -18,7 +18,7 @@ LMFlow 将计算抽象为 YAML 声明的有向数据流图：节点承载 **Kern
         ▼
   纯 Rust 调度引擎（lmflow-core）
   · 严格锁序调度器 · ThreadPool / Delegating 执行器
-  · Sync / Immediate / FixedSize / SyncSet / Batch 输入策略
+  · Sync / Immediate / SyncSet / Batch 输入策略 + 按端口 input_queues（block / drop_oldest / drop_newest / latest）
   · 有界背压 · Graph 级缓冲池 · Watchdog · Trace & DOT 诊断
         │  Plugin ABI v3（lmflow/plugin.h — 运行时动态加载）
         ▼

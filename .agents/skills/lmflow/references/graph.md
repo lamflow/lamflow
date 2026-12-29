@@ -59,7 +59,7 @@ Every node declares exactly one of `kernel`, `type`, or `block`.
 | `max_in_flight` | Maximum concurrent `process` calls (`0`/`1` = serial default). |
 | `options` | Kernel-specific option value (usually a mapping). |
 | `input_policy` | How forward inputs group into processing calls. |
-| `input_queues` | Lossless forward input queue capacities (`packets` and per-port `ports`). |
+| `input_queues` | Forward input queue capacity and overflow semantics (`packets`, `overflow`: `block` \| `drop_oldest` \| `drop_newest` \| `latest`, and per-port `ports`). |
 | `back_edges` | Input port names acting as capacity-1 latest-value feedback registers. |
 | `sticky_inputs` | Acyclic capacity-1 non-consuming latest-value inputs (`port` or `{ port, require_initial }`). |
 | `on_error` | `abort` (default) or `skip` (drop failing packet, advance timestamp bound, count + warn). |
@@ -212,23 +212,18 @@ nodes:
 - `rate` applies only to source nodes (0 inputs), must be positive and finite
   (Hz), and rejects `max_in_flight > 1`.
 
-## Input policies and lossless `input_queues`
+## Input policies and `input_queues`
 
-`input_policy` controls how forward inputs become one processing call:
+`input_policy` controls how forward inputs become one processing call (orthogonal to queue sizing/overflow):
 
 | Type | Behavior |
 |---|---|
 | `sync` | Default. Wait for all forward inputs and align by timestamp. |
 | `immediate` | Each forward input triggers independently. |
-| `fixed_size` | Lossy bounded queue (`capacity >= 1`); drops the oldest packet when full (counted + warned). |
 | `sync_set` | Partition all forward inputs into groups (`sets`); any ready group triggers. |
 | `batch` | Collect `capacity >= 1` aligned tuples into one call; flush after `max_wait_ms` (if `> 0`) or at stream close. |
 
 Examples:
-
-```yaml
-input_policy: { type: fixed_size, capacity: 2 }
-```
 
 ```yaml
 input_policy:
@@ -240,23 +235,32 @@ input_policy:
 input_policy: { type: batch, capacity: 8, max_wait_ms: 20 }
 ```
 
-Lossless per-node / per-port queue capacities use `input_queues`:
+Per-node and per-port queue capacities and overflow semantics live under `input_queues`:
 
 ```yaml
 input_queues:
   packets: 16
+  overflow: block
   ports:
-    fast_stream: { packets: 64 }
-    unbounded_stream: { packets: 0 }
+    camera: { packets: 2, overflow: drop_oldest }
+    latest_pose: { packets: 1, overflow: latest }
+    events: { packets: 64, overflow: drop_newest }
+    unbounded_stream: { packets: 0, overflow: block }
 ```
 
 Rules:
 
-- `packets: 0` means unbounded; `ports.<name>.packets` overrides the node
-  default for that input port (`0` overrides back to unbounded).
-- `input_queues` provides cooperative lossless backpressure without blocking
-  worker threads. It is mutually exclusive with lossy `input_policy: fixed_size`
-  and cannot override `back_edges` or `sticky_inputs` ports.
+- `packets` (default `0` = unbounded) and `overflow` (default `block`) inherit
+  independently from node-level defaults into each ordinary forward port.
+- `overflow: block` provides cooperative lossless backpressure without blocking
+  worker threads on internal edges (`packets > 0`); bounded `block` is rejected
+  on direct graph-input edges (use graph-level `max_queued_packets` or a lossy
+  overflow policy instead).
+- `drop_oldest` and `drop_newest` require finite `packets >= 1`; `latest`
+  requires explicit `packets: 1`.
+- `input_queues` cannot set non-default config on zero-forward-input nodes,
+  inline `block` inner stages, or subgraph instance nodes, and cannot specify
+  any explicit `ports.<name>` entry for `back_edges` or `sticky_inputs`.
 - `sync_set` must partition every driving (non-back-edge, non-sticky) input port exactly once.
 - `batch` capacity counts aligned tuples. Optional `max_wait_ms > 0` arms a
   partial-batch flush deadline on the first aligned tuple (never extended by
@@ -374,8 +378,7 @@ nodes:
    `max_in_flight <= 1`.
 7. `max_in_flight` is compatible with the executor, kernel, and `block` limit
    (`<= 1`).
-8. `input_queues` is not combined with `fixed_size` or `back_edges`, and
-   single-input `batch` capacity fits within effective queue capacity.
+8. `input_queues` obeys the `(packets, overflow)` truth table (bounded `block` internal-only, lossy finite, `latest` requires `packets: 1`), does not target `back_edges`/`sticky_inputs`/zero-input/block-stage/subgraph-instance nodes, and single-input `batch` capacity fits within effective queue capacity.
 9. CLI `run` graphs have empty top-level `input_ports` and `output_ports`.
 10. `lmflow check-config graph.yaml --json` succeeds and all `diagnostics`
     warnings are resolved or intentional.

@@ -1118,6 +1118,7 @@ pub fn snapshot_to_json(snap: &GraphDiagnosticsSnapshot, graph_path: &str) -> Va
                         "edge_name": q.edge_name,
                         "producer_name": q.producer_name,
                         "packet_capacity": q.packet_capacity,
+                        "overflow": q.overflow.as_str(),
                         "queued_packets": q.queued_packets,
                         "queued_bytes": q.queued_bytes,
                         "reserved_packets": q.reserved_packets,
@@ -1127,6 +1128,10 @@ pub fn snapshot_to_json(snap: &GraphDiagnosticsSnapshot, graph_path: &str) -> Va
                         "blocked_for_us": q.blocked_for_us,
                         "block_events": q.block_events,
                         "total_blocked_us": q.total_blocked_us,
+                        "dropped_oldest": q.dropped_oldest,
+                        "dropped_newest": q.dropped_newest,
+                        "dropped_latest": q.dropped_latest,
+                        "dropped_packets": q.dropped_packets,
                         "is_back_edge": q.is_back_edge,
                         "is_sticky": q.is_sticky,
                     })
@@ -2080,6 +2085,27 @@ fn render_prometheus_internal(
                 );
             }
         }
+
+        let _ = writeln!(
+            out,
+            "# HELP lmflow_input_queue_dropped_packets_total Cumulative dropped packets on node input port."
+        );
+        let _ = writeln!(
+            out,
+            "# TYPE lmflow_input_queue_dropped_packets_total counter"
+        );
+        for n in &snap.nodes {
+            for q in &n.input_queues {
+                let _ = writeln!(
+                    out,
+                    "lmflow_input_queue_dropped_packets_total{{node=\"{}\",port=\"{}\",overflow=\"{}\"}} {}",
+                    prom_escape(&n.name),
+                    prom_escape(&q.port_name),
+                    q.overflow.as_str(),
+                    q.dropped_packets
+                );
+            }
+        }
     }
 
     if !snap.edges.is_empty() {
@@ -2404,6 +2430,27 @@ fn render_otlp_internal(
                             &now_ns,
                             vec![otlp_attr("node", &n.name), otlp_attr("port", &q.port_name)],
                             q.block_events as i64,
+                        )
+                    })
+                })
+                .collect(),
+        ));
+        metrics.push(otlp_counter(
+            "lmflow.input_queue.dropped_packets",
+            "{packet}",
+            "Cumulative dropped packets on node input port.",
+            snap.nodes
+                .iter()
+                .flat_map(|n| {
+                    n.input_queues.iter().map(|q| {
+                        otlp_int_point(
+                            &now_ns,
+                            vec![
+                                otlp_attr("node", &n.name),
+                                otlp_attr("port", &q.port_name),
+                                otlp_attr("overflow", q.overflow.as_str()),
+                            ],
+                            q.dropped_packets as i64,
                         )
                     })
                 })

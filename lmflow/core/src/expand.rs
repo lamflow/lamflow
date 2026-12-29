@@ -365,7 +365,7 @@ fn reject_instance_node_fields(node: &NodeConfig, node_path: &str) -> Result<()>
     {
         fields.push("input_policy");
     }
-    if node.input_queues.packets != 0 || !node.input_queues.ports.is_empty() {
+    if !node.input_queues.is_default() {
         fields.push("input_queues");
     }
     if !node.back_edges.is_empty() {

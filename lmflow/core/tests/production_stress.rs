@@ -132,7 +132,7 @@ nodes:
     executor: "pool"
     input_ports: ["in"]
     output_ports: ["fast_out"]
-    input_policy: { type: fixed_size, capacity: 2 }
+    input_queues: { packets: 2, overflow: drop_oldest }
     options: { delay_us: 300 }
   - name: "sink_a"
     kernel: "StressSink"

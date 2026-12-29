@@ -103,6 +103,11 @@ pub(super) struct InputQueueStats {
     pub(super) blocked_total_us: AtomicU64,
     /// 0 = 当前未阻塞；否则为相对 graph epoch 的微秒数 + 1。
     blocked_since_us: AtomicI64,
+    pub(super) dropped_oldest: AtomicU64,
+    pub(super) dropped_newest: AtomicU64,
+    pub(super) dropped_latest: AtomicU64,
+    pub(super) dropped_feedback: AtomicU64,
+    pub(super) dropped_feedback_closed: AtomicU64,
 }
 
 impl InputQueueStats {
@@ -138,12 +143,46 @@ impl InputQueueStats {
             .saturating_add(self.blocked_for_us(now_us, ordering))
     }
 
+    /// Atomically add `n` drops for `cause` and return `Some((before, after))` for
+    /// per-(consumer, port, cause) warning throttling. Returns `None` for non-dropping sticky causes.
+    pub(super) fn record_drop(
+        &self,
+        cause: super::node::InputDropCause,
+        n: u64,
+    ) -> Option<(u64, u64)> {
+        let counter = match cause {
+            super::node::InputDropCause::DropOldest => &self.dropped_oldest,
+            super::node::InputDropCause::DropNewest => &self.dropped_newest,
+            super::node::InputDropCause::Latest => &self.dropped_latest,
+            super::node::InputDropCause::FeedbackRegister => &self.dropped_feedback,
+            super::node::InputDropCause::FeedbackRegisterClosed => &self.dropped_feedback_closed,
+            super::node::InputDropCause::StickyOverwrite
+            | super::node::InputDropCause::StickyRetired => return None,
+        };
+        let before = counter.fetch_add(n, Ordering::Relaxed);
+        Some((before, before + n))
+    }
+
+    pub(super) fn total_dropped(&self, ordering: Ordering) -> u64 {
+        self.dropped_oldest
+            .load(ordering)
+            .saturating_add(self.dropped_newest.load(ordering))
+            .saturating_add(self.dropped_latest.load(ordering))
+            .saturating_add(self.dropped_feedback.load(ordering))
+            .saturating_add(self.dropped_feedback_closed.load(ordering))
+    }
+
     pub(super) fn reset(&self) {
         self.peak_packets.store(0, Ordering::Relaxed);
         self.peak_bytes.store(0, Ordering::Relaxed);
         self.block_events.store(0, Ordering::Relaxed);
         self.blocked_total_us.store(0, Ordering::Relaxed);
         self.blocked_since_us.store(0, Ordering::Relaxed);
+        self.dropped_oldest.store(0, Ordering::Relaxed);
+        self.dropped_newest.store(0, Ordering::Relaxed);
+        self.dropped_latest.store(0, Ordering::Relaxed);
+        self.dropped_feedback.store(0, Ordering::Relaxed);
+        self.dropped_feedback_closed.store(0, Ordering::Relaxed);
     }
 }
 
@@ -601,7 +640,7 @@ impl GraphInner {
                 let input = &node.input_ports[port];
                 if input.is_back_edge
                     || input.is_sticky
-                    || matches!(node.policy, InputPolicy::FixedSize { .. })
+                    || input.overflow != crate::config::OverflowPolicy::Block
                 {
                     continue;
                 }
@@ -613,9 +652,9 @@ impl GraphInner {
                     self.resume_blocked_flushes_after_rollback();
                     return Err(Error::Kernel(format!(
                         "node `{}` emits a batch of {count} packets to edge `{}`, exceeding consumer \
-                         `{}` input port `{}` effective packet capacity {capacity}; set \
+                         `{}` input port `{}` effective packet capacity {capacity} (overflow=block); set \
                          `input_queues.packets` or `input_queues.ports.{}.packets` to at least {count}, \
-                         or emit smaller batches",
+                         use a lossy overflow policy, or emit smaller batches",
                         self.nodes[producer].name,
                         self.edges[edge].name,
                         node.name,
@@ -878,20 +917,10 @@ mod blocked_flush_tests {
         let ay = edge_id(inner, "y");
 
         inner.nodes[sink_x].input_ports[0]
-            .enqueue(
-                &[Packet::from_i64(1).at(Timestamp(1))],
-                None,
-                &inner.shared,
-                None,
-            )
+            .enqueue(&[Packet::from_i64(1).at(Timestamp(1))], &inner.shared, None)
             .unwrap();
         inner.nodes[sink_y].input_ports[0]
-            .enqueue(
-                &[Packet::from_i64(2).at(Timestamp(2))],
-                None,
-                &inner.shared,
-                None,
-            )
+            .enqueue(&[Packet::from_i64(2).at(Timestamp(2))], &inner.shared, None)
             .unwrap();
         stage_one(inner, b, 0, 3);
         {
@@ -950,12 +979,7 @@ mod blocked_flush_tests {
             let producer = node_id(inner, "producer");
             let sink = node_id(inner, "sink");
             inner.nodes[sink].input_ports[0]
-                .enqueue(
-                    &[Packet::from_i64(1).at(Timestamp(1))],
-                    None,
-                    &inner.shared,
-                    None,
-                )
+                .enqueue(&[Packet::from_i64(1).at(Timestamp(1))], &inner.shared, None)
                 .unwrap();
             stage_one(inner, producer, 0, 2);
 
@@ -1018,20 +1042,10 @@ mod blocked_flush_tests {
             let ay = edge_id(inner, "y");
 
             inner.nodes[sink_x].input_ports[0]
-                .enqueue(
-                    &[Packet::from_i64(1).at(Timestamp(1))],
-                    None,
-                    &inner.shared,
-                    None,
-                )
+                .enqueue(&[Packet::from_i64(1).at(Timestamp(1))], &inner.shared, None)
                 .unwrap();
             inner.nodes[sink_y].input_ports[0]
-                .enqueue(
-                    &[Packet::from_i64(2).at(Timestamp(2))],
-                    None,
-                    &inner.shared,
-                    None,
-                )
+                .enqueue(&[Packet::from_i64(2).at(Timestamp(2))], &inner.shared, None)
                 .unwrap();
 
             std::thread::scope(|scope| {

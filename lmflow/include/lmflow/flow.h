@@ -868,8 +868,9 @@ void lmflow_graph_free(LMFlowGraph*);
  *   - 全局硬机制是**包数水位** max_queued_packets,它把压力
  *     转化为**图输入口**背压:满时 lmflow_input_send 等排水,lmflow_input_try_send
  *     立即返回 LMFLOW_ERR_WOULD_BLOCK。默认 0 = 不限。
- *   - 内部边可用 input_queues.packets 做无损协作式背压,或用 input_policy:
- *     fixed_size 做有损固定队列。
+ *   - 内部边可用 input_queues (overflow: block) 做无损协作式背压;
+ *     任意普通正向输入口(含图输入口)可用 input_queues (overflow: drop_oldest /
+ *     drop_newest / latest) 做有损有界队列。
  *
  * 为什么内部边不设硬上界:否则「扇出后再汇合」的合法 DAG 会死锁 ——
  *      A ─┬─► B(慢) ─┐
@@ -1114,7 +1115,8 @@ const char* lmflow_graph_last_error(LMFlowGraph*);
  *         control: { packets: 0 }
  * 默认值作用于每个正向输入口;端口覆盖替换默认值,显式 0 = 不限。
  * 满时生产者保留已完成输出并让出 worker,下游出队后恢复,因此不会用「阻塞 worker」
- * 的方式把 diamond 图锁死。不可与有损 input_policy: fixed_size 同时使用。
+ * 的方式把 diamond 图锁死。也可在同一字段中按端口分别配置 overflow: block(默认无损,
+ * 仅内部边支持有界)/ drop_oldest / drop_newest / latest(容量恒为 1)。
  *
  * 因此给整张图一个总预算(YAML 顶层):
  *     max_queued_packets: 500          # 全图在途包数上限(0 = 不限)
@@ -1251,27 +1253,22 @@ const char* lmflow_graph_to_chrome_trace(LMFlowGraph*);
 /* 指定边的当前积压包数;端口不存在返回 LMFLOW_INVALID_ID。 */
 size_t lmflow_graph_queue_depth(LMFlowGraph*, const char* port);
 
-/* 该边累计**被丢弃**的包数(仅 fixed_size 输入策略会丢包,见下)。
- * 丢包绝不静默:除本计数外,首次丢弃还会打一条 WARN 日志。 */
+/* 该边累计**被丢弃**的包数(含各下游端口的 drop_oldest/drop_newest/latest 及反馈边替换)。
+ * 丢包绝不静默:除本计数外,按 (消费者, 端口, 原因) 在首次及 2 的幂次时打 WARN 日志。 */
 uint64_t lmflow_graph_dropped_count(LMFlowGraph*, const char* port);
 
-/* ---------- 输入策略(节点级可配,在 YAML 里声明)----------
- * 「多个输入口如何凑成一次 Process」+「队列满了怎么办」被抽成**可插拔策略**,
- * 而不是写死在引擎里 —— 这样实时丢帧与(A 阶段的)时间戳对齐共用同一个扩展点。
+/* ---------- 输入策略与输入队列(节点级可配,在 YAML 里声明)----------
+ * 输入触发语义(input_policy)与队列容量/溢出语义(input_queues)完全正交:
  *
  *   nodes:
  *     - name: "detect"
  *       kernel: "Detector"
  *       input_ports: ["frames"]
- *       input_policy: { type: "fixed_size", capacity: 2 }
+ *       input_queues: { packets: 2, overflow: "drop_oldest" }
  *
- * type 取值:
- *   "sync"       默认。所有输入口齐备才触发。
- *                B 阶段 = 每口至少一个包;A 阶段 = 按时间戳对齐。
+ * input_policy.type 取值(决定多个输入口如何凑成一次 Process):
+ *   "sync"       默认。所有输入口齐备才触发,按时间戳对齐。
  *   "immediate"  各输入口独立触发,不等其它口。适合无需对齐的旁路处理。
- *   "fixed_size" 有界 + **满则丢弃最旧的包**,容量由 capacity 指定(默认 1)。
- *                实时场景必备:摄像头 30fps 而算子只跑 10fps 时,
- *                无界队列会让内存无限增长,丢旧帧才是正确取舍。
  *   "sync_set"   分组对齐:用 sets 把输入口分成若干组,**组内**按时间戳对齐,
  *                组间互不等待。仅当确实需要「组间互不等待」时使用;
  *                单个 set 覆盖全部输入口与默认 sync 等价,应直接省略。
@@ -1279,8 +1276,11 @@ uint64_t lmflow_graph_dropped_count(LMFlowGraph*, const char* port);
  *   "batch"      攒够 capacity 个**按时间戳对齐元组**再一次性交给算子,支持多个输入口。
  *                算子里用 lmflow_ctx_input_count / _input_at 遍历这一批。
  *
- * 注意 fixed_size 是**有意的有损**策略,且不会阻塞上游 ——
- * 因此它与「内部边不背压」(见设计文档 §7.5)并不冲突,而是其配套的内存约束手段。 */
+ * input_queues.overflow 取值(决定各普通正向输入口队列满时的行为):
+ *   "block"       默认。无损协作式背压(仅内部边支持 packets > 0;packets: 0 为无界)。
+ *   "drop_oldest" 有界(packets >= 1),满时驱逐队头最旧包并保留最新包。
+ *   "drop_newest" 有界(packets >= 1),满时丢弃新到包并保留已有旧包。
+ *   "latest"      仅保留最新 1 个包(必须显式 packets: 1)。 */
 
 #ifdef __cplusplus
 } /* extern "C" */

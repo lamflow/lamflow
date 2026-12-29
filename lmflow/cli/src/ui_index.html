@@ -1125,10 +1125,11 @@ tr:hover td{background:rgba(88,166,255,.06)}
         let tags = "";
         if(q.is_sticky) tags += ' <span class="badge sticky">sticky</span>';
         if(q.is_back_edge) tags += ' <span class="badge back">feedback</span>';
+        if(!q.is_sticky && !q.is_back_edge && q.overflow && q.overflow !== "block") tags += ' <span class="badge">' + esc(q.overflow) + '</span>';
         if(q.blocked) tags += ' <span class="badge blocked">blocked '+esc(fmtUs(q.blocked_for_us))+'</span>';
         html += '<div class="kv"><div class="kv-k">'+esc(q.port_name)+' ← '+esc(q.edge_name)+tags+'</div>'
           + '<div class="kv-v">'+q.queued_packets+' / '+cap+' pkt · peak '+q.peak_queued_packets+' · '+esc(fmtBytes(q.queued_bytes))+'</div>'
-          + '<div class="kpi-sub">bp events '+q.block_events+' ('+esc(fmtUs(q.total_blocked_us))+')</div>'
+          + '<div class="kpi-sub">bp events '+q.block_events+' ('+esc(fmtUs(q.total_blocked_us))+')' + (q.dropped_packets ? ' · dropped ' + q.dropped_packets : '') + '</div>'
           + (q.packet_capacity ? '<div class="bar-track"><div class="bar-fill" style="width:'+ratio+'%;background:'+(q.blocked?'#f85149':'#58a6ff')+'"></div></div>' : '')
           + '</div>';
       });
@@ -1188,10 +1189,11 @@ tr:hover td{background:rgba(88,166,255,.06)}
       const qs = [];
       (snap.nodes||[]).forEach(n => (n.input_queues||[]).forEach(q => qs.push({node:n.name,...q})));
       if(!qs.length){ w.innerHTML = '<div class="empty">No input queues.</div>'; return; }
-      w.innerHTML = '<table><thead><tr><th>Node</th><th>Port</th><th>Role</th><th class="num">Queued</th><th class="num">Cap</th><th class="num">Peak</th><th class="num">Bytes</th><th class="num">BP Events</th><th class="num">BP Total</th></tr></thead><tbody>'
-        + qs.map(q => '<tr><td>'+esc(q.node)+'</td><td>'+esc(q.port_name)+'</td><td>'+(q.is_sticky?'sticky':q.is_back_edge?'feedback':'normal')+(q.blocked?' · BLOCKED':'')+'</td>'
+      w.innerHTML = '<table><thead><tr><th>Node</th><th>Port</th><th>Role</th><th>Overflow</th><th class="num">Queued</th><th class="num">Cap</th><th class="num">Peak</th><th class="num">Bytes</th><th class="num">Dropped</th><th class="num">BP Events</th><th class="num">BP Total</th></tr></thead><tbody>'
+        + qs.map(q => '<tr><td>'+esc(q.node)+'</td><td>'+esc(q.port_name)+'</td><td>'+(q.is_sticky?'sticky':q.is_back_edge?'feedback':'normal')+(q.blocked?' · BLOCKED':'')+'</td><td>'+(q.is_sticky||q.is_back_edge?'—':esc(q.overflow||'block'))+'</td>'
           + '<td class="num">'+q.queued_packets+'</td><td class="num">'+(q.packet_capacity??'∞')+'</td>'
           + '<td class="num">'+q.peak_queued_packets+'</td><td class="num">'+esc(fmtBytes(q.queued_bytes))+'</td>'
+          + '<td class="num">'+(q.dropped_packets||0)+'</td>'
           + '<td class="num">'+q.block_events+'</td><td class="num">'+esc(fmtUs(q.total_blocked_us))+'</td></tr>').join("")
         + '</tbody></table>';
     } else if(activeTab === "executors"){

@@ -163,7 +163,7 @@ Read [references/graph.md](references/graph.md) when editing topology,
 - **Executor / policy / block / route preflight rejection:** check `rate`
   (source-only, `max_in_flight <= 1`), `DelegatingExecutor` (no threads, no
   source nodes, `max_in_flight <= 1`, no `batch.max_wait_ms > 0`), `input_queues`
-  (mutually exclusive with `fixed_size`, `back_edges`, and `sticky_inputs`),
+  (`overflow`: `block` | `drop_oldest` | `drop_newest` | `latest`; `latest` requires `packets: 1`; lossy requires `packets >= 1`; bounded `block` is internal-edge only; cannot target `back_edges`, `sticky_inputs`, zero-input nodes, inline `block` stages, or subgraph instances),
   and `stats` vs legacy `stats_timing`.
 - **Parameter error:** pass every `${key}` as `key=value` after `--`, omit
   unused keys, and place placeholders only in scalar values (never mapping keys).

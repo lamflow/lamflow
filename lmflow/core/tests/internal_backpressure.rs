@@ -365,7 +365,7 @@ fn wait_done_reports_open_inputs_before_backpressure_stall() {
         r#"
 nodes:
   - { name: producer, kernel: PassThrough, input_ports: [in], output_ports: [mid] }
-  - { name: waiting_join, kernel: InternalBpJoinCount, input_ports: [mid, gate], output_ports: [], input_queues: { packets: 1 } }
+  - { name: waiting_join, kernel: InternalBpJoinCount, input_ports: [mid, gate], output_ports: [], input_queues: { ports: { mid: { packets: 1 } } } }
 input_ports: [in, gate]
 "#,
     )
@@ -720,7 +720,7 @@ executors:
   - { name: pool, num_threads: 1 }
 nodes:
   - { name: producer, kernel: PassThrough, input_ports: [in], output_ports: [mid], executor: pool }
-  - { name: join, kernel: InternalBpPortJoinCount, input_ports: [mid, gate], output_ports: [], executor: pool, input_queues: { packets: 1 } }
+  - { name: join, kernel: InternalBpPortJoinCount, input_ports: [mid, gate], output_ports: [], executor: pool, input_queues: { ports: { mid: { packets: 1 } } } }
 input_ports: [in, gate]
 "#,
     )
@@ -893,7 +893,7 @@ max_queued_bytes: 1024
 }
 
 #[test]
-fn lossless_capacity_cannot_be_combined_with_fixed_size() {
+fn fixed_size_input_policy_is_rejected() {
     register_test_kernels();
     let error = Graph::from_yaml(
         r#"
@@ -902,13 +902,15 @@ nodes:
     kernel: Sink
     input_ports: [in]
     output_ports: []
-    input_queues: { packets: 2 }
     input_policy: { type: fixed_size, capacity: 2 }
 input_ports: [in]
 "#,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("cannot be combined"));
+    assert!(
+        error.to_string().contains("unknown input_policy"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -979,7 +981,7 @@ executors:
   - { name: pool, num_threads: 1 }
 nodes:
   - { name: producer, kernel: PassThrough, input_ports: [in], output_ports: [mid], executor: pool }
-  - { name: waiting_join, kernel: InternalBpJoinCount, input_ports: [mid, never], output_ports: [], input_queues: { packets: 1 } }
+  - { name: waiting_join, kernel: InternalBpJoinCount, input_ports: [mid, never], output_ports: [], input_queues: { ports: { mid: { packets: 1 } } } }
 input_ports: [in, never]
 "#,
     )
@@ -1004,7 +1006,7 @@ executors:
   - { name: pool, num_threads: 2 }
 nodes:
   - { name: producer, kernel: InternalBpEmitOnClose, input_ports: [in], output_ports: [mid], executor: pool }
-  - { name: join, kernel: InternalBpCloseJoinCount, input_ports: [mid, gate], output_ports: [], executor: pool, input_queues: { packets: 1 } }
+  - { name: join, kernel: InternalBpCloseJoinCount, input_ports: [mid, gate], output_ports: [], executor: pool, input_queues: { ports: { mid: { packets: 1 } } } }
 input_ports: [in, gate]
 "#,
     )
@@ -1033,7 +1035,7 @@ fn impossible_alignment_reports_backpressure_stall() {
         r#"
 nodes:
   - { name: producer, kernel: PassThrough, input_ports: [in], output_ports: [mid] }
-  - { name: waiting_join, kernel: InternalBpJoinCount, input_ports: [mid, never], output_ports: [], input_queues: { packets: 1 } }
+  - { name: waiting_join, kernel: InternalBpJoinCount, input_ports: [mid, never], output_ports: [], input_queues: { ports: { mid: { packets: 1 } } } }
 input_ports: [in, never]
 "#,
     )
@@ -1068,7 +1070,7 @@ fn forced_termination_discards_end_run_output_in_every_close_path() {
               - { name: pool, num_threads: 2 }
             nodes:
               - { name: producer, kernel: InternalBpForcedEndEmitter, input_ports: [in], output_ports: [mid], executor: pool }
-              - { name: sink, kernel: InternalBpForcedEndSink, input_ports: [mid, gate], executor: pool, input_queues: { packets: 1 } }
+              - { name: sink, kernel: InternalBpForcedEndSink, input_ports: [mid, gate], executor: pool, input_queues: { ports: { mid: { packets: 1 } } } }
             input_ports: [in, gate]
             "#,
         )

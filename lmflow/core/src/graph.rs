@@ -1114,13 +1114,14 @@ pub(super) struct ExecutorStatsSnapshot {
     pub queued_nodes: Vec<String>,
 }
 
-/// 节点单个输入口的队列与背压统计快照。
+/// 节点单个输入口的队列、溢出与背压统计快照。
 #[derive(Debug, Clone)]
 pub struct InputQueueStatsSnapshot {
     pub node_name: String,
     pub port_name: String,
     pub producer_name: Option<String>,
     pub packet_capacity: Option<usize>,
+    pub overflow: crate::config::OverflowPolicy,
     pub queued_packets: usize,
     pub queued_bytes: u64,
     pub reserved_packets: usize,
@@ -1130,6 +1131,10 @@ pub struct InputQueueStatsSnapshot {
     pub blocked_for_us: u64,
     pub block_events: u64,
     pub total_blocked_us: u64,
+    pub dropped_oldest: u64,
+    pub dropped_newest: u64,
+    pub dropped_latest: u64,
+    pub dropped_packets: u64,
 }
 #[derive(Debug, Clone)]
 pub struct WatermarkBackpressureStatsSnapshot {
@@ -1184,6 +1189,7 @@ pub struct InputQueueDiagnosticsSnapshot {
     pub edge_name: String,
     pub producer_name: Option<String>,
     pub packet_capacity: Option<usize>,
+    pub overflow: crate::config::OverflowPolicy,
     pub queued_packets: usize,
     pub queued_bytes: u64,
     pub reserved_packets: usize,
@@ -1193,6 +1199,10 @@ pub struct InputQueueDiagnosticsSnapshot {
     pub blocked_for_us: u64,
     pub block_events: u64,
     pub total_blocked_us: u64,
+    pub dropped_oldest: u64,
+    pub dropped_newest: u64,
+    pub dropped_latest: u64,
+    pub dropped_packets: u64,
     pub is_back_edge: bool,
     pub is_sticky: bool,
 }

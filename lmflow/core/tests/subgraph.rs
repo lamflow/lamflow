@@ -102,7 +102,8 @@ subgraphs:
     input_ports: [a]
     output_ports: [o]
 nodes:
-  - { name: inst, type: Sub, input_ports: [outer], output_ports: [out] }
+  - { name: src, kernel: PassThrough, input_ports: [outer], output_ports: [mid] }
+  - { name: inst, type: Sub, input_ports: [mid], output_ports: [out] }
 input_ports: [outer]
 output_ports: [out]
 "#,

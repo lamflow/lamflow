@@ -61,7 +61,7 @@
 | 8 | **`LMFlowBuffer` 一个 N 维描述符统管**图像/张量/音频 | 避免 IMAGE/TENSOR/AUDIO 各设一种类型;语义对齐 numpy buffer protocol |
 | 9 | **Python 算子只收发内建类型** | 保持 payload 语言中立。否则 Python 算子的输出接到 C++ 算子上会得到无法解读的指针,且只在运行时暴露;另有 GIL-in-drop 死锁风险 |
 | 10 | **省拷贝用 CoW**(`take_input` + `make_mutable`) | 线性管线全程零拷贝;被扇出共享时才复制,从而不污染其它分支 |
-| 11 | **只有图输入口限流,内部边不对生产者背压** | 内部边设硬上界会让「扇出后汇合」的合法 DAG 死锁(详见 §7.5) |
+| 11 | **只有图输入口限流,内部边不对生产者背压** | 内部边设硬上界会让「扇出后汇合」的合法 DAG 死锁(详见 §7.5)。*注：已由协作式有界 `input_queues`（`overflow: block`）机制细化，详见 [ADR #46](adr-046-unified-forward-input-queue-semantics.md)；直接阻塞执行器工作线程仍严格禁止。* |
 | 12 | **手写 `flow.h` 为权威 + 布局一致性测试**(不用 cbindgen) | header 是给用户看的文档,可读性优先;用 `static_assert` + Rust 测试钉死布局,拿到等价安全性 |
 | 13 | **`flow.hpp` 糖层保留**,但不属于 ABI | 让 C++ 算子写法自然;模板便利全部在用户 TU 内 monomorphize,不过界 |
 | 14 | **OpenCV 不进 core/默认 SDK**,隔离成 `adapters/opencv` 可选组件 | 引擎与 `flow.h`/`flow.hpp` 零图像库依赖；默认配置不查找、不链接、不安装 OpenCV。显式开启 `LMFLOW_BUILD_OPENCV_ADAPTER` 后才提供 `<lmflow/opencv.hpp>` 与 `lmflow::opencv` |
@@ -69,7 +69,7 @@
 | 16 | **节点默认跑在默认线程池(按 CPU 核数)**;宿主线程执行改为显式 `DelegatingExecutor` | 默认不必宿主进入引擎就能推进(旧默认下「只 `send` 不 `wait` 就不动」是常见困惑);要零并发/顺序确定/Python 免 GIL 争抢,自己声明一个具名 `DelegatingExecutor`、把节点指过去 |
 | 17 | **端口扁平序号 = YAML 声明顺序** | 常见做法是按 tag 字典序分组,混用「有标签/无标签」端口时 `Index(0)` 拿到的不是写的第一个 —— 真实陷阱,故分道 |
 | 18 | **引入 side packet(常量输入)** | `options` 只能给标量/JSON,无法交付「一个已初始化好的模型」这类对象 |
-| 19 | **输入策略做成节点级可插拔**(`sync`/`immediate`/`fixed_size`/`sync_set`) | 实时丢帧与(A 阶段的)时间戳对齐共用同一扩展点;`fixed_size` 同时是「内部边无界」的配套内存约束 |
+| 19 | **输入策略做成节点级可插拔**(`sync`/`immediate`/`fixed_size`/`sync_set`) *（已被 [ADR #46](adr-046-unified-forward-input-queue-semantics.md) 取代）* | 实时丢帧与(A 阶段的)时间戳对齐共用同一扩展点;`fixed_size` 同时是「内部边无界」的配套内存约束。*现已将触发/分组策略（`input_policy`）与正向输入队列容量/溢出策略（`input_queues`）彻底正交解耦并移除 `fixed_size`，详见 ADR #46。* |
 | 20 | **全局水位兜底**,超限时转化为图输入口背压 | 内部边无界的直接后果:100 帧 × 6 条边 × 6MB ≈ 3.6GB。只在图输入口刹车不会重新引入 diamond 死锁 |
 | 21 | **节点级统计 + watchdog**,但**不做抢占中断** | 卡死必须能定位到具体节点;而中断一个正在跑的算子无法安全实现(同 `cancel` 语义),故只做可观测 |
 | 31 | **节点统计全用原子、不用 `Mutex`** | 每包每节点都要更新,放锁里就是在热路径加锁(改造前每包 4 次加锁:计时进/出 + 耗时 + processed)。改原子后实测端到端 **-4~5%**,且顺带满足 R1「调算子时不持任何引擎锁」。计数器用 `Relaxed`(不参与 happens-before);`started_us` 归零时**不清**,读侧按 `in_flight > 0` 判断,从而避开「清零 vs 新一次开始」的覆盖竞争 |
@@ -87,6 +87,7 @@
 | 43 | **自定义类型身份从裸 `type_id` 收紧为 `(稳定名,size,align)` 描述符** | 仅比较 64 位哈希无法发现碰撞,也无法发现两侧用同一稳定名却声明了不同布局。`lmflow_register_type_descriptor` 对完全相同的重复注册幂等,但同 id 异名、同名异 id、同名同 id 异布局都立即失败；三期进一步删除 name-only 注册，并强制 `id == lmflow_type_id(稳定名)`，不再允许名字与数值身份各自声明。C++ `Packet::Make<T>` / `Contract::InputSet<T>` / `OutputSet<T>` 自动注册,Rust `InteropType` 自动注册。已注册固定布局的 Foreign payload 会按 `size` 纳入字节水位;这是对象本体的浅尺寸,不包含 `std::vector` 等对象内部另行分配的堆内存 |
 | 44 | **外部 `LMFlowBuffer` 在解引用前做完整描述符校验，且本版本只接受 CPU 内存** | `device`/`flags`/`reserved` 若静默忽略，会把 GPU 指针或未来布局当 CPU 地址读；`ndim > 8` 会在切片时越界，任意 strides 的乘加也可能溢出。故 `lmflow_packet_from_buffer` 先统一验证维数、dtype、尾部零值、零 stride、数据指针和整个可寻址偏移范围，再进行连续快拷或 N 维逐元素拷贝。负 stride/非连续 CPU 视图继续支持；无法从裸指针证明真实分配大小，调用方仍须保证描述的地址范围确实可读 |
 | 45 | **外部 CPU buffer 可显式零拷贝移交所有权，释放回调绑定 owner 而非 data 指针** | 解码器、相机和张量运行时常已拥有分配，强制 `from_buffer` 再复制会造成隐性带宽成本。`lmflow_packet_adopt_buffer` 按值保存描述符，并在最后一个 Packet 引用释放时调用 `release_fn(user_data)`；单独的 `user_data` 能表达基址、池句柄或带引用计数的 owner，即使 `data` 指向负步长视图中部也可正确释放。非空描述符的基址与有效步长必须满足 dtype 自然对齐，失败不转移所有权；回调必须可在任意工作线程执行。可写且独占时 CoW 原地返回外部 strides，READONLY 或共享时复制为对齐的引擎连续缓冲 |
+| 46 | **正向输入触发策略（`input_policy`）与队列容量/溢出策略（`input_queues`）正交解耦，移除 `fixed_size`** | 取代 ADR #19 并细化 ADR #11，详见 [docs/adr-046-unified-forward-input-queue-semantics.md](adr-046-unified-forward-input-queue-semantics.md)。`input_policy` 仅保留 `sync`/`immediate`/`sync_set`/`batch`；`input_queues` 统一按节点默认 + 每端口独立继承配置 `packets` 与 `overflow`（`block` / `drop_oldest` / `drop_newest` / `latest`，其中 `latest` 强制 `packets == 1`、有损策略必须有界、图输入直连口拒绝有界 `block`）。保留 ADR #20/#30/#36/#41 与 Core ABI v6 / Plugin ABI v3 不变，提供按 `(node, port, cause)` 计数的丢包观测与指数限频告警 |
 | 22 | **`type_id` = FNV-1a(修饰名)**,而非 `typeid().hash_code()` | 后者实现定义、不保证跨动态库一致;而本项目 C++ 算子在 core、Python 绑定在另一 `.so`,天然跨产物。事后再改需全量重编,故一开始就用稳定方案 + `LMFLOW_DECLARE_TYPE_NAME` 逃生口。**注意修饰名跨编译器不保证相同**(GCC/Clang 走 Itanium ABI 一致,MSVC 不同),故跨工具链混用算子**必须**用逃生口显式声明稳定名。哈希算法在 C++ 与 Rust 各有一份独立实现,已用同一个字面量在两侧钉死(见 §13.5) |
 | 23 | **时间戳单调性:图输入口强制校验,内部边仅 debug 构建校验** | 外部数据进入的唯一门校验一次即可挡住绝大多数乱序;内部边逐包校验是热路径开销,且算子产出乱序属算子 bug,用 `debug_assertions` 捕获即可 |
 | 24 | **不做 stream header**,用 side packet 覆盖 | header 会引入「流上的第二种数据」及其生命周期问题;side packet 已能表达「整条流不变的属性」。少一个概念优于多一个 |
@@ -620,7 +621,7 @@ cc.Input(0)               //        直接序号,最省事但依赖声明顺序
 >
 > **R2 —— 锁序恒为 `node.sched` → {`edge.queue`, `blocked_flush_nodes`},禁止反向。**
 > 推包路径必须「锁边 → push → **解锁边** → 再唤醒下游节点」。全局无环,故无死锁。
-> `fixed_size` 与反馈队列的 destructive dispatch 也先锁 consumer `sched`,再锁 `queue`,与 `try_claim` 的 readiness+pop 互斥;两把锁都释放后才 drop 被驱逐 payload 或推进 bound/回调宿主。
+> `drop_oldest` / `latest` 与反馈队列的 destructive dispatch 也先锁 consumer `sched`,再锁 `queue`,与 `try_claim` 的 readiness+pop 互斥;`drop_newest` 不修改队首,只需单锁 `queue`;两把锁都释放后才 drop 被驱逐/拒绝的 payload 或推进 bound/回调宿主。
 >
 > `blocked_flush_nodes` 是「哪些节点有 `blocked_flush`」的索引,**必须与 `sched.blocked_flush`
 > 在同一把 `node.sched` 锁内一起更新**。否则会出现「索引已空、节点仍有 blocked_flush」
@@ -732,9 +733,8 @@ B 规则:**每个输入口都有 ≥1 包** → 取各口队首组成一次 `Pro
 |---|---|---|
 | `max_queue_size`(默认 100) | **只是软水位,对所有边一视同仁** | 仅告警(指数退避)+ 可用 `queue_depth` 观测。**不阻塞任何人** |
 | `max_queued_packets`(全局水位,**默认 0 = 不限**) | 全图在途包数硬预算,只在图输入口施压 | `send` 等排水,`try_send` 返回 `LMFLOW_ERR_WOULD_BLOCK` |
-| `fixed_size` 输入策略(**按节点输入口**,非按边) | 有界 + **有意有损** | 丢最旧;计数 + 首次 WARN。不阻塞上游 |
+| `input_queues`(**按节点/端口**,`packets` + `overflow`) | 正向输入口统一队列容量与溢出语义 | `block`(默认,仅内部边支持有界)协作式暂停生产者并释放 worker;`drop_oldest` / `drop_newest` / `latest`(容量恒 1)有损不阻塞、按端口原因计数并限频 WARN |
 | 有界 Poller(`capacity` + overflow policy) | 图输出订阅队列的局部上界 | `block` 无损但**要求宿主并发排水**、带等待上界(默认 5s,到点响亮失败);`drop_oldest` / `drop_newest` / `latest` 有损并计数告警 |
-| `input_queues.packets` / `input_queues.ports.*.packets` | 内部输入口无损包数硬上界 | 满时生产者保留 staging、释放 worker;下游出队后协作式恢复 |
 
 > ⚠ **本表曾经是错的**,而且错在一条安全属性上:它写着「图输入口有界(`max_queue_size`),
 > 满时 `send` 阻塞至有空位」。实际上 `max_queue_size` 在全引擎**只被 `warn_if_over_soft_limit`
@@ -784,14 +784,14 @@ Poller/Observer 句柄与注册关系,只清空队列、计数、边界历史和
 注册/注销、关闭后拒绝新订阅、缓冲数据排空、复位复用、回调内注册,以及 Block 生产者
 在关闭意图下解除阻塞。
 
-**丢弃/清空时的 payload 析构必须在队列锁外执行。** `fixed_size` 驱逐、Poller
-overflow/reset 清空、以及 reset 清理输入队列,都先在队列锁内移除 Packet 并更新计数,
-释放锁后再 drop 被移除的 Packet。Foreign payload 的释放回调可能获取 GIL 或回调引擎,
+**丢弃/清空时的 payload 析构必须在队列锁外执行。** `drop_oldest` / `latest` 驱逐、`drop_newest` 拒绝、
+Poller overflow/reset 清空、以及 reset 清理输入队列,都先在队列锁内移除 Packet 并更新计数,
+释放锁后再 drop 被移除的 Packet(且早于 `schedule_consumers`)。Foreign payload 的释放回调可能获取 GIL 或回调引擎,
 因此不得持队列锁调用;确定性回归见 `tests/payload_destructor_reentry.rs`。
 
-**`fixed_size`/反馈队列的 destructive dispatch 与认领必须互斥。** 该路径先持 consumer `sched`
+**`drop_oldest` / `latest` / 反馈队列的 destructive dispatch 与认领必须互斥。** 该路径先持 consumer `sched`
 再持输入队列,覆盖 `readiness` 快照与 pop 的整个临界区,避免队首在两者之间被驱逐改变;
-非 `fixed_size` 队列仍只追加尾部。evicted Packet 在 queue 与 sched 都释放后析构。
+`block` 与 `drop_newest` 队列不改动队首,仅持队列锁。evicted/rejected Packet 在 queue 与 sched 都释放后析构。
 确定性锁序回归见 `src/graph/scheduler.rs` 的 `dispatch_tests`。
 
 **Rust observer panic 是致命错误,但在回调边界被捕获。** 普通包与时间戳边界 observer 的
@@ -845,7 +845,7 @@ staging 中等待队列腾空,下游却在等满一批;上游到不了 `source_d
 payload **浅尺寸**,但只作诊断,不参与背压。它不包含 `std::vector` 等自定义对象内部
 另行分配的堆内存,也不试图按共享 `Arc` 的唯一物理内存去重。
 
-这些无损容量与 `fixed_size` 互斥:前者暂停生产者,后者有损丢最旧。一次调用向同一输出口
+同一节点的不同正向输入口可以混用 `block` / `drop_oldest` / `drop_newest` / `latest`。仅对 `overflow: block` 的端口,一次调用向同一输出口
 emit 的批量若自身大于有效包数容量会明确报错,避免永远无法满足的等待。若时间戳对齐
 导致下游永远不能消费、所有 worker 又已空闲,等待接口会报告
 `internal backpressure cannot make progress`,而不是永久挂起。
@@ -1123,21 +1123,19 @@ lmflow_input_send(阻塞等待空位时)
 
 ### 7.10 输入策略(节点级可插拔)
 
-「多个输入口如何凑成一次 `Process`」+「队列满了怎么办」被抽成**可插拔策略**,
-而不是写死在引擎里 —— 实时丢帧与(A 阶段的)时间戳对齐因此共用同一扩展点。
+「多个输入口如何凑成一次 `Process`」(触发策略 `input_policy`)与「每个正向输入口队列满了怎么办」(队列语义 `input_queues`)正交解耦:
 
 ```yaml
 - name: "detect"
   kernel: "Detector"
   input_ports: ["frames"]
-  input_policy: { type: "fixed_size", capacity: 2 }
+  input_queues: { packets: 2, overflow: drop_oldest }
 ```
 
-| `type` | 语义 | 阶段 |
+| `input_policy.type` | 语义 | 阶段 |
 |---|---|---|
-| `sync`(默认) | 所有输入口齐备才触发。B = 每口至少一个包;A = 按时间戳对齐 | B / A |
+| `sync`(默认) | 所有输入口齐备才触发。按时间戳对齐 | B / A |
 | `immediate` | 各输入口独立触发,不等其它口。适合无需对齐的旁路处理 | B |
-| `fixed_size` | 有界 + **满则丢弃最旧的包**(`capacity` 默认 1) | B |
 | `sync_set` | **部分对齐**:输入口划成若干组,每组内各自按时间戳对齐,任一组就绪即触发、只带该组的口 | B |
 | `batch` | **批处理**:攒够 `capacity` 个**对齐元组**一次交给算子(`process()` 用 `input_count`/`input_at` 读整批),关流刷余批。多输入口按时间戳对齐 | A |
 
@@ -1153,17 +1151,16 @@ input_policy: { type: sync_set, sets: [["left", "right"], ["imu"]] }
 其它组的输入不会作为残留值传入,而是继续留在各自队列中等待后续调用。
 
 引擎内部把「就绪判定」的返回从单个时间戳升级为**触发计划(时间戳 + 参与口)**:认领时只对参与口
-弹包、推进 bound,其余口原样不动。`sync`/`immediate`/`fixed_size` 的参与口是"全部",行为不变。
+弹包、推进 bound,其余口原样不动。`sync`/`immediate` 的参与口是"全部",行为不变。
 
 **多路选择(Mux)不做成输入策略,而是内置 `MuxKernel`**:控制口(输入 0,I64 选择器)的值选择
 把哪个数据口(输入 1..)转发到输出,配默认 `sync` 用。理由:push 模型下"只要求选中那一路"的
 策略会让未选中口越积越多、甚至因陈旧时间戳卡死;`sync` 全对齐 + kernel 读控制转发既不积压也不卡,
 且**引擎不解释 payload**(读控制值的是 kernel,守住 ADR #6)。
 
-`fixed_size` 是**有意的有损**策略,且**不阻塞上游** —— 因此与「内部边不背压」(§7.5)
-并不冲突,而是其配套的内存约束手段:摄像头 30fps 而算子只跑 10fps 时,
-无界队列会让内存无限增长,**丢旧帧才是正确取舍**。驱逐出的 Packet 在输入队列锁释放后
-才析构,避免 Foreign payload 释放回调重入队列查询时死锁。
+`input_queues` 的有损模式(`drop_oldest` / `drop_newest` / `latest`)是**有意的有损**策略,且**不阻塞上游**:
+摄像头 30fps 而算子只跑 10fps 时,无界队列会让内存无限增长,按端口选择丢旧帧/丢新帧/仅保留最新 1 帧才是正确取舍。
+驱逐或拒绝的 Packet 在输入队列锁(及 `sched` 锁)释放后才析构,避免 Foreign payload 释放回调重入队列查询时死锁。
 
 `batch` 把多个时间戳**攒成一批**一次交给算子(与「单包/次」相反):`process()` 里 `input_count(i)`
 给出本次批大小、`input_at(i, k)` 取第 k 个包 —— 单包策略下 `input_count` 恒 0/1,故同一套访问器

@@ -397,7 +397,7 @@ max_queued_packets: {DIAMOND_MAX_QUEUED_PACKETS}
 // Phase 3 · v0.13.0 Production Soak Scenarios
 // ===========================================================================
 
-/// Lossy slow consumer for fixed_size drop-oldest overdrive soak.
+/// Lossy slow consumer for drop_oldest overdrive soak.
 /// Drops payload immediately, verifies strictly increasing timestamps, and paces
 /// slightly so the fast producer continuously exercises eviction.
 #[derive(Default)]
@@ -556,15 +556,15 @@ impl Kernel for V2BatchStickyStreamer {
     }
 }
 
-/// Lossy `fixed_size` drop-oldest overdrive soak.
+/// Lossy `drop_oldest` overdrive soak.
 ///
-/// Proves that flooding a slow consumer under `input_policy: { type: fixed_size, capacity: 4 }`:
+/// Proves that flooding a slow consumer under `input_queues: { packets: 4, overflow: drop_oldest }`:
 /// 1. Actively evicts stale payloads (`dropped_packets > 0`);
 /// 2. Preserves strict packet conservation (`processed + dropped == n`) and monotonic timestamps;
 /// 3. Immediately frees every evicted 128 KiB `BufferData` so RSS stays flat across 250 MiB–1 GiB.
 #[test]
 #[ignore = "长跑压测:默认不进常规套件,用 --ignored 显式跑"]
-fn lossy_fixed_size_overdrive_bounds_memory_and_preserves_monotonicity() {
+fn lossy_drop_oldest_overdrive_bounds_memory_and_preserves_monotonicity() {
     let _ = register_kernel::<MonotonicLossyConsumer>("SoakMonotonicLossyConsumer");
     let n = packets();
     const FIXED_CAP: usize = 4;
@@ -579,7 +579,7 @@ nodes:
     executor: "cpu"
     input_ports: ["in"]
     output_ports: []
-    input_policy: {{ type: fixed_size, capacity: {FIXED_CAP} }}
+    input_queues: {{ packets: {FIXED_CAP}, overflow: drop_oldest }}
 input_ports: ["in"]
 "#
     );
@@ -611,7 +611,7 @@ input_ports: ["in"]
     graph.close_all_inputs();
     graph
         .wait_done_timeout(Duration::from_secs(120))
-        .expect("lossy fixed_size soak must terminate");
+        .expect("lossy drop_oldest soak must terminate");
 
     let processed = graph.counter_value("lossy.processed") as u64;
     let non_monotonic = graph.counter_value("lossy.non_monotonic") as u64;
@@ -626,10 +626,7 @@ input_ports: ["in"]
         "lossy consumer must never observe out-of-order timestamps"
     );
     assert!(processed > 0, "lossy consumer must process packets");
-    assert!(
-        dropped > 0,
-        "overdrive must trigger fixed_size drop-oldest evictions"
-    );
+    assert!(dropped > 0, "overdrive must trigger drop_oldest evictions");
     assert_eq!(
         processed + dropped,
         n as u64,
@@ -646,7 +643,7 @@ input_ports: ["in"]
     let allowed_kb = (FIXED_CAP * PACKET_BYTES / 1024) as u64 + 32 * 1024;
     assert!(
         growth_kb <= allowed_kb,
-        "lossy fixed_size RSS growth {growth_kb} KiB exceeded {allowed_kb} KiB after pushing {pushed_mib} MiB"
+        "lossy drop_oldest RSS growth {growth_kb} KiB exceeded {allowed_kb} KiB after pushing {pushed_mib} MiB"
     );
 }
 

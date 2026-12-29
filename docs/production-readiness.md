@@ -102,7 +102,7 @@ Recommended production checks:
 ## Failure triage
 
 - **High queue depth / blocked ports**: increase downstream capacity only after checking executor
-  saturation; otherwise reduce input rate or use a lossy `fixed_size` policy.
+  saturation; otherwise reduce input rate or configure a lossy `input_queues` overflow policy (`drop_oldest`, `drop_newest`, or `latest`).
 - **Route unmatched grows**: inspect metadata keys and types with `Packet.metadata_keys()` and
   compare the condition summary in `check-config --json`.
 - **Predicate evaluation errors**: verify numeric comparisons use i64/f64 and `contains` uses strings.

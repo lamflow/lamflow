@@ -325,7 +325,7 @@ class ScaleKernel : public lmflow::Kernel {
   <div class="feature-card">
     <span class="card-badge">Scheduling</span>
     <strong>5 Input Policies + Back Edges</strong>
-    <span><code>sync</code>, <code>immediate</code>, <code>fixed_size</code>, <code>sync_set</code>, and <code>batch</code>, plus <code>back_edges</code> registers for cyclic feedback loops and declarative <code>rate: N</code> source pacing.</span>
+    <span><code>sync</code>, <code>immediate</code>, <code>sync_set</code>, and <code>batch</code>, orthogonal to per-port <code>input_queues</code> (<code>block</code>, <code>drop_oldest</code>, <code>drop_newest</code>, <code>latest</code>), plus <code>back_edges</code> registers for cyclic feedback loops and declarative <code>rate: N</code> source pacing.</span>
   </div>
   <div class="feature-card">
     <span class="card-badge">Reliability</span>

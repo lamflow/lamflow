@@ -601,9 +601,13 @@ fn preflight_rejects_small_batch_queue_with_one_forward_port_and_back_edge() {
     let error = GraphConfig::preflight_from_yaml(
         r#"
 nodes:
+  - name: producer
+    kernel: NotLinkedYet
+    input_ports: [in]
+    output_ports: [mid]
   - name: batch
     kernel: NotLinkedYet
-    input_ports: [in, feedback]
+    input_ports: [mid, feedback]
     output_ports: [out]
     back_edges: [feedback]
     input_policy: { type: batch, capacity: 2 }
@@ -614,7 +618,7 @@ output_ports: [out]
     )
     .unwrap_err();
     assert!(
-        error.to_string().contains("only forward input port `in`"),
+        error.to_string().contains("only forward input port `mid`"),
         "{error}"
     );
 }
@@ -625,6 +629,14 @@ fn graph_plan_warns_for_multi_input_batch_capacity_below_batch_size() {
         GraphConfig::from_yaml(
             r#"
 nodes:
+  - name: left_src
+    kernel: NotLinkedYet
+    input_ports: [in_left]
+    output_ports: [left]
+  - name: right_src
+    kernel: NotLinkedYet
+    input_ports: [in_right]
+    output_ports: [right]
   - name: batch
     kernel: NotLinkedYet
     input_ports: [left, right]
@@ -633,7 +645,7 @@ nodes:
       packets: 2
       ports:
         right: { packets: 4 }
-input_ports: [left, right]
+input_ports: [in_left, in_right]
 "#,
         )
         .unwrap(),

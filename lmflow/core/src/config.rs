@@ -251,34 +251,92 @@ impl<'de> serde::Deserialize<'de> for StickyInputConfig {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+/// Overflow policy for ordinary forward input queues (ADR #46).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverflowPolicy {
+    /// Lossless cooperative backpressure on bounded internal edges (default).
+    #[default]
+    Block,
+    /// Bounded lossy FIFO: evict oldest queued packets to make room for new arrivals.
+    DropOldest,
+    /// Bounded lossy tail-drop: reject new arrivals once the queue is at capacity.
+    DropNewest,
+    /// Capacity-1 latest-value forward queue (requires `packets: 1`).
+    Latest,
+}
+
+impl OverflowPolicy {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::DropOldest => "drop_oldest",
+            Self::DropNewest => "drop_newest",
+            Self::Latest => "latest",
+        }
+    }
+
+    pub const fn is_lossy(self) -> bool {
+        !matches!(self, Self::Block)
+    }
+}
+
+/// Effective resolved forward-input queue configuration after independent field inheritance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedInputQueueConfig {
+    pub capacity: Option<usize>,
+    pub overflow: OverflowPolicy,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InputQueueLimitConfig {
     /// `None` = 继承节点默认值；`Some(0)` = 该端口不限包数。
     #[serde(default)]
     pub packets: Option<usize>,
+    /// `None` = 继承节点默认 `overflow`。
+    #[serde(default)]
+    pub overflow: Option<OverflowPolicy>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InputQueuesConfig {
     /// 所有正向输入口的默认包数容量。0 = 不限。
     #[serde(default)]
     pub packets: usize,
-    /// 按输入口名覆盖；省略时继承上面的默认值，显式 0 表示不限。
+    /// 所有正向输入口的默认溢出策略。默认 `block`。
+    #[serde(default)]
+    pub overflow: OverflowPolicy,
+    /// 按输入口名覆盖；省略字段独立继承上面的默认值，显式 `packets: 0` 表示不限。
     #[serde(default)]
     pub ports: std::collections::BTreeMap<String, InputQueueLimitConfig>,
 }
 
 impl InputQueuesConfig {
-    /// Effective lossless packet capacity for one input port; `None` means unbounded.
-    pub(crate) fn effective_capacity(&self, port: &str) -> Option<usize> {
-        let capacity = self
-            .ports
-            .get(port)
+    pub fn is_default(&self) -> bool {
+        self.packets == 0 && self.overflow == OverflowPolicy::Block && self.ports.is_empty()
+    }
+
+    /// Resolve effective `(capacity, overflow)` for one ordinary forward input port
+    /// using independent field-level inheritance.
+    pub fn resolve_port(&self, port: &str) -> ResolvedInputQueueConfig {
+        let override_cfg = self.ports.get(port);
+        let raw_packets = override_cfg
             .and_then(|limits| limits.packets)
             .unwrap_or(self.packets);
-        (capacity != 0).then_some(capacity)
+        let overflow = override_cfg
+            .and_then(|limits| limits.overflow)
+            .unwrap_or(self.overflow);
+        ResolvedInputQueueConfig {
+            capacity: (raw_packets != 0).then_some(raw_packets),
+            overflow,
+        }
+    }
+
+    /// Effective packet capacity for one ordinary forward input port; `None` means unbounded.
+    pub(crate) fn effective_capacity(&self, port: &str) -> Option<usize> {
+        self.resolve_port(port).capacity
     }
 }
 
@@ -311,11 +369,12 @@ pub struct NodeConfig {
     pub options: serde_yaml::Value,
     #[serde(default)]
     pub input_policy: InputPolicyConfig,
-    /// 正向输入口的无损包数容量。
+    /// 正向输入口的统一队列容量与溢出策略（ADR #46）。
     ///
-    /// 内部生产者遇满不会阻塞 worker，而是保留本次 staging、释放执行线程，
-    /// 等下游弹包后协作式恢复刷新。`packets` 为节点默认值，`ports` 按端口覆盖；
-    /// 与有损 `fixed_size` 互斥。
+    /// `packets` 为节点默认包数容量（0 = 不限），`overflow` 为默认溢出策略（`block` /
+    /// `drop_oldest` / `drop_newest` / `latest`），`ports` 按端口独立覆盖。
+    /// 有界 `block` 仅作用于内部边（遇满时内部生产者释放 worker 并协作式恢复）；
+    /// 有损策略适用于图输入边和内部边。
     #[serde(default)]
     pub input_queues: InputQueuesConfig,
     /// 子图名(ADR #27):非空 = 本节点是该子图的实例,建图期展开内联;与 `kernel` 二选一。
@@ -670,14 +729,6 @@ impl GraphConfig {
             }
             match n.input_policy.r#type.as_str() {
                 "sync" | "immediate" => {}
-                "fixed_size" => {
-                    if n.input_policy.capacity == 0 {
-                        // 容量 0 意味着「每个包都丢」,几乎肯定是漏配
-                        return Err(Error::InvalidArg(format!(
-                            "{node_path}.input_policy.capacity (node `{who}`): fixed_size policy capacity must be >= 1"
-                        )));
-                    }
-                }
                 "batch" => {
                     // batch:攒够 capacity 个**对齐元组**一次交给算子。
                     if n.input_policy.capacity == 0 {
@@ -695,15 +746,26 @@ impl GraphConfig {
                         )));
                     }
                 }
+                "fixed_size" => {
+                    return Err(Error::InvalidArg(format!(
+                        "{node_path}.input_policy.type (node `{who}`): unknown input_policy `fixed_size` (removed in ADR-046; configure lossy overflow under `input_queues` with finite `packets` and `overflow: drop_oldest | drop_newest | latest` instead; valid input_policy types: sync / immediate / sync_set / batch)"
+                    )))
+                }
                 other => {
                     return Err(Error::InvalidArg(format!(
-                    "{node_path}.input_policy.type (node `{who}`): unknown input_policy `{other}`{} (valid: sync / immediate / fixed_size / sync_set / batch)",
-                    crate::diagnostic::did_you_mean(
-                        other,
-                        ["sync", "immediate", "fixed_size", "sync_set", "batch"]
-                    )
-                )))
+                        "{node_path}.input_policy.type (node `{who}`): unknown input_policy `{other}`{} (valid: sync / immediate / sync_set / batch)",
+                        crate::diagnostic::did_you_mean(
+                            other,
+                            ["sync", "immediate", "sync_set", "batch"]
+                        )
+                    )))
                 }
+            }
+            if n.input_policy.capacity != 0 && n.input_policy.r#type != "batch" {
+                return Err(Error::InvalidArg(format!(
+                    "{node_path}.input_policy.capacity (node `{who}`): capacity is only supported when input_policy.type is `batch` (got `{}`); configure queue limits under `input_queues`",
+                    n.input_policy.r#type
+                )));
             }
             if n.input_policy.max_wait_ms != 0 && n.input_policy.r#type != "batch" {
                 return Err(Error::InvalidArg(format!(
@@ -726,40 +788,25 @@ impl GraphConfig {
             for port in n.input_queues.ports.keys() {
                 if !port_names.contains(port) {
                     return Err(Error::InvalidArg(format!(
-                        "{node_path}.input_queues.ports.{port} (node `{who}`): input queue capacity override references unknown input port `{port}`{}",
+                        "{node_path}.input_queues.ports.{port} (node `{who}`): input queue override references unknown input port `{port}`{}",
                         crate::diagnostic::did_you_mean(
                             port,
                             port_names.iter().map(String::as_str)
                         )
                     )));
                 }
-            }
-            for (port, limits) in &n.input_queues.ports {
-                if limits.packets.is_some_and(|capacity| capacity != 0) {
-                    if n.back_edges.contains(port) {
-                        return Err(Error::InvalidArg(format!(
-                            "{node_path}.input_queues.ports.{port} (node `{who}`): input queue capacity override for back-edge input `{port}` is not supported; \
-                             back-edges always use their capacity-1 latest-value register"
-                        )));
-                    }
-                    if n.is_sticky_input(port) {
-                        return Err(Error::InvalidArg(format!(
-                            "{node_path}.input_queues.ports.{port} (node `{who}`): input queue capacity override for sticky input `{port}` is not supported; \
-                             sticky inputs always use their capacity-1 non-consuming latest-value slot"
-                        )));
-                    }
+                if n.back_edges.contains(port) {
+                    return Err(Error::InvalidArg(format!(
+                        "{node_path}.input_queues.ports.{port} (node `{who}`): input queue override for back-edge input `{port}` is not supported; \
+                         back-edges always use their capacity-1 latest-value register"
+                    )));
                 }
-            }
-            let has_lossless_capacity = n.input_queues.packets != 0
-                || n.input_queues
-                    .ports
-                    .values()
-                    .any(|limits| limits.packets.is_some_and(|capacity| capacity != 0));
-            if has_lossless_capacity && n.input_policy.r#type == "fixed_size" {
-                return Err(Error::InvalidArg(format!(
-                    "{node_path}.input_queues (node `{who}`): lossless input queue capacities cannot be combined with \
-                     input_policy=fixed_size (lossy drop-oldest)"
-                )));
+                if n.is_sticky_input(port) {
+                    return Err(Error::InvalidArg(format!(
+                        "{node_path}.input_queues.ports.{port} (node `{who}`): input queue override for sticky input `{port}` is not supported; \
+                         sticky inputs always use their capacity-1 non-consuming latest-value slot"
+                    )));
+                }
             }
 
             // 错误策略:未知值明确拒掉,不静默当默认(与 input_policy / executor type 同规矩)。
@@ -853,22 +900,54 @@ impl GraphConfig {
                     }
                 }
             }
+            let forward_ports: Vec<&String> = port_names
+                .iter()
+                .filter(|port| !n.back_edges.contains(port) && !n.is_sticky_input(port))
+                .collect();
+            if forward_ports.is_empty() && !n.input_queues.is_default() {
+                return Err(Error::InvalidArg(format!(
+                    "{node_path}.input_queues (node `{who}`): input_queues only applies to nodes with at least one ordinary forward input port"
+                )));
+            }
+            for port in &forward_ports {
+                let resolved = n.input_queues.resolve_port(port);
+                match (resolved.capacity, resolved.overflow) {
+                    (_, OverflowPolicy::Block) => {}
+                    (None, OverflowPolicy::Latest) => {
+                        return Err(Error::InvalidArg(format!(
+                            "{node_path}.input_queues (node `{who}`, port `{port}`): overflow policy `latest` requires `packets: 1`, got 0 (unbounded); \
+                             `latest` does not implicitly set capacity to 1"
+                        )));
+                    }
+                    (Some(1), OverflowPolicy::Latest) => {}
+                    (Some(capacity), OverflowPolicy::Latest) => {
+                        return Err(Error::InvalidArg(format!(
+                            "{node_path}.input_queues (node `{who}`, port `{port}`): overflow policy `latest` requires `packets: 1`, got {capacity}"
+                        )));
+                    }
+                    (None, overflow) => {
+                        return Err(Error::InvalidArg(format!(
+                            "{node_path}.input_queues (node `{who}`, port `{port}`): lossy overflow policy `{}` requires a finite packet capacity (`packets >= 1`), got 0 (unbounded)",
+                            overflow.as_str()
+                        )));
+                    }
+                    (Some(_), OverflowPolicy::DropOldest | OverflowPolicy::DropNewest) => {}
+                }
+            }
             if n.input_policy.r#type == "batch" {
-                // A single driving port must supply every aligned tuple. If its lossless
-                // queue is smaller than the batch size, the producer blocks with the next
-                // packet still in staging and can never reach close to flush a partial batch.
-                let mut forward_ports = port_names
-                    .iter()
-                    .filter(|port| !n.back_edges.contains(port) && !n.is_sticky_input(port));
-                if let (Some(port), None) = (forward_ports.next(), forward_ports.next()) {
+                // A single driving port must supply every aligned tuple. If its effective
+                // queue capacity is smaller than the batch size, a full batch cannot be
+                // accumulated before upstream close (lossless queues can stall, and lossy
+                // queues cannot retain batch_size packets).
+                if let [port] = forward_ports.as_slice() {
                     if let Some(capacity) = n.input_queues.effective_capacity(port) {
                         let batch_size = n.input_policy.capacity;
                         if capacity < batch_size {
                             return Err(Error::InvalidArg(format!(
                                 "{node_path}.input_queues (node `{who}`): batch size {batch_size} exceeds effective input queue capacity {capacity} \
                                  for the only forward input port `{port}`; a full batch cannot be accumulated before upstream close, \
-                                 so the graph can stall once upstream produces a full batch -- increase this port's capacity to at least {batch_size}, set it to 0 \
-                                 (unbounded), or reduce the batch size"
+                                 so the graph can stall or never assemble a full batch -- increase this port's capacity to at least {batch_size}, set it to 0 \
+                                 (unbounded, with overflow: block), or reduce the batch size"
                             )));
                         }
                     }
@@ -913,6 +992,8 @@ pub struct GraphPlan {
     pub(crate) back_edge_mask: Vec<Vec<bool>>,
     /// Per-node, per-input sticky marker: `None` = non-sticky, `Some(require_initial)` = sticky.
     pub(crate) sticky_input_mask: Vec<Vec<Option<bool>>>,
+    /// Per-node, per-input resolved forward queue config (`None` for back-edges and sticky inputs).
+    pub(crate) input_queue_configs: Vec<Vec<Option<ResolvedInputQueueConfig>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -1020,8 +1101,7 @@ fn validate_manual_blocks(config: &GraphConfig) -> Result<()> {
                 || inner.input_policy.capacity != 0
                 || inner.input_policy.max_wait_ms != 0
                 || !inner.input_policy.sets.is_empty()
-                || inner.input_queues.packets != 0
-                || !inner.input_queues.ports.is_empty()
+                || !inner.input_queues.is_default()
                 || !inner.back_edges.is_empty()
                 || !inner.sticky_inputs.is_empty()
                 || !inner.on_error.is_empty()
@@ -1269,7 +1349,8 @@ impl GraphPlan {
                     .collect()
             })
             .collect();
-        let sticky_input_mask = config
+        let back_edge_mask: Vec<Vec<bool>> = back_edge_mask;
+        let sticky_input_mask: Vec<Vec<Option<bool>>> = config
             .nodes
             .iter()
             .zip(&nodes)
@@ -1281,6 +1362,29 @@ impl GraphPlan {
                     .collect()
             })
             .collect();
+        let mut input_queue_configs = Vec::with_capacity(config.nodes.len());
+        for (index, (node, planned)) in config.nodes.iter().zip(&nodes).enumerate() {
+            let mut per_port = Vec::with_capacity(planned.inputs.len());
+            for (port_idx, port_name) in planned.inputs.iter().enumerate() {
+                if back_edge_mask[index][port_idx] || sticky_input_mask[index][port_idx].is_some() {
+                    per_port.push(None);
+                    continue;
+                }
+                let resolved = node.input_queues.resolve_port(port_name);
+                let edge_id = planned.input_edges[port_idx];
+                if edges[edge_id].graph_input && resolved.overflow == OverflowPolicy::Block {
+                    if let Some(capacity) = resolved.capacity {
+                        let node_path = diagnostic_node_path(node, index);
+                        return Err(Error::InvalidArg(format!(
+                            "{node_path}.input_queues (node `{}`, port `{port_name}`): bounded `overflow: block` (packets={capacity}) is only supported on internal producer-to-consumer edges, not on direct graph-input edge `{}`; use graph-level `max_queued_packets` for ingress backpressure or a lossy overflow policy (`drop_oldest`, `drop_newest`, or `latest`) on this port",
+                            planned.name, edges[edge_id].name
+                        )));
+                    }
+                }
+                per_port.push(Some(resolved));
+            }
+            input_queue_configs.push(per_port);
+        }
         Ok(Self {
             config,
             nodes,
@@ -1292,6 +1396,7 @@ impl GraphPlan {
             edge_by_name,
             back_edge_mask,
             sticky_input_mask,
+            input_queue_configs,
         })
     }
 
@@ -1374,9 +1479,9 @@ impl GraphPlan {
                 code: "batch_queue_capacity_below_batch_size".into(),
                 message: format!(
                     "node `{}` uses input_policy=batch size {batch_size} with multiple forward inputs, \
-                     but lossless queue capacity is below the batch size for port(s) {}; \
-                     this can stall if every port must contribute to each aligned tuple -- increase those \
-                     capacities to at least {batch_size}, set them to 0 (unbounded), or reduce the batch size",
+                     but effective input queue capacity is below the batch size for port(s) {}; \
+                     this can stall or prevent assembling a full batch if every port must contribute to each aligned tuple -- increase those \
+                     capacities to at least {batch_size}, set them to 0 (unbounded, with overflow: block), or reduce the batch size",
                     self.nodes[index].name,
                     constrained.join(", ")
                 ),
@@ -2075,12 +2180,30 @@ output_ports: [out]
             .unwrap()
             .iter()
             .any(|v| v.as_str() == Some("name")));
+        let policy_types = defs["inputPolicy"]["properties"]["type"]["enum"]
+            .as_sequence()
+            .unwrap();
+        assert!(!policy_types
+            .iter()
+            .any(|v| v.as_str() == Some("fixed_size")));
+        assert!(defs.contains_key("overflowPolicy"));
         let queue_packets = defs["inputQueues"]["properties"]["ports"]["additionalProperties"]
             ["properties"]["packets"]["type"]
             .as_sequence()
             .unwrap();
         assert!(queue_packets.iter().any(|v| v.as_str() == Some("integer")));
         assert!(queue_packets.iter().any(|v| v.as_str() == Some("null")));
+        let queue_overflow = defs["inputQueues"]["properties"]["ports"]["additionalProperties"]
+            ["properties"]["overflow"]["enum"]
+            .as_sequence()
+            .unwrap();
+        for mode in ["block", "drop_oldest", "drop_newest", "latest"] {
+            assert!(queue_overflow.iter().any(|v| v.as_str() == Some(mode)));
+        }
+        assert!(queue_overflow.iter().any(|v| v.is_null()));
+        let block_queue_overflow =
+            defs["blockInputQueues"]["allOf"][1]["properties"]["overflow"]["const"].as_str();
+        assert_eq!(block_queue_overflow, Some("block"));
         let block_type = defs["node"]["properties"]["block"]["type"]
             .as_sequence()
             .unwrap();
@@ -2254,7 +2377,7 @@ nodes:
         // max_in_flight>1 与「源节点该挂什么执行器」现在要看解析出的执行器长什么样
         // (是池还是委托、几个线程),校验在 Graph::build 里 —— 见 tests/max_in_flight.rs
         // 与 tests/concurrency.rs。
-        // fixed_size 现已实现;仍保留「未实现的特性必须报错」这条原则的其它用例
+        // 保留「未实现的特性必须报错」这条原则的用例
     }
 
     #[test]

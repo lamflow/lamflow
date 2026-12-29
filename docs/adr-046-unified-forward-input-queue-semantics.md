@@ -1,6 +1,6 @@
 # ADR-046: Unify forward-input queue capacity and overflow semantics
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-28
 - **Issue:** [#670](https://github.com/lmflow-ai/lmflow/issues/670)
 - **Related decisions:** ADR #11, #19, #20, #30, #36, #41
@@ -25,7 +25,7 @@ The distinction is architectural, not merely syntactic:
 
 A consolidation must preserve these separate responsibilities and the concurrency/timestamp invariants already relied upon by the Scheduler.
 
-## Decision (proposed)
+## Decision
 
 ### 1. Separate trigger policy from queue policy
 
@@ -437,4 +437,4 @@ The implementation contract now resolves the previously raised acceptance blocke
 - `drop_newest`: defer rejected owned packets, avoid cloning rejected packets for non-final fan-out recipients, release deferred payloads before scheduling consumers, and preserve the documented edge-serialization assumption.
 - Observability: per-port/per-cause counters and warning throttles, reset semantics, DOT counters, and the existing C ABI `packet_capacity` semantic change are specified.
 
-These decisions close the engineering questions; maintainer acceptance is still required before Runtime implementation. No Runtime, schema, examples, Studio, or ABI code has been changed in this ADR-only review.
+Accepted via PR #671 and implemented across Core, CLI, JSON Schema, SDK docs/tests, plugins, examples, and agent skills (Core ABI v6 and Plugin ABI v3 unchanged).
