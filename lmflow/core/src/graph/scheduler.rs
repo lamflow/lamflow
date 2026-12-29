@@ -1518,9 +1518,13 @@ mod dispatch_tests {
         }
     }
 
-    fn lossy_queue_graph(overflow: &str) -> (Graph, Arc<GraphInner>, EdgeId) {
+    fn ensure_lossy_race_sink_registered() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| register_kernel::<LossyRaceSink>("LossyRaceSink").unwrap());
+    }
+
+    fn lossy_queue_graph(overflow: &str) -> (Graph, Arc<GraphInner>, EdgeId) {
+        ensure_lossy_race_sink_registered();
         let yaml = format!(
             r#"
 executors: [{{name: host, type: DelegatingExecutor}}]
@@ -1851,5 +1855,98 @@ output_ports: [good, bad]
             sched_free,
             "drop_newest dispatch must not acquire consumer sched"
         );
+    }
+
+    #[test]
+    fn cancelled_or_errored_dispatch_does_not_advance_bound_or_count_drops() {
+        ensure_lossy_race_sink_registered();
+
+        for overflow in ["drop_oldest", "drop_newest", "latest"] {
+            for mode in ["cancel", "error"] {
+                let yaml = format!(
+                    r#"
+executors: [{{name: host, type: DelegatingExecutor}}]
+nodes:
+  - name: c_non_final
+    kernel: LossyRaceSink
+    executor: host
+    input_ports: [a, b]
+    input_queues: {{packets: 1, overflow: {overflow}}}
+  - name: c_final
+    kernel: LossyRaceSink
+    executor: host
+    input_ports: [a, b]
+    input_queues: {{packets: 1, overflow: {overflow}}}
+input_ports: [a, b]
+"#
+                );
+                let graph = Graph::from_yaml(&yaml).unwrap();
+                let inner = Arc::clone(&graph.inner);
+                let edge = inner.edges.iter().position(|e| e.name == "a").unwrap();
+
+                // Fill both consumers' cap-1 queues with ts=0 so any subsequent accepted
+                // enqueue would overflow and advance bound beyond Timestamp(1).
+                let mut pkt0 = Some(Packet::from_i64(0).at(Timestamp(0)));
+                inner.dispatch(edge, &mut PacketBatch::One(&mut pkt0));
+
+                for node in inner.nodes.iter().take(2) {
+                    let input = &node.input_ports[0];
+                    assert_eq!(*input.bound.lock().unwrap(), Timestamp(1));
+                    assert_eq!(input.queue.lock().unwrap().len(), 1);
+                }
+
+                match mode {
+                    "cancel" => inner.shared.cancel(),
+                    "error" => inner
+                        .shared
+                        .record_error(Error::Kernel("simulated abort".into())),
+                    _ => unreachable!(),
+                }
+
+                // Dispatch an oversized 3-packet burst after terminal state is latched.
+                // Both non-final (enqueue) and final (enqueue_owned) consumers must reject
+                // under the queue lock without advancing bound or counting drops.
+                let mut burst = vec![
+                    Packet::from_i64(10).at(Timestamp(10)),
+                    Packet::from_i64(11).at(Timestamp(11)),
+                    Packet::from_i64(12).at(Timestamp(12)),
+                ];
+                inner.dispatch(edge, &mut PacketBatch::Many(&mut burst));
+
+                assert_eq!(
+                    graph.dropped_count("a"),
+                    Some(0),
+                    "overflow={overflow} mode={mode}: rejected post-terminal dispatch must not increment edge dropped_count"
+                );
+                for (node_idx, node) in inner.nodes.iter().enumerate().take(2) {
+                    let input = &node.input_ports[0];
+                    assert_eq!(
+                        *input.bound.lock().unwrap(),
+                        Timestamp(1),
+                        "overflow={overflow} mode={mode} node={node_idx}: bound must not advance on cancelled/errored rejection"
+                    );
+                    let q = input.queue.lock().unwrap();
+                    assert_eq!(
+                        q.len(),
+                        1,
+                        "overflow={overflow} mode={mode} node={node_idx}: queue contents must remain untouched"
+                    );
+                    assert_eq!(q.front().unwrap().timestamp(), Timestamp(0));
+                    drop(q);
+
+                    let st = graph.input_queue_stats(node_idx, 0).unwrap();
+                    assert_eq!(
+                        (
+                            st.dropped_oldest,
+                            st.dropped_newest,
+                            st.dropped_latest,
+                            st.dropped_packets
+                        ),
+                        (0, 0, 0, 0),
+                        "overflow={overflow} mode={mode} node={node_idx}: rejected post-terminal dispatch must not count drops"
+                    );
+                }
+            }
+        }
     }
 }
