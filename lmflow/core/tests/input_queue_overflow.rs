@@ -188,6 +188,60 @@ impl Kernel for BurstProducer {
 }
 
 #[derive(Default)]
+struct GatedBurstProducer {
+    gate_name: String,
+    burst: usize,
+}
+
+impl Kernel for GatedBurstProducer {
+    fn get_contract(contract: &mut KernelContract) {
+        contract.input_any(0);
+        contract.output_any(0);
+    }
+
+    fn initialize(&mut self, ctx: &mut KernelCtx) -> Result<()> {
+        self.gate_name = ctx.option_str("gate", "default").to_string();
+        self.burst = ctx.option_i64("burst", 4).max(1) as usize;
+        Ok(())
+    }
+
+    fn process(&mut self, ctx: &mut KernelCtx) -> Result<()> {
+        let gate = get_gate(&self.gate_name);
+        let base_ts = ctx.input(0).map(|p| p.timestamp().0).unwrap_or(0);
+        let base_val = ctx
+            .input(0)
+            .and_then(|p| p.get::<i32>().copied())
+            .unwrap_or(0);
+        {
+            let mut s = gate.mu.lock().unwrap();
+            s.in_flight += 1;
+            gate.cv.notify_all();
+            let deadline = Instant::now() + TIMEOUT;
+            while s.release_count == 0 {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    break;
+                }
+                let (g, _) = gate.cv.wait_timeout(s, rem).unwrap();
+                s = g;
+            }
+            if s.release_count > 0 {
+                s.release_count -= 1;
+            }
+            s.in_flight -= 1;
+            gate.cv.notify_all();
+        }
+        for i in 0..self.burst {
+            ctx.emit(
+                0,
+                Packet::new(base_val + i as i32).at(Timestamp(base_ts + i as i64)),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
 struct TwoInputRecord;
 
 impl Kernel for TwoInputRecord {
@@ -398,6 +452,7 @@ fn init() {
         register_kernel::<DelayRecordSink>("Adr046DelayRecordSink").unwrap();
         register_kernel::<BoundOnlySkipZero>("Adr046BoundOnlySkipZero").unwrap();
         register_kernel::<RefCountRecordKernel>("Adr046RefCountRecord").unwrap();
+        register_kernel::<GatedBurstProducer>("Adr046GatedBurstProducer").unwrap();
         register_type_descriptor(
             fnv1a_type_id("lmflow.test.Adr046NoClonePayload"),
             "lmflow.test.Adr046NoClonePayload",
@@ -1972,5 +2027,339 @@ output_ports: [out]
         assert_eq!(st.reserved_packets, 0);
         assert!(!st.blocked);
         lmflow_graph_free(g);
+    }
+}
+
+#[test]
+fn immediate_and_sync_set_lossy_overflow_preserve_trigger_semantics() {
+    init();
+
+    // Part A: immediate policy with per-port heterogeneous lossy policies (drop_oldest + drop_newest).
+    let imm_yaml = r#"
+executors:
+  - { name: del, type: DelegatingExecutor }
+nodes:
+  - name: imm
+    kernel: Adr046TwoInputRecord
+    executor: del
+    input_ports: [a, b]
+    output_ports: [out]
+    input_policy: { type: immediate }
+    input_queues:
+      ports:
+        a: { packets: 2, overflow: drop_oldest }
+        b: { packets: 2, overflow: drop_newest }
+input_ports: [a, b]
+output_ports: [out]
+"#;
+    let imm = Graph::from_yaml(imm_yaml).unwrap();
+    let out_imm = imm.add_poller("out").unwrap();
+    imm.start().unwrap();
+
+    // a@10 is claimed immediately into del (ADR #30); subsequent packets saturate a & b before stepping.
+    for ts in [10i64, 20, 30, 40, 50] {
+        imm.input("a")
+            .unwrap()
+            .send(Packet::new(ts as i32).at(Timestamp(ts)))
+            .unwrap();
+    }
+    for ts in [11i64, 21, 31, 41] {
+        imm.input("b")
+            .unwrap()
+            .send(Packet::new(ts as i32).at(Timestamp(ts)))
+            .unwrap();
+    }
+
+    let sa = imm.input_queue_stats(0, 0).unwrap();
+    let sb = imm.input_queue_stats(0, 1).unwrap();
+    assert_eq!(
+        (sa.queued_packets, sa.dropped_oldest, sa.dropped_newest),
+        (2, 2, 0)
+    );
+    assert_eq!(
+        (sb.queued_packets, sb.dropped_oldest, sb.dropped_newest),
+        (2, 0, 2)
+    );
+
+    imm.close_all_inputs();
+    while imm.pump_step() {}
+    imm.wait_done_timeout(TIMEOUT).unwrap();
+
+    let mut imm_seen = Vec::new();
+    while let Some(pkt) = out_imm.try_next() {
+        imm_seen.push((pkt.timestamp().0, *pkt.get::<(i32, i32)>().unwrap()));
+    }
+    assert_eq!(
+        imm_seen,
+        vec![
+            (10, (10, -1)),
+            (11, (-1, 11)),
+            (21, (-1, 21)),
+            (40, (40, -1)),
+            (50, (50, -1)),
+        ],
+        "immediate must fire each ready port independently while honoring per-port drop_oldest/drop_newest"
+    );
+
+    // Part B: sync_set policy [[a, b], [c]] with drop_oldest, drop_newest, and latest.
+    let ss_yaml = r#"
+executors:
+  - { name: del, type: DelegatingExecutor }
+nodes:
+  - name: ss
+    kernel: Adr046ThreeInputRecord
+    executor: del
+    input_ports: [a, b, c]
+    output_ports: [out]
+    input_policy: { type: sync_set, sets: [[a, b], [c]] }
+    input_queues:
+      ports:
+        a: { packets: 2, overflow: drop_oldest }
+        b: { packets: 2, overflow: drop_newest }
+        c: { packets: 1, overflow: latest }
+input_ports: [a, b, c]
+output_ports: [out]
+"#;
+    let ss = Graph::from_yaml(ss_yaml).unwrap();
+    let out_ss = ss.add_poller("out").unwrap();
+    ss.start().unwrap();
+
+    // c@0 immediately claims set [c] into del, holding ss active while all 3 ports saturate.
+    ss.input("c")
+        .unwrap()
+        .send(Packet::new(0i32).at(Timestamp(0)))
+        .unwrap();
+    for ts in [1i64, 2, 3] {
+        ss.input("c")
+            .unwrap()
+            .send(Packet::new(ts as i32).at(Timestamp(ts)))
+            .unwrap();
+    }
+    for ts in [10i64, 20, 30, 40] {
+        ss.input("a")
+            .unwrap()
+            .send(Packet::new(ts as i32).at(Timestamp(ts)))
+            .unwrap();
+    }
+    for ts in [30i64, 40, 50, 60] {
+        ss.input("b")
+            .unwrap()
+            .send(Packet::new(ts as i32).at(Timestamp(ts)))
+            .unwrap();
+    }
+
+    assert_eq!(ss.input_queue_stats(0, 0).unwrap().dropped_oldest, 2);
+    assert_eq!(ss.input_queue_stats(0, 1).unwrap().dropped_newest, 2);
+    assert_eq!(ss.input_queue_stats(0, 2).unwrap().dropped_latest, 2);
+
+    ss.close_all_inputs();
+    while ss.pump_step() {}
+    ss.wait_done_timeout(TIMEOUT).unwrap();
+
+    let mut ss_seen = Vec::new();
+    while let Some(pkt) = out_ss.try_next() {
+        ss_seen.push((pkt.timestamp().0, *pkt.get::<(i32, i32, i32)>().unwrap()));
+    }
+    assert_eq!(
+        ss_seen,
+        vec![
+            (0, (-1, -1, 0)),
+            (3, (-1, -1, 3)),
+            (30, (30, 30, -1)),
+            (40, (40, 40, -1)),
+        ],
+        "sync_set must preserve exact timestamp alignment on [a, b] and latest retention on [c]"
+    );
+}
+
+#[test]
+fn oversized_single_dispatch_overflow_semantics_for_all_lossy_policies() {
+    init();
+
+    // ADR-046 Scenario #1: a single producer flush emits 5 packets [base..base+5)
+    // onto an edge fanning out to drop_oldest(2), drop_newest(2), and latest(1).
+    let yaml = r#"
+executors:
+  - { name: del, type: DelegatingExecutor }
+nodes:
+  - name: prod
+    kernel: Adr046BurstProducer
+    executor: del
+    input_ports: [in]
+    output_ports: [mid]
+    options: { burst: 5 }
+  - name: c_old
+    kernel: PassThrough
+    executor: del
+    input_ports: [mid]
+    output_ports: [out_old]
+    input_queues: { packets: 2, overflow: drop_oldest }
+  - name: c_new
+    kernel: Adr046TwoInputRecord
+    executor: del
+    input_ports: [mid, aux]
+    output_ports: [out_new]
+    input_queues:
+      ports:
+        mid: { packets: 2, overflow: drop_newest }
+  - name: c_lat
+    kernel: PassThrough
+    executor: del
+    input_ports: [mid]
+    output_ports: [out_lat]
+    input_queues: { packets: 1, overflow: latest }
+input_ports: [in, aux]
+output_ports: [out_old, out_new, out_lat]
+"#;
+    let graph = Graph::from_yaml(yaml).unwrap();
+    let out_old = graph.add_poller("out_old").unwrap();
+    let out_new = graph.add_poller("out_new").unwrap();
+    let out_lat = graph.add_poller("out_lat").unwrap();
+    graph.start().unwrap();
+
+    // Burst 1: [10, 11, 12, 13, 14] in ONE single dispatch.
+    graph
+        .input("in")
+        .unwrap()
+        .send(Packet::new(10i32).at(Timestamp(10)))
+        .unwrap();
+    assert!(graph.pump_step(), "prod must run burst 1");
+
+    // Immediately after prod's single dispatch:
+    // - c_old (drop_oldest, cap 2) dropped 10,11,12 (3) and retained [13, 14]
+    // - c_new.mid (drop_newest, cap 2) retained [10, 11], dropped 12,13,14 (3), bound -> 15
+    // - c_lat (latest, cap 1) dropped 10,11,12,13 (4) and retained [14]
+    assert_eq!(graph.input_queue_stats(1, 0).unwrap().dropped_oldest, 3);
+    assert_eq!(graph.input_queue_stats(2, 0).unwrap().dropped_newest, 3);
+    assert_eq!(graph.input_queue_stats(2, 0).unwrap().queued_packets, 2);
+    assert_eq!(graph.input_queue_stats(3, 0).unwrap().dropped_latest, 4);
+
+    // Drain c_old & c_lat; c_new remains parked because aux has no packets yet, so c_new.mid stays full.
+    while graph.pump_step() {}
+    assert_eq!(graph.input_queue_stats(2, 0).unwrap().queued_packets, 2);
+
+    // Burst 2: [20, 21, 22, 23, 24] in ONE single dispatch while c_new.mid is ALREADY full (0 accepted, 5 dropped).
+    graph
+        .input("in")
+        .unwrap()
+        .send(Packet::new(20i32).at(Timestamp(20)))
+        .unwrap();
+    while graph.pump_step() {}
+
+    assert_eq!(graph.input_queue_stats(1, 0).unwrap().dropped_oldest, 6);
+    assert_eq!(graph.input_queue_stats(2, 0).unwrap().dropped_newest, 8);
+    assert_eq!(graph.input_queue_stats(3, 0).unwrap().dropped_latest, 8);
+
+    // Prove c_new.mid's bound advanced to 25 even though all 5 packets of burst 2 were rejected:
+    // send aux@10, aux@11, aux@14, aux@24 WITHOUT closing input 'in'; sync must fire all 4 rounds!
+    for ts in [10i64, 11, 14, 24] {
+        graph
+            .input("aux")
+            .unwrap()
+            .send(Packet::new(ts as i32).at(Timestamp(ts)))
+            .unwrap();
+    }
+    while graph.pump_step() {}
+
+    let mut seen_new = Vec::new();
+    while let Some(pkt) = out_new.try_next() {
+        seen_new.push((pkt.timestamp().0, *pkt.get::<(i32, i32)>().unwrap()));
+    }
+    assert_eq!(
+        seen_new,
+        vec![
+            (10, (10, 10)),
+            (11, (11, 11)),
+            (14, (-1, 14)),
+            (24, (-1, 24)),
+        ],
+        "drop_newest must retain oldest [10, 11] and still advance bound past all-rejected burst [20..24]"
+    );
+
+    graph.close_all_inputs();
+    while graph.pump_step() {}
+    graph.wait_done_timeout(TIMEOUT).unwrap();
+
+    let mut seen_old = Vec::new();
+    while let Some(pkt) = out_old.try_next() {
+        seen_old.push(*pkt.get::<i32>().unwrap());
+    }
+    let mut seen_lat = Vec::new();
+    while let Some(pkt) = out_lat.try_next() {
+        seen_lat.push(*pkt.get::<i32>().unwrap());
+    }
+    assert_eq!(seen_old, vec![13, 14, 23, 24]);
+    assert_eq!(seen_lat, vec![14, 24]);
+}
+
+#[test]
+fn cancelled_in_flight_producer_flush_does_not_count_lossy_drops() {
+    init();
+
+    let gate = install_gate("cancel_flush_prod");
+    let yaml = r#"
+executors:
+  - { name: pool, type: ThreadPoolExecutor, num_threads: 2 }
+nodes:
+  - name: prod
+    kernel: Adr046GatedBurstProducer
+    executor: pool
+    input_ports: [in]
+    output_ports: [mid]
+    options: { gate: cancel_flush_prod, burst: 5 }
+  - name: c_old
+    kernel: PassThrough
+    executor: pool
+    input_ports: [mid]
+    output_ports: [o1]
+    input_queues: { packets: 1, overflow: drop_oldest }
+  - name: c_new
+    kernel: PassThrough
+    executor: pool
+    input_ports: [mid]
+    output_ports: [o2]
+    input_queues: { packets: 1, overflow: drop_newest }
+  - name: c_lat
+    kernel: PassThrough
+    executor: pool
+    input_ports: [mid]
+    output_ports: [o3]
+    input_queues: { packets: 1, overflow: latest }
+input_ports: [in]
+output_ports: [o1, o2, o3]
+"#;
+    let graph = Graph::from_yaml(yaml).unwrap();
+    graph.start().unwrap();
+
+    graph
+        .input("in")
+        .unwrap()
+        .send(Packet::new(10i32).at(Timestamp(10)))
+        .unwrap();
+    gate.wait_in_flight(1);
+
+    // Cancel while prod is mid-process, then release it so its 5-packet burst reaches
+    // flush_staging/dispatch after cancellation is latched.
+    graph.cancel();
+    gate.allow(1);
+
+    let err = graph.wait_done_timeout(TIMEOUT).unwrap_err();
+    assert!(
+        matches!(err, lmflow::Error::Cancelled),
+        "expected Cancelled, got {err:?}"
+    );
+    assert_eq!(graph.dropped_count("mid"), Some(0));
+    for node_idx in 1..=3 {
+        let st = graph.input_queue_stats(node_idx, 0).unwrap();
+        assert_eq!(
+            (
+                st.dropped_oldest,
+                st.dropped_newest,
+                st.dropped_latest,
+                st.dropped_packets
+            ),
+            (0, 0, 0, 0),
+            "node {node_idx} must not record drops from a cancelled producer flush"
+        );
     }
 }
