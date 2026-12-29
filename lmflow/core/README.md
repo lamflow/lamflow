@@ -52,7 +52,7 @@ Topology, threading, routing, and flow-control policy live in YAML configuration
 | Field | What it does |
 |---|---|
 | `executors` | thread pools (`ThreadPoolExecutor`, `DelegatingExecutor`), with optional CPU `affinity` and real-time `priority` |
-| `input_policy` | per node: `sync` (timestamp-aligned), `immediate`, `fixed_size` (bounded, drops oldest), `sync_set`, and deadline-bounded `batch` (`max_wait_ms`) |
+| `input_policy` / `input_queues` | per-node trigger policy (`sync`, `immediate`, `sync_set`, deadline-bounded `batch`) orthogonal to per-port `input_queues` (`packets` + `overflow`: `block`, `drop_oldest`, `drop_newest`, `latest`) |
 | `sticky_inputs` | non-consuming capacity-1 latest-value cache for multi-rate sensor/control fusion |
 | `type: route` / `block` | zero-code declarative conditional routing and inline linear SISO fusion |
 | `on_error` | `abort` (default) or `skip` — drop the offending packet, advance downstream timestamp bounds, count and warn instead of killing the pipeline |

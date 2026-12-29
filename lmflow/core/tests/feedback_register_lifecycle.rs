@@ -382,8 +382,8 @@ fn feedback_eviction_diagnostic_names_the_register_policy() {
         "{feedback_message}"
     );
     assert!(
-        !feedback_message.contains("fixed_size"),
-        "feedback drop was misattributed to fixed_size: {feedback_message}"
+        !feedback_message.contains("drop_oldest"),
+        "feedback drop was misattributed to drop_oldest: {feedback_message}"
     );
     drop(messages);
 
@@ -406,7 +406,9 @@ fn mixed_drop_graph(feedback_first: bool) -> Graph {
     executor: host
     input_ports: [data, gate]
     output_ports: []
-    input_policy: { type: fixed_size, capacity: 1 }
+    input_queues:
+      ports:
+        data: { packets: 1, overflow: drop_oldest }
 "#;
     let consumers = if feedback_first {
         format!("{feedback}{fixed}")
@@ -453,9 +455,9 @@ fn mixed_consumer_diagnostics_separate_edge_total_from_current_cause() {
         assert_eq!(drop_messages.len(), 2, "drop diagnostics: {messages:?}");
 
         let causes = if feedback_first {
-            ["feedback-register eviction", "fixed_size policy"]
+            ["feedback-register eviction", "overflow: drop_oldest"]
         } else {
-            ["fixed_size policy", "feedback-register eviction"]
+            ["overflow: drop_oldest", "feedback-register eviction"]
         };
         for (index, (message, cause)) in drop_messages.iter().zip(causes).enumerate() {
             let (aggregate, current) = message.split_once(';').unwrap_or_else(|| {
@@ -489,7 +491,7 @@ fn close_retirement_and_multi_packet_burst_diagnostics_match_event_and_count() {
     let _log_guard = LogCallbackGuard::install();
 
     // 1) Mixed consumers on an internal producer output edge: consumer-close retirement
-    //    (maybe_close, not dispatch) followed by a FixedSize eviction on the next send.
+    //    (maybe_close, not dispatch) followed by a drop_oldest eviction on the next send.
     LATE_CONSUMER_CLOSED.store(false, Ordering::SeqCst);
     let close_graph = Graph::from_yaml(
         r#"
@@ -506,7 +508,9 @@ nodes:
     executor: host
     input_ports: [out, gate_fixed]
     output_ports: []
-    input_policy: { type: fixed_size, capacity: 1 }
+    input_queues:
+      ports:
+        out: { packets: 1, overflow: drop_oldest }
   - name: feedback
     kernel: FeedbackRegisterLateConsumer
     executor: host
@@ -552,7 +556,11 @@ input_ports: [go, gate_fixed, gate_fb]
             .iter()
             .filter(|message| message.contains("edge `out`") && message.contains("dropped"))
             .collect();
-        assert_eq!(drop_messages.len(), 2, "drop diagnostics: {messages:?}");
+        // Per-(consumer, port, cause) throttling logs:
+        // 1) feedback.out feedback-register consumer closed (port cause count 1, edge total 1)
+        // 2) fixed.out overflow: drop_oldest (port cause count 1, edge total 2)
+        // 3) feedback.out feedback-register consumer closed (port cause count 2 = 2^1, edge total 3)
+        assert_eq!(drop_messages.len(), 3, "drop diagnostics: {messages:?}");
 
         let (agg1, cur1) = drop_messages[0].split_once(';').unwrap();
         assert_eq!(agg1, "edge `out` has dropped 1 packets total");
@@ -576,13 +584,26 @@ input_ports: [go, gate_fixed, gate_fb]
         assert_eq!(agg2, "edge `out` has dropped 2 packets total");
         assert!(
             cur2.starts_with(" this event dropped 1 packet "),
-            "fixed_size increment mismatch: {}",
+            "drop_oldest increment mismatch: {}",
             drop_messages[1]
         );
         assert!(
-            cur2.contains("fixed_size policy"),
-            "fixed_size cause mismatch: {}",
+            cur2.contains("overflow: drop_oldest"),
+            "drop_oldest cause mismatch: {}",
             drop_messages[1]
+        );
+
+        let (agg3, cur3) = drop_messages[2].split_once(';').unwrap();
+        assert_eq!(agg3, "edge `out` has dropped 3 packets total");
+        assert!(
+            cur3.starts_with(" this event dropped 1 packet "),
+            "second close retirement increment mismatch: {}",
+            drop_messages[2]
+        );
+        assert!(
+            cur3.contains("feedback-register consumer closed"),
+            "second close retirement cause mismatch: {}",
+            drop_messages[2]
         );
     }
 
@@ -590,7 +611,8 @@ input_ports: [go, gate_fixed, gate_fb]
     close_graph.wait_done_timeout(TIMEOUT).unwrap();
 
     // 2) Internal producer burst emitting 2 packets per invocation into mixed consumers,
-    //    exercising a multi-packet increment (n = 2) when aggregate reaches 4.
+    //    exercising multi-packet increments (n = 2) and independent per-(node, port, cause)
+    //    power-of-2 throttling across consumers sharing one edge.
     FEEDBACK_LOGS
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -610,7 +632,9 @@ nodes:
     executor: host
     input_ports: [out, gate]
     output_ports: []
-    input_policy: { type: fixed_size, capacity: 1 }
+    input_queues:
+      ports:
+        out: { packets: 1, overflow: drop_oldest }
   - name: feedback
     kernel: MixedDropSink
     executor: host
@@ -644,13 +668,13 @@ input_ports: [go, gate]
             .iter()
             .filter(|message| message.contains("edge `out`") && message.contains("dropped"))
             .collect();
-        assert_eq!(drop_messages.len(), 3, "drop diagnostics: {messages:?}");
+        assert_eq!(drop_messages.len(), 4, "drop diagnostics: {messages:?}");
 
         let expected = [
             (
                 "edge `out` has dropped 1 packets total",
                 " this event dropped 1 packet ",
-                "fixed_size policy",
+                "overflow: drop_oldest",
             ),
             (
                 "edge `out` has dropped 2 packets total",
@@ -660,7 +684,12 @@ input_ports: [go, gate]
             (
                 "edge `out` has dropped 4 packets total",
                 " this event dropped 2 packets ",
-                "fixed_size policy",
+                "overflow: drop_oldest",
+            ),
+            (
+                "edge `out` has dropped 6 packets total",
+                " this event dropped 2 packets ",
+                "feedback-register eviction",
             ),
         ];
         for (message, (exp_agg, exp_inc, exp_cause)) in drop_messages.iter().zip(expected) {

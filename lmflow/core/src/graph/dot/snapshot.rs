@@ -154,7 +154,7 @@ impl GraphInner {
                     .map(|input| DotPressureCounters {
                         block_events: input.stats.block_events.load(Ordering::Relaxed),
                         total_blocked_us: input.stats.total_blocked_us(now_us, Ordering::Relaxed),
-                        dropped: 0,
+                        dropped: input.stats.total_dropped(Ordering::Relaxed),
                     })
                     .collect()
             })

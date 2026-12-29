@@ -162,12 +162,16 @@
         "priority": { "type": "integer", "minimum": 0, "maximum": 99 }
       }
     },
+    "overflowPolicy": {
+      "type": "string",
+      "enum": ["block", "drop_oldest", "drop_newest", "latest"]
+    },
     "inputPolicy": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["sync", "immediate", "fixed_size", "sync_set", "batch"]
+          "enum": ["sync", "immediate", "sync_set", "batch"]
         },
         "capacity": { "type": "integer", "minimum": 0 },
         "max_wait_ms": { "type": "integer", "minimum": 0 },
@@ -184,11 +188,21 @@
         {
           "if": {
             "required": ["type"],
-            "properties": { "type": { "enum": ["fixed_size", "batch"] } }
+            "properties": { "type": { "const": "batch" } }
           },
           "then": {
             "required": ["capacity"],
             "properties": { "capacity": { "minimum": 1 } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "capacity": { "minimum": 1 } },
+            "required": ["capacity"]
+          },
+          "then": {
+            "required": ["type"],
+            "properties": { "type": { "const": "batch" } }
           }
         },
         {
@@ -232,13 +246,18 @@
       "additionalProperties": false,
       "properties": {
         "packets": { "type": "integer", "minimum": 0 },
+        "overflow": { "$ref": "#/$defs/overflowPolicy" },
         "ports": {
           "type": "object",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "packets": { "type": ["integer", "null"], "minimum": 0 }
+              "packets": { "type": ["integer", "null"], "minimum": 0 },
+              "overflow": {
+                "type": ["string", "null"],
+                "enum": ["block", "drop_oldest", "drop_newest", "latest", null]
+              }
             }
           }
         }
@@ -263,6 +282,7 @@
         {
           "properties": {
             "packets": { "const": 0 },
+            "overflow": { "const": "block" },
             "ports": { "maxProperties": 0 }
           }
         }

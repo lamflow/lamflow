@@ -120,6 +120,7 @@ pub(crate) mod time;
 pub mod timestamp;
 pub mod trace;
 
+pub use config::OverflowPolicy;
 pub use graph::{
     DotView, E2eDiagnosticsSnapshot, EdgeDiagnosticsSnapshot, ExecutorDiagnosticsSnapshot, Graph,
     GraphDiagnosticsSnapshot, Input, InputQueueDiagnosticsSnapshot, NodeDiagnosticsSnapshot,

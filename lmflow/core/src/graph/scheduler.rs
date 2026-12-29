@@ -270,39 +270,37 @@ impl GraphInner {
         for (idx, &(node, port)) in edge.consumers.iter().enumerate() {
             let consumer = &self.nodes[node];
             let input = &consumer.input_ports[port];
-            let cap = if input.is_back_edge || input.is_sticky {
-                Some(1) // 反馈寄存器 / sticky 最新值槽:cap-1 覆盖更新,只留最新一包
-            } else {
-                match &consumer.policy {
-                    InputPolicy::FixedSize { capacity } => Some(*capacity),
-                    _ => None,
-                }
-            };
-            // fixed_size and feedback registers destructively evict the queue
-            // prefix. Serialize that mutation with try_claim's readiness+pop
-            // critical section; the lock order is always consumer sched -> queue.
-            let sched = cap.map(|_| consumer.sched.lock().expect("scheduler lock poisoned"));
+            // drop_oldest, latest, feedback registers, and sticky caches destructively
+            // evict or overwrite the queue prefix. Serialize that mutation with
+            // try_claim's readiness+pop critical section; the lock order is always
+            // consumer sched -> queue. block and drop_newest only append or reject at
+            // the tail and therefore do not acquire consumer sched (ADR #36 / ADR #46).
+            let sched = input
+                .uses_destructive_eviction()
+                .then(|| consumer.sched.lock().expect("scheduler lock poisoned"));
             let stats = self.basic_stats().then_some(&consumer.stats);
             let outcome = if idx == last_consumer {
-                input.enqueue_owned(packets, cap, &self.shared, stats)
+                input.enqueue_owned(packets, &self.shared, stats)
             } else {
-                input.enqueue(packets.as_slice(), cap, &self.shared, stats)
+                input.enqueue(packets.as_slice(), &self.shared, stats)
             };
             drop(sched);
             let Some((depth, dropped, evicted, cause)) = outcome else {
                 continue;
             };
-            // 入队后,该口不会再来 <= 最后这个包时间戳的数据
+            // 入队后,该口不会再来 <= 最后这个包时间戳的数据（即便 drop_newest 全部拒收，
+            // 只要本次入队未被取消/报错中止，上游在该时间戳上已完成投递，bound 仍向前推进）。
             if let Some(ts) = last_ts {
                 input.advance_bound(ts.next_allowed_in_stream());
             }
-            // Publish the aggregate counter before releasing evicted payloads:
-            // a foreign destructor may reenter and inspect dropped_count.
+            // Publish the aggregate and per-port counters before releasing evicted/rejected
+            // payloads: a foreign destructor may reenter and inspect dropped_count.
             if dropped > 0 {
-                self.note_dropped(edge_id, dropped, cause);
+                self.note_dropped(edge_id, node, port, dropped, cause);
             }
             // Dropping a foreign payload may reenter host code; do it only after
-            // releasing both the input queue and consumer scheduler locks.
+            // releasing both the input queue and consumer scheduler locks, and before
+            // schedule_consumers(edge).
             drop(evicted);
             self.warn_if_over_soft_limit(edge_id, depth);
         }
@@ -316,16 +314,36 @@ impl GraphInner {
         }
     }
 
-    /// 记录丢包。**绝不静默**:首次丢弃打 WARN,之后按指数退避,避免日志洪水。
-    /// `after` 是整条边的累计计数,`n`/`cause` 只描述本次事件(投递或关闭退役)的增量。
-    pub(super) fn note_dropped(&self, edge_id: EdgeId, n: u64, cause: InputDropCause) {
+    /// 记录丢包。**绝不静默**:按 (consumer, input_port, cause) 独立限频（首次丢弃与之后
+    /// 跨过 2 的幂阈值时打 WARN），同时维护边级累计计数与每口按原因计数（ADR #46 §9）。
+    pub(super) fn note_dropped(
+        &self,
+        edge_id: EdgeId,
+        consumer: NodeId,
+        port: usize,
+        n: u64,
+        cause: InputDropCause,
+    ) {
         let e = &self.edges[edge_id];
-        let before = e.dropped.fetch_add(n, Ordering::Relaxed); // 纯计数器
-        let after = before + n;
-        if before == 0 || after.is_power_of_two() {
+        let edge_after = e.dropped.fetch_add(n, Ordering::Relaxed) + n;
+        let consumer_node = &self.nodes[consumer];
+        let Some((cause_before, cause_after)) =
+            consumer_node.input_ports[port].stats.record_drop(cause, n)
+        else {
+            return;
+        };
+        let should_warn = cause_before == 0 || cause_after.ilog2() > cause_before.ilog2();
+        if should_warn {
+            let port_name = consumer_node.in_ports.name(port).unwrap_or("?");
             let reason = match cause {
-                InputDropCause::FixedSize => {
-                    "due to the fixed_size policy (consumer can't keep up; observe with dropped_count)"
+                InputDropCause::DropOldest => {
+                    "due to input_queues overflow: drop_oldest (consumer can't keep up; observe with dropped_count)"
+                }
+                InputDropCause::DropNewest => {
+                    "due to input_queues overflow: drop_newest (consumer can't keep up; observe with dropped_count)"
+                }
+                InputDropCause::Latest => {
+                    "due to input_queues overflow: latest (keeping only the newest packet; observe with dropped_count)"
                 }
                 InputDropCause::FeedbackRegister => {
                     "due to feedback-register eviction (latest-value register keeps only the newest packet; observe with dropped_count)"
@@ -333,14 +351,12 @@ impl GraphInner {
                 InputDropCause::FeedbackRegisterClosed => {
                     "due to feedback-register consumer closed (queued or late feedback was discarded; observe with dropped_count)"
                 }
-                InputDropCause::StickyOverwrite | InputDropCause::StickyRetired => {
-                    "due to sticky input cache update"
-                }
+                InputDropCause::StickyOverwrite | InputDropCause::StickyRetired => unreachable!(),
             };
             let unit = if n == 1 { "packet" } else { "packets" };
             runtime::log_warn(&format!(
-                "edge `{}` has dropped {} packets total; this event dropped {} {unit} {reason}",
-                e.name, after, n
+                "edge `{}` has dropped {} packets total; this event dropped {} {unit} on `{}.{}` (port cause count {}) {reason}",
+                e.name, edge_after, n, consumer_node.name, port_name, cause_after
             ));
         }
     }
@@ -612,7 +628,17 @@ impl GraphInner {
                 }
                 return ClaimOutcome::NotReady;
             }
-            super::node::ReadinessOutcome::NotReady => return ClaimOutcome::NotReady,
+            super::node::ReadinessOutcome::NotReady => {
+                // ADR #46 §7: if an armed/expired batch_wait timer is present when
+                // batch_readiness observes zero aligned rounds (e.g. after destructive
+                // eviction removed the only aligned tuple), clear the wait state and
+                // cancel the stale delayed wake without starving active partial batches.
+                if let Some(generation) = s.take_batch_wait_generation() {
+                    node.batch_wake_gen.fetch_add(1, Ordering::AcqRel);
+                    return ClaimOutcome::CancelBatchWake { generation };
+                }
+                return ClaimOutcome::NotReady;
+            }
         };
         let inv_ts = if let Some(plan) = &ready.batch {
             plan.last_ts
@@ -777,6 +803,11 @@ impl GraphInner {
                     self.finish_all_backpressure_blocks();
                     self.notify_activity();
                     self.request_wakeup();
+                    break;
+                }
+                ClaimOutcome::CancelBatchWake { generation } => {
+                    self.executors[node.executor].cancel_batch_wake(n, generation);
+                    self.notify_activity();
                     break;
                 }
                 ClaimOutcome::NotReady => break,
@@ -1281,6 +1312,9 @@ enum ClaimOutcome {
         generation: u64,
         delay: std::time::Duration,
     },
+    CancelBatchWake {
+        generation: u64,
+    },
     StickyMissing(String),
     NotReady,
 }
@@ -1471,9 +1505,9 @@ mod dispatch_tests {
     use std::time::{Duration, Instant};
 
     #[derive(Default)]
-    struct FixedSizeRaceSink;
+    struct LossyRaceSink;
 
-    impl Kernel for FixedSizeRaceSink {
+    impl Kernel for LossyRaceSink {
         fn get_contract(contract: &mut KernelContract) {
             contract.input_any(0);
             contract.input_any(1);
@@ -1484,22 +1518,22 @@ mod dispatch_tests {
         }
     }
 
-    fn fixed_size_graph() -> (Graph, Arc<GraphInner>, EdgeId) {
+    fn lossy_queue_graph(overflow: &str) -> (Graph, Arc<GraphInner>, EdgeId) {
         static ONCE: Once = Once::new();
-        ONCE.call_once(|| register_kernel::<FixedSizeRaceSink>("FixedSizeRaceSink").unwrap());
-        let graph = Graph::from_yaml(
+        ONCE.call_once(|| register_kernel::<LossyRaceSink>("LossyRaceSink").unwrap());
+        let yaml = format!(
             r#"
-executors: [{name: host, type: DelegatingExecutor}]
+executors: [{{name: host, type: DelegatingExecutor}}]
 nodes:
   - name: sink
-    kernel: FixedSizeRaceSink
+    kernel: LossyRaceSink
     executor: host
     input_ports: [a, b]
-    input_policy: {type: fixed_size, capacity: 1}
+    input_queues: {{packets: 1, overflow: {overflow}}}
 input_ports: [a, b]
-"#,
-        )
-        .unwrap();
+"#
+        );
+        let graph = Graph::from_yaml(&yaml).unwrap();
         let inner = Arc::clone(&graph.inner);
         let edge = inner
             .edges
@@ -1759,8 +1793,45 @@ output_ports: [good, bad]
     }
 
     #[test]
-    fn fixed_size_dispatch_takes_consumer_sched_before_queue() {
-        let (_graph, inner, edge) = fixed_size_graph();
+    fn destructive_lossy_dispatch_takes_consumer_sched_before_queue() {
+        for overflow in ["drop_oldest", "latest"] {
+            let (_graph, inner, edge) = lossy_queue_graph(overflow);
+            let node = &inner.nodes[0];
+            let queue = node.input_ports[0].queue.lock().unwrap();
+            let (started_tx, started_rx) = mpsc::channel();
+            let dispatch_inner = Arc::clone(&inner);
+            let worker = std::thread::spawn(move || {
+                started_tx.send(()).unwrap();
+                let mut pkt = Some(Packet::from_i64(1).at(Timestamp(0)));
+                dispatch_inner.dispatch(edge, &mut PacketBatch::One(&mut pkt));
+            });
+            started_rx.recv().unwrap();
+
+            // Destructive lossy dispatch (drop_oldest / latest) must take sched before
+            // waiting for the queue. Holding the queue makes that ordering observable
+            // without a test hook.
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let mut sched_was_held = false;
+            while Instant::now() < deadline {
+                if node.sched.try_lock().is_err() {
+                    sched_was_held = true;
+                    break;
+                }
+                std::thread::yield_now();
+            }
+
+            drop(queue);
+            worker.join().unwrap();
+            assert!(
+                sched_was_held,
+                "{overflow} dispatch must acquire consumer sched before the input queue"
+            );
+        }
+    }
+
+    #[test]
+    fn drop_newest_dispatch_does_not_take_consumer_sched() {
+        let (_graph, inner, edge) = lossy_queue_graph("drop_newest");
         let node = &inner.nodes[0];
         let queue = node.input_ports[0].queue.lock().unwrap();
         let (started_tx, started_rx) = mpsc::channel();
@@ -1771,24 +1842,14 @@ output_ports: [good, bad]
             dispatch_inner.dispatch(edge, &mut PacketBatch::One(&mut pkt));
         });
         started_rx.recv().unwrap();
-
-        // A destructive dispatch must take sched before waiting for the queue.
-        // Holding the queue makes that ordering observable without a test hook.
-        let deadline = Instant::now() + Duration::from_secs(1);
-        let mut sched_was_held = false;
-        while Instant::now() < deadline {
-            if node.sched.try_lock().is_err() {
-                sched_was_held = true;
-                break;
-            }
-            std::thread::yield_now();
-        }
-
+        // Give the worker time to block on the held queue lock; it must NOT lock sched.
+        std::thread::sleep(Duration::from_millis(30));
+        let sched_free = node.sched.try_lock().is_ok();
         drop(queue);
         worker.join().unwrap();
         assert!(
-            sched_was_held,
-            "fixed-size dispatch must acquire consumer sched before the input queue"
+            sched_free,
+            "drop_newest dispatch must not acquire consumer sched"
         );
     }
 }

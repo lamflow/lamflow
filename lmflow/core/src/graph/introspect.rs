@@ -153,11 +153,16 @@ impl GraphInner {
         let producer_name = self.edges[input.edge]
             .producer
             .map(|producer| self.nodes[producer].name.clone());
+        let dropped_oldest = stats.dropped_oldest.load(Ordering::Relaxed);
+        let dropped_newest = stats.dropped_newest.load(Ordering::Relaxed);
+        let dropped_latest = stats.dropped_latest.load(Ordering::Relaxed);
+        let dropped_packets = stats.total_dropped(Ordering::Relaxed);
         Some(InputQueueStatsSnapshot {
             node_name: node.name.clone(),
             port_name,
             producer_name,
             packet_capacity: input.capacity,
+            overflow: input.overflow,
             queued_packets,
             queued_bytes,
             reserved_packets,
@@ -167,6 +172,10 @@ impl GraphInner {
             blocked_for_us,
             block_events: stats.block_events.load(Ordering::Relaxed),
             total_blocked_us: stats.total_blocked_us(now_us, Ordering::SeqCst),
+            dropped_oldest,
+            dropped_newest,
+            dropped_latest,
+            dropped_packets,
         })
     }
 
@@ -212,9 +221,10 @@ impl GraphInner {
                     .packet_capacity
                     .map_or_else(|| "unbounded".to_string(), |value| value.to_string());
                 s.push_str(&format!(
-                    "  input `{}` capacity={} packets queued={}/{}B reserved={} peak={}/{}B blocked={} events={} total={}us\n",
+                    "  input `{}` capacity={} packets overflow={} queued={}/{}B reserved={} peak={}/{}B blocked={} events={} total={}us dropped={}\n",
                     queue.port_name,
                     capacity,
+                    queue.overflow.as_str(),
                     queue.queued_packets,
                     queue.queued_bytes,
                     queue.reserved_packets,
@@ -223,6 +233,7 @@ impl GraphInner {
                     queue.blocked,
                     queue.block_events,
                     queue.total_blocked_us,
+                    queue.dropped_packets,
                 ));
             }
         }
@@ -317,6 +328,7 @@ impl GraphInner {
                         edge_name: self.edges[input.edge].name.clone(),
                         producer_name: q.producer_name,
                         packet_capacity: q.packet_capacity,
+                        overflow: q.overflow,
                         queued_packets: q.queued_packets,
                         queued_bytes: q.queued_bytes,
                         reserved_packets: q.reserved_packets,
@@ -326,6 +338,10 @@ impl GraphInner {
                         blocked_for_us: q.blocked_for_us,
                         block_events: q.block_events,
                         total_blocked_us: q.total_blocked_us,
+                        dropped_oldest: q.dropped_oldest,
+                        dropped_newest: q.dropped_newest,
+                        dropped_latest: q.dropped_latest,
+                        dropped_packets: q.dropped_packets,
                         is_back_edge: input.is_back_edge,
                         is_sticky: input.is_sticky,
                     });

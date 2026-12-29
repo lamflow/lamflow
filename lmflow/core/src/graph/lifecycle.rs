@@ -274,17 +274,23 @@ impl GraphInner {
         // later producer sends observe the closed/retired latch and are discarded.
         let mut retired_feedback = Vec::new();
         let mut retired_sticky = Vec::new();
-        for input in &node.input_ports {
+        for (port, input) in node.input_ports.iter().enumerate() {
             if input.is_back_edge {
                 let (dropped, discarded) = input.retire_feedback(&self.shared);
-                retired_feedback.push((input.edge, dropped, discarded));
+                retired_feedback.push((input.edge, port, dropped, discarded));
             } else if input.is_sticky {
                 retired_sticky.extend(input.retire_sticky(&self.shared));
             }
         }
-        for &(edge, dropped, _) in &retired_feedback {
+        for &(edge, port, dropped, _) in &retired_feedback {
             if dropped > 0 {
-                self.note_dropped(edge, dropped, InputDropCause::FeedbackRegisterClosed);
+                self.note_dropped(
+                    edge,
+                    n,
+                    port,
+                    dropped,
+                    InputDropCause::FeedbackRegisterClosed,
+                );
             }
         }
         // Destructors may reenter the graph. All queue/scheduler locks are released

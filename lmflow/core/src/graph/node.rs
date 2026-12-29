@@ -59,10 +59,7 @@ pub enum InputPolicy {
     Sync,
     /// 任一输入口有数据即触发,不等其它口。适合无需对齐的旁路处理。
     Immediate,
-    /// 队列有界:**满则丢弃最旧的包**。实时场景必备 ——
-    /// 摄像头 30fps 而算子只跑 10fps 时,无界队列会让内存无限增长,丢旧帧才是正确取舍。
-    /// 就绪条件同 `Sync`。
-    FixedSize { capacity: usize },
+
     /// **部分对齐**:把正向输入口划成若干组,每组内各自按时间戳对齐;任一组就绪即触发,
     /// 且本次只带上该组的口(其余口留空)。分组是正向输入口的一个**完整划分**(每口恰属一组),
     /// 反馈口不参与对齐。用于「A、B 该配对,C 独立」这类图。存的是输入口序号(建图时由端口名解析)。
@@ -84,9 +81,6 @@ impl InputPolicy {
     ) -> Result<Self> {
         Ok(match c.r#type.as_str() {
             "immediate" => InputPolicy::Immediate,
-            "fixed_size" => InputPolicy::FixedSize {
-                capacity: c.capacity.max(1),
-            },
             "batch" => InputPolicy::Batch {
                 size: c.capacity.max(1),
                 max_wait_ms: c.max_wait_ms,
@@ -152,7 +146,7 @@ impl InputPolicy {
 }
 
 /// 一次触发的计划:处理时间戳 + 参与本次的输入口。
-/// `ports = None` 表示「全部口」(Sync / Immediate / FixedSize 的现状,不分配);
+/// `ports = None` 表示「全部口」(Sync / Immediate 的现状,不分配);
 /// `Some(set)` 表示「只这些口」(SyncSet 的就绪组)—— 认领时只对这些口弹包、推进 bound。
 pub(super) struct Ready {
     pub(super) ts: Timestamp,
@@ -722,7 +716,9 @@ pub(super) enum ReserveOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InputDropCause {
-    FixedSize,
+    DropOldest,
+    DropNewest,
+    Latest,
     FeedbackRegister,
     FeedbackRegisterClosed,
     StickyOverwrite,
@@ -733,8 +729,11 @@ pub(super) enum InputDropCause {
 /// closure latch, and timestamp bound kept together for locality and invariant safety.
 pub(super) struct InputPort {
     pub(super) edge: EdgeId,
-    /// 正向输入口的无损包数容量。`None` = 不限。
+    /// 正向输入口的包数容量。`None` = 不限（仅 `block` 策略有效）。
     pub(super) capacity: Option<usize>,
+    /// 正向输入口的溢出策略（ADR #46）。特殊口（back-edge / sticky）保持默认 `Block`，
+    /// 其运行时行为由 `is_back_edge` / `is_sticky` 单独决定。
+    pub(super) overflow: crate::config::OverflowPolicy,
     /// 是否为 back-edge(反馈寄存器):true 的口不参与就绪 / 终止 / 对齐,
     /// 入队走 cap-1 drop-old(只留最新反馈)。
     pub(super) is_back_edge: bool,
@@ -766,6 +765,7 @@ impl InputPort {
     pub(super) fn new(
         edge: EdgeId,
         capacity: Option<usize>,
+        overflow: crate::config::OverflowPolicy,
         is_back_edge: bool,
         is_sticky: bool,
         sticky_require_initial: bool,
@@ -773,6 +773,7 @@ impl InputPort {
         Self {
             edge,
             capacity,
+            overflow,
             is_back_edge,
             is_sticky,
             sticky_require_initial,
@@ -785,6 +786,19 @@ impl InputPort {
             closed: AtomicBool::new(false),
             bound: Mutex::new(Timestamp::pre_stream()),
         }
+    }
+
+    /// True if enqueue may destructively evict or overwrite the queue prefix and
+    /// therefore must acquire consumer `sched` before `queue` (ADR #36 / ADR #46).
+    /// `OverflowPolicy::Block` and `OverflowPolicy::DropNewest` only append to the tail
+    /// (or reject arrivals) so they do not hold consumer `sched`.
+    pub(super) fn uses_destructive_eviction(&self) -> bool {
+        self.is_back_edge
+            || self.is_sticky
+            || matches!(
+                self.overflow,
+                crate::config::OverflowPolicy::DropOldest | crate::config::OverflowPolicy::Latest
+            )
     }
 
     pub(super) fn queue_len(&self) -> usize {
@@ -923,47 +937,62 @@ impl InputPort {
         q.len()
     }
 
-    /// Enqueue `packets` (evicting oldest if `lossy_cap` is `Some`). Returns `None` when
-    /// cancellation/error is already set under the queue lock; otherwise returns
-    /// `Some((depth, dropped, evicted, cause))` so the caller can account for the drop and
+    /// Enqueue `packets` according to this port's configured overflow or special-input
+    /// semantics. For `drop_newest`, rejected tail packets are never cloned. Returns `None`
+    /// when cancellation/error is already set under the queue lock; otherwise returns
+    /// `Some((depth, dropped, evicted, cause))` so the caller can account for drops and
     /// release `evicted` after every outer lock has been released (R1).
     pub(super) fn enqueue(
         &self,
         packets: &[Packet],
-        lossy_cap: Option<usize>,
         shared: &GraphShared,
         node_stats: Option<&NodeStats>,
     ) -> Option<(usize, u64, Vec<Packet>, InputDropCause)> {
-        self.enqueue_impl(packets.len(), lossy_cap, shared, node_stats, |push| {
-            for pkt in packets {
-                push(pkt.clone());
-            }
-        })
+        self.enqueue_impl(
+            packets.len(),
+            shared,
+            node_stats,
+            |accept, push, _reject| {
+                for pkt in &packets[..accept] {
+                    push(pkt.clone());
+                }
+            },
+        )
     }
 
     /// Move `packets` directly into this input queue when this consumer is the last
-    /// recipient on the edge. Rejected/cancelled calls leave `packets` untouched so no
+    /// recipient on the edge. Cancelled/errored calls leave `packets` untouched; rejected
+    /// `drop_newest` or retired feedback/sticky packets are moved into `evicted` so no
     /// payload destructor runs while `queue` or consumer `sched` is held (R1).
     pub(super) fn enqueue_owned(
         &self,
         packets: &mut PacketBatch<'_>,
-        lossy_cap: Option<usize>,
         shared: &GraphShared,
         node_stats: Option<&NodeStats>,
     ) -> Option<(usize, u64, Vec<Packet>, InputDropCause)> {
-        self.enqueue_impl(packets.len(), lossy_cap, shared, node_stats, |push| {
-            packets.drain_into(push);
+        self.enqueue_impl(packets.len(), shared, node_stats, |accept, push, reject| {
+            let mut accepted = 0usize;
+            packets.drain_into(|pkt| {
+                if accepted < accept {
+                    accepted += 1;
+                    push(pkt);
+                } else {
+                    reject(pkt);
+                }
+            });
         })
     }
 
-    fn enqueue_impl(
+    fn enqueue_impl<F>(
         &self,
         count: usize,
-        lossy_cap: Option<usize>,
         shared: &GraphShared,
         node_stats: Option<&NodeStats>,
-        push_all: impl FnOnce(&mut dyn FnMut(Packet)),
-    ) -> Option<(usize, u64, Vec<Packet>, InputDropCause)> {
+        drain_with_limit: F,
+    ) -> Option<(usize, u64, Vec<Packet>, InputDropCause)>
+    where
+        F: FnOnce(usize, &mut dyn FnMut(Packet), &mut dyn FnMut(Packet)),
+    {
         let mut dropped = 0u64;
         let mut evicted = Vec::new();
         let mut q = self.queue.lock().expect("queue lock poisoned");
@@ -977,6 +1006,7 @@ impl InputPort {
         // closes, even while a producer remains active. Reject late sends under
         // the same queue lock so they cannot refill the retired register.
         if self.is_back_edge && self.closed.load(Ordering::SeqCst) {
+            drain_with_limit(0, &mut |_| {}, &mut |pkt| evicted.push(pkt));
             return Some((
                 q.len(),
                 count as u64,
@@ -988,6 +1018,7 @@ impl InputPort {
         // upstream sticky branch is still active. Updating or retiring a sticky
         // cache is normal overwrite/cleanup semantics, never packet loss (dropped = 0).
         if self.is_sticky && self.sticky_retired.load(Ordering::SeqCst) {
+            drain_with_limit(0, &mut |_| {}, &mut |pkt| evicted.push(pkt));
             return Some((q.len(), 0, evicted, InputDropCause::StickyRetired));
         }
         let cause = if self.is_back_edge {
@@ -995,28 +1026,69 @@ impl InputPort {
         } else if self.is_sticky {
             InputDropCause::StickyOverwrite
         } else {
-            InputDropCause::FixedSize
-        };
-        push_all(&mut |pkt| {
-            // fixed_size / feedback / sticky: 满则覆盖/淘汰最旧的，不阻塞上游。
-            if let Some(cap) = lossy_cap {
-                while q.len() >= cap {
-                    if let Some(old) = q.pop_front() {
-                        self.bytes.fetch_sub(old.byte_size(), Ordering::SeqCst);
-                        shared.on_dequeue(old.byte_size());
-                        evicted.push(old);
-                        if !self.is_sticky {
-                            dropped += 1;
-                        }
-                    } else {
-                        break;
-                    }
-                }
+            match self.overflow {
+                crate::config::OverflowPolicy::DropOldest => InputDropCause::DropOldest,
+                crate::config::OverflowPolicy::DropNewest => InputDropCause::DropNewest,
+                crate::config::OverflowPolicy::Latest => InputDropCause::Latest,
+                crate::config::OverflowPolicy::Block => InputDropCause::DropOldest,
             }
-            shared.on_enqueue(pkt.byte_size());
-            self.bytes.fetch_add(pkt.byte_size(), Ordering::SeqCst);
-            q.push_back(pkt);
-        });
+        };
+        if !self.is_back_edge
+            && !self.is_sticky
+            && self.overflow == crate::config::OverflowPolicy::DropNewest
+        {
+            let cap = self
+                .capacity
+                .expect("validated bounded drop_newest input queue");
+            let accept = count.min(cap.saturating_sub(q.len()));
+            dropped = (count - accept) as u64;
+            drain_with_limit(
+                accept,
+                &mut |pkt| {
+                    shared.on_enqueue(pkt.byte_size());
+                    self.bytes.fetch_add(pkt.byte_size(), Ordering::SeqCst);
+                    q.push_back(pkt);
+                },
+                &mut |pkt| evicted.push(pkt),
+            );
+        } else {
+            let evict_cap = if self.is_back_edge || self.is_sticky {
+                Some(1)
+            } else {
+                match self.overflow {
+                    crate::config::OverflowPolicy::DropOldest
+                    | crate::config::OverflowPolicy::Latest => {
+                        Some(self.capacity.expect("validated bounded lossy input queue"))
+                    }
+                    crate::config::OverflowPolicy::Block => None,
+                    crate::config::OverflowPolicy::DropNewest => unreachable!(),
+                }
+            };
+            // accept == count, so the reject callback is never invoked here.
+            drain_with_limit(
+                count,
+                &mut |pkt| {
+                    if let Some(cap) = evict_cap {
+                        while q.len() >= cap {
+                            if let Some(old) = q.pop_front() {
+                                self.bytes.fetch_sub(old.byte_size(), Ordering::SeqCst);
+                                shared.on_dequeue(old.byte_size());
+                                evicted.push(old);
+                                if !self.is_sticky {
+                                    dropped += 1;
+                                }
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    shared.on_enqueue(pkt.byte_size());
+                    self.bytes.fetch_add(pkt.byte_size(), Ordering::SeqCst);
+                    q.push_back(pkt);
+                },
+                &mut |_| {},
+            );
+        }
         let depth = q.len();
         let queued_bytes = self.bytes.load(Ordering::SeqCst);
         self.stats.peak_packets.fetch_max(depth, Ordering::Relaxed);
@@ -2037,16 +2109,14 @@ impl Node {
                     ReadinessOutcome::NotReady
                 }
             }
-            InputPolicy::Sync | InputPolicy::FixedSize { .. } => {
-                match self.sync_align(self.driving_ports()) {
-                    Some(ts) => ReadinessOutcome::Ready(Ready {
-                        ts,
-                        ports: None,
-                        batch: None,
-                    }),
-                    None => ReadinessOutcome::NotReady,
-                }
-            }
+            InputPolicy::Sync => match self.sync_align(self.driving_ports()) {
+                Some(ts) => ReadinessOutcome::Ready(Ready {
+                    ts,
+                    ports: None,
+                    batch: None,
+                }),
+                None => ReadinessOutcome::NotReady,
+            },
             InputPolicy::SyncSet { sets } => {
                 // 每组独立对齐;取**最早就绪**的那组,本次只带该组的口。
                 let mut best: Option<Ready> = None;
@@ -2081,7 +2151,7 @@ impl Node {
     /// 否则返回 `WaitForMore`(供调度器按需挂起延迟唤醒计时器)。
     ///
     /// 锁:每口只拿一次队列锁,并把前 `size` 个时间戳与同一时刻的 bound 一起快照,
-    /// 之后纯内存模拟(ADR #36)。前缀在此期间稳定 —— `try_claim` 与 `fixed_size`/反馈/sticky 队列的
+    /// 之后纯内存模拟(ADR #36)。前缀在此期间稳定 —— `try_claim` 与 `drop_oldest`/`latest`/反馈/sticky 队列的
     /// destructive dispatch 都全程持 `sched`,后者按 consumer sched → queue 与
     /// readiness+pop 互斥;其余队列只往队尾 push。bound 必须与前缀同锁序快照,否则新 bound
     /// 配旧前缀可能漏掉对齐时间戳上的包。每口游标每轮至多前进 1、共 `size` 轮,
@@ -2354,7 +2424,14 @@ mod tests {
 
     #[test]
     fn batch_snapshot_pairs_prefix_with_matching_bound() {
-        let port = InputPort::new(0, None, false, false, false);
+        let port = InputPort::new(
+            0,
+            None,
+            crate::config::OverflowPolicy::Block,
+            false,
+            false,
+            false,
+        );
         port.queue
             .lock()
             .unwrap()
@@ -2371,7 +2448,14 @@ mod tests {
         use std::sync::{mpsc, Arc};
         use std::time::{Duration, Instant};
 
-        let port = Arc::new(InputPort::new(0, None, false, false, false));
+        let port = Arc::new(InputPort::new(
+            0,
+            None,
+            crate::config::OverflowPolicy::Block,
+            false,
+            false,
+            false,
+        ));
         port.queue
             .lock()
             .unwrap()
@@ -2411,7 +2495,14 @@ mod tests {
 
     #[test]
     fn front_ts_or_bound_pairs_empty_queue_with_matching_bound() {
-        let port = InputPort::new(0, None, false, false, false);
+        let port = InputPort::new(
+            0,
+            None,
+            crate::config::OverflowPolicy::Block,
+            false,
+            false,
+            false,
+        );
         port.advance_bound(Timestamp(11));
         assert_eq!(port.front_ts_or_bound(), Err(Timestamp(11)));
 
@@ -2427,7 +2518,14 @@ mod tests {
         use std::sync::{mpsc, Arc};
         use std::time::{Duration, Instant};
 
-        let port = Arc::new(InputPort::new(0, None, false, false, false));
+        let port = Arc::new(InputPort::new(
+            0,
+            None,
+            crate::config::OverflowPolicy::Block,
+            false,
+            false,
+            false,
+        ));
         let bound_guard = port.bound.lock().unwrap();
         let (started_tx, started_rx) = mpsc::channel();
         let (result_tx, result_rx) = mpsc::channel();

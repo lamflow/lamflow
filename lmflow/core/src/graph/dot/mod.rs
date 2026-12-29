@@ -28,18 +28,16 @@ impl GraphInner {
             .collect::<Vec<_>>();
         let mut port_candidates = Vec::new();
         for (node_id, node) in self.nodes.iter().enumerate() {
-            for (port, input) in node.input_ports.iter().enumerate() {
-                let edge = input.edge;
+            for port in 0..node.input_ports.len() {
                 let stats = self
                     .input_queue_stats_at(node_id, port, now_us)
                     .expect("node input port exists");
                 let delta = interval.port(node_id, port);
-                let edge_delta = interval.edge(edge);
                 let severity = if stats.blocked {
                     5
                 } else if waiting[node_id].contains(&port) {
                     4
-                } else if edge_delta.dropped > 0 {
+                } else if delta.dropped > 0 {
                     3
                 } else if delta.block_events > 0 {
                     2
@@ -55,7 +53,7 @@ impl GraphInner {
                     (
                         severity,
                         delta.total_blocked_us,
-                        edge_delta.dropped,
+                        delta.dropped,
                         stats.queued_packets as u64,
                     ),
                     node_id,
@@ -1135,9 +1133,6 @@ impl GraphInner {
         let delta = interval
             .expect("diagnostic edge has statistics interval")
             .port(node, port);
-        let edge_delta = interval
-            .expect("diagnostic edge has statistics interval")
-            .edge(edge);
         let hotspot_rank = analysis
             .expect("diagnostic edge has analysis")
             .port_ranks
@@ -1150,18 +1145,23 @@ impl GraphInner {
         let capacity = stats
             .packet_capacity
             .map_or_else(|| "unbounded".to_string(), |value| value.to_string());
+        let capacity_display = if stats.overflow.is_lossy() {
+            format!("{capacity} ({})", stats.overflow.as_str())
+        } else {
+            capacity.clone()
+        };
         let mut label = format!(
             "{edge_label}\\nqueue {}/{} · reserved {}\\nbp {}× / {} · window +{}× / +{}",
             stats.queued_packets,
-            capacity,
+            capacity_display,
             stats.reserved_packets,
             stats.block_events,
             duration_us(stats.total_blocked_us),
             delta.block_events,
             duration_us(delta.total_blocked_us),
         );
-        if edge_delta.dropped > 0 {
-            label.push_str(&format!("\\ndropped +{} in window", edge_delta.dropped));
+        if delta.dropped > 0 {
+            label.push_str(&format!("\\ndropped +{} in window", delta.dropped));
         }
         if let Some(rank) = hotspot_rank {
             label.push_str(&format!("\\nHOT #{rank}"));
@@ -1170,7 +1170,7 @@ impl GraphInner {
             "consumer queue full"
         } else if waiting {
             "missing aligned input"
-        } else if edge_delta.dropped > 0 {
+        } else if delta.dropped > 0 {
             "consumer cannot keep up"
         } else if delta.block_events > 0 || stats.block_events > 0 {
             "downstream drained slowly"
@@ -1178,19 +1178,21 @@ impl GraphInner {
             "healthy"
         };
         let tooltip = format!(
-            "edge {} to {}.{}: reason {}, queue {}/{}, reserved {}, block events {}, blocked total {}, window block events {}, window blocked {}, window dropped {}, current blocked {}, producer {}",
+            "edge {} to {}.{}: reason {}, queue {}/{}, overflow {}, reserved {}, block events {}, blocked total {}, window block events {}, window blocked {}, window dropped {}, total dropped {}, current blocked {}, producer {}",
             edge_name,
             stats.node_name,
             stats.port_name,
             reason,
             stats.queued_packets,
             capacity,
+            stats.overflow.as_str(),
             stats.reserved_packets,
             stats.block_events,
             duration_us(stats.total_blocked_us),
             delta.block_events,
             duration_us(delta.total_blocked_us),
-            edge_delta.dropped,
+            delta.dropped,
+            stats.dropped_packets,
             duration_us(stats.blocked_for_us),
             stats.producer_name.as_deref().unwrap_or("graph input"),
         )
@@ -1205,7 +1207,7 @@ impl GraphInner {
         } else if waiting {
             label.push_str("\\nWAITING: missing aligned input");
             format!("label=\"{label}\", color=\"#d6a700\", fontcolor=\"#806300\", penwidth=2, tooltip=\"{tooltip}\"")
-        } else if edge_delta.dropped > 0 {
+        } else if delta.dropped > 0 {
             label.push_str("\\nBOTTLENECK: consumer cannot keep up");
             format!("label=\"{label}\", color=\"#d98c00\", fontcolor=\"#9a6200\", penwidth=2, tooltip=\"{tooltip}\"")
         } else if stats.block_events > 0 {
@@ -1248,7 +1250,7 @@ impl GraphInner {
         };
         match &node.policy {
             InputPolicy::Immediate => std::collections::BTreeSet::new(),
-            InputPolicy::Sync | InputPolicy::FixedSize { .. } | InputPolicy::Batch { .. } => node
+            InputPolicy::Sync | InputPolicy::Batch { .. } => node
                 .driving_ports()
                 .filter(|&port| is_empty_open(port))
                 .collect(),
