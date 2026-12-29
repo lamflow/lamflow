@@ -1791,6 +1791,7 @@ fn summary_json(path: &str, plan: &GraphPlan) -> serde_json::Value {
             "max_in_flight": node.max_in_flight,
             "rate_hz": node.rate,
             "input_queue_packets": node.input_queues.packets,
+            "input_queue_overflow": node.input_queues.overflow.as_str(),
         })
         }).collect::<Vec<_>>(),
         "diagnostics": plan.diagnostics().iter().map(|diagnostic| json!({
