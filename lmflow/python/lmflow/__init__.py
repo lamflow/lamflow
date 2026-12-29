@@ -1411,7 +1411,7 @@ class Graph:
         return self._g.last_error()
 
     def dropped_count(self, port: str) -> int:
-        """Cumulative packets dropped on that edge (only the fixed_size policy drops)."""
+        """Cumulative packets dropped on that edge (lossy input_queues overflow and feedback eviction)."""
         return self._g.dropped_count(port)
 
     def counter_value(self, name: str) -> int:

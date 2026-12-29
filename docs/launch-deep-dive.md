@@ -18,7 +18,7 @@ Every LMFlow graph is a directed dataflow graph declared in YAML. Nodes hold **k
         ▼
   Pure-Rust Engine (lmflow-core)
   · Lock-ordered scheduler · ThreadPool & Delegating executors
-  · Sync / Immediate / FixedSize / SyncSet / Batch input policies
+  · Sync / Immediate / SyncSet / Batch policies + per-port input_queues (block / drop_oldest / drop_newest / latest)
   · Bounded backpressure · Graph buffer pool · Watchdog · Trace & DOT
         │  Plugin ABI v3  (lmflow/plugin.h — additive-only)
         ▼

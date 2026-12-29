@@ -2,12 +2,12 @@
 """一个像样的实时管线示例 —— 不是 hello world,而是把框架的关键能力串到一起:
 
     input(numpy 信号帧)
-      └─► normalize   Python 算子,×gain;跑在**线程池**上、**fixed_size** 有界(实时丢旧帧)
+      └─► normalize   Python 算子,×gain;跑在**线程池**上、**input_queues(drop_oldest)** 有界(实时丢旧帧)
             └─► split                     内置 SplitKernel:一进两出(扇出,零拷贝共享)
                   ├─► energy  Python 算子:每帧能量(平方和)──► poller(逐帧取结果)
                   └─►(observe)             推模式:回调里记帧数与峰值
 
-演示点:线程池执行器 · fixed_size 背压 · 扇出 · numpy 零拷贝 · 自定义 Python 算子 ·
+演示点:线程池执行器 · input_queues(drop_oldest) 有损限流 · 扇出 · numpy 零拷贝 · 自定义 Python 算子 ·
         poller(拉)+ observer(推)· 优雅关流。
 
 跑:  PYTHONPATH=.pydeps:python python3 examples/python/realtime_pipeline.py
@@ -54,7 +54,7 @@ nodes:
     input_ports: [in]
     output_ports: [mid]
     options: { gain: 2.0 }
-    input_policy: { type: fixed_size, capacity: 4 }   # 实时:处理不过来就丢最旧帧
+    input_queues: { packets: 4, overflow: drop_oldest } # 实时:处理不过来就丢最旧帧
   - name: split
     kernel: SplitKernel
     input_ports: [mid]
@@ -93,7 +93,7 @@ def main() -> None:
 
         energies = [p.as_int() for p in energy_out]
         dropped = g.dropped_count("in") or 0
-        print(f"送入 10 帧;fixed_size(cap 4)在积压时丢了 {dropped} 帧,处理了 {len(energies)} 帧")
+        print(f"送入 10 帧;input_queues(packets=4, drop_oldest)在积压时丢了 {dropped} 帧,处理了 {len(energies)} 帧")
         print(f"逐帧能量(gain=2 后的平方和):{energies}")
         print(f"observer 统计:共 {stats['frames']} 帧,归一化后峰值 {stats['peak']:.1f}")
 
@@ -104,7 +104,7 @@ def main() -> None:
     assert energies == sorted(energies), "must be processed in timestamp order"
     assert stats["frames"] == len(energies), "both fan-out branches must see the same (post-drop) frame set"
     assert len(energies) + dropped == 10, "processed + dropped = sent (no loss, no duplication)"
-    print("OK:实时管线端到端跑通(线程池 + fixed_size 丢帧 + 扇出 + poller/observer)")
+    print("OK:实时管线端到端跑通(线程池 + input_queues drop_oldest 丢帧 + 扇出 + poller/observer)")
 
 
 if __name__ == "__main__":

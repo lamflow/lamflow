@@ -10,7 +10,7 @@ Self-contained Android Studio / Gradle project demonstrating **zero-copy real-ti
 - **Multi-layer bounded backpressure (preview never stalls)**:
   - CameraX `STRATEGY_KEEP_ONLY_LATEST` (`imageQueueDepth = 6`)
   - Graph `max_queue_size: 2` (soft watermark) + `max_queued_packets: 4` (hard ingress watermark: 2 `LATEST` output poller slots + up to 2 queued pipeline packets → `lmflow_input_try_send()` returns `LMFLOW_ERR_WOULD_BLOCK` immediately without blocking the camera thread)
-  - Per-node `input_policy: { type: fixed_size, capacity: 2 }` (drops stale frames instead of accumulating latency)
+  - Per-node `input_queues: { packets: 2, overflow: drop_oldest }` (drops stale frames instead of accumulating latency)
   - Bounded output pollers (`capacity = 1`, `LMFLOW_POLLER_LATEST`) so UI rendering never blocks native workers
 - **Logcat integration**: `JNI_OnLoad` calls `lmflow::InstallPlatformLogSink()` so all Rust scheduler and C++ kernel diagnostics appear directly in Android `logcat`.
 - **Clean Activity lifecycle via `Graph::reset()`**: `CameraPipelineViewModel` retains the engine across screen rotation; `onPause()` closes inputs and waits for all in-flight `ImageProxy` leases to drain to `0`, and `onResume()` restarts the existing initialized graph via `lmflow_graph_reset()` + `lmflow_graph_start()` without rebuilding the graph.
@@ -25,10 +25,10 @@ lmflow_packet_adopt_buffer(&buf, ts_us, ReleaseImageProxyLease, lease)
   │  lmflow_input_try_send()  [max_queued_packets: 4 -> WOULD_BLOCK never stalls camera]
   ▼
 ┌──────────────────────────────────── LMFlow Graph (ThreadPoolExecutor, 2 threads) ────┐
-│  [camera_rgba] ──► preprocess (ResizeKernel from liblmflow_kernels.a, fixed_size:2)  │
+│  [camera_rgba] ──► preprocess (ResizeKernel from liblmflow_kernels.a, drop_oldest:2) │
 │                       │  resized_rgba [240, 320, 4] U8                               │
 │                       ▼                                                              │
-│                    analyze (CameraVisionKernel, fixed_size:2, buffer_pool 8 MiB)     │
+│                    analyze (CameraVisionKernel, drop_oldest:2, buffer_pool 8 MiB)    │
 │                       ├──► metrics_json (STR)  ──► Poller(cap=1, LATEST)             │
 │                       └──► edge_rgba (BUFFER)  ──► Poller(cap=1, LATEST)             │
 └──────────────────────────────────────────────────────────────────────────────────────┘
@@ -142,7 +142,7 @@ Because CI and headless build hosts do not attach a physical Android phone, the 
 |---|---|---|---|---|
 | Linux x86_64 host (prebuilt `lmflow-v0.5.1-linux-x86_64`) | 30 FPS camera-paced (90 frames, 64B padded `rowStride`) | **90/90 accepted, 0 drops**, e2e **p50 2.34 ms / p95 2.63 ms** | `ResizeKernel`: 1.66 ms / 2.06 ms; `CameraVisionKernel`: 0.50 ms / 0.73 ms | **20.82 MiB** |
 | Linux x86_64 host (prebuilt `lmflow-v0.5.1-linux-x86_64`) | Uncapped throughput (300 frames) | **665.0 FPS** | `ResizeKernel`: 1.13 ms / 1.82 ms; `CameraVisionKernel`: 0.35 ms / 0.70 ms | **20.82 MiB** |
-| Backpressure burst regression | 120 back-to-back frames (0 ms delay) | Completed in 35 ms, **90 ingress drops**, **0 blocking**, **0 leaked leases** | Bounded by `max_queued_packets: 4` + `fixed_size: 2` | — |
+| Backpressure burst regression | 120 back-to-back frames (0 ms delay) | Completed in 35 ms, **90 ingress drops**, **0 blocking**, **0 leaked leases** | Bounded by `max_queued_packets: 4` + `input_queues(packets=2, drop_oldest)` | — |
 | Multi-session lifecycle regression | 3 consecutive `Pause()` → `Resume()` (`lmflow_graph_reset()`) cycles | `Initialize` called **once**, `BeginRun`/`EndRun` called **3×**, **0 leaked leases** | Kernels & pollers reused | — |
 
 > **On-device numbers welcome**: Run the `adb shell /data/local/tmp/lmflow_camerax_bench` command above on your Android phone (e.g. Snapdragon 8 Gen 2/3, Tensor G3/G4, Dimensity) and open a PR to append physical device rows to this table.

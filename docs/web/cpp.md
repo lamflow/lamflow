@@ -260,7 +260,7 @@ void          lmflow_graph_close_all_inputs(LMFlowGraph*);
 
 Graph input ports are the **only** place the engine applies back-pressure. Internal edges are
 unbounded by design: putting a hard bound on them would deadlock a legitimate fan-out-then-join
-DAG. Memory is instead constrained by the `fixed_size` input policy and the global watermarks.
+DAG. Memory is instead constrained by per-port `input_queues` (cooperative `block` on internal edges or lossy `drop_oldest` / `drop_newest` / `latest` on any forward port) and the global watermarks.
 
 Termination is: close the inputs, then wait for the pipeline to drain.
 
@@ -1062,7 +1062,7 @@ nodes:
     output_ports: ["boxes"]
     max_in_flight: 2      # >1 needs an executor with more than one thread
     on_error: skip        # drop the bad frame instead of killing the graph
-    input_policy: { type: fixed_size, capacity: 2 }
+    input_queues: { packets: 2, overflow: drop_oldest }
     options:
       threshold: 0.5
       roi: { x: 8, y: 16 }
@@ -1079,22 +1079,33 @@ Node fields: `name`, `kernel` (or `type` for a subgraph instance), `input_ports`
 `executor`, `max_in_flight`, `options`, `input_policy`, `input_queues`, `back_edges`, `on_error`,
 `rate`.
 
-`input_queues.packets` is the node default. `ports` overrides it by input-port name; an omitted port
-inherits the default, while an explicit `0` disables the limit:
+`input_queues.packets` and `input_queues.overflow` (`block` by default) set the node-level defaults
+for ordinary forward input ports. `ports` overrides either field independently by port name:
 
 ```yaml
 input_queues:
   packets: 8
+  overflow: block
   ports:
-    video: { packets: 2 }
+    video: { packets: 2, overflow: drop_oldest }
+    latest_frame: { packets: 1, overflow: latest }
     metadata: { packets: 32 }
     control: { packets: 0 }
 ```
 
-A full queue pauses the producer with its completed output retained, but releases the executor
-thread; dequeue resumes the pending flush. Do not combine `input_queues` limits with lossy
-`input_policy: fixed_size`. Queue byte counters remain available for diagnostics, but bytes do not
-participate in capacity enforcement.
+- `overflow: block` (default): lossless cooperative backpressure on internal producer-to-consumer
+  edges (`packets > 0`), or unbounded (`packets: 0`). A full queue pauses the producer with its
+  completed output retained without blocking the executor thread; dequeue resumes the pending flush.
+  Direct graph-input edges cannot use bounded `block` (use graph-level `max_queued_packets` or a
+  lossy overflow policy instead).
+- `overflow: drop_oldest`: bounded (`packets >= 1`); evicts the oldest queued packet when full.
+- `overflow: drop_newest`: bounded (`packets >= 1`); drops incoming packets when full while keeping
+  older queued packets and advancing the input timestamp bound.
+- `overflow: latest`: keeps only the single newest packet (requires explicit `packets: 1`).
+
+Lossy drops are never silent: per-port counters and `lmflow_graph_dropped_count` record them, and
+per-`(node, port, cause)` rate-limited WARN logs report them. Queue byte counters remain available
+for diagnostics, but bytes do not participate in capacity enforcement.
 
 Graph fields: `executors`, `nodes`, `subgraphs`, `include`, `input_ports`, `output_ports`,
 `max_queue_size`, `max_queued_packets`, `watchdog_ms`, `stats`, `trace_capacity`.
@@ -1105,13 +1116,11 @@ Graph fields: `executors`, `nodes`, `subgraphs`, `include`, `input_ports`, `outp
 |---|---|
 | `sync` | default — fire when every input port has a packet, aligned by timestamp |
 | `immediate` | each input port fires independently, waiting for no one |
-| `fixed_size` | bounded, **dropping the oldest** when full; `capacity` required |
 | `sync_set` | grouped alignment: `sets` partitions the forward input ports only (back-edge ports are excluded and must not appear in a group); aligned within a group, independent across groups; use it only when groups must not wait for one another, since one set covering all forward ports is equivalent to default `sync` |
 | `batch` | accumulate `capacity` timestamp-aligned packets and deliver them in one activation; multiple input ports are supported |
 
-`fixed_size` is **deliberately lossy** and does not block upstream, which is what makes it the
-memory-bounding companion to unbounded internal edges. It is never silent: the first drop logs a
-warning and `lmflow_graph_dropped_count` counts them.
+`input_policy` controls only how forward inputs trigger a kernel call; queue capacity and overflow
+behaviour (`block`, `drop_oldest`, `drop_newest`, `latest`) live orthogonally under `input_queues`.
 
 ### Other node behaviour
 

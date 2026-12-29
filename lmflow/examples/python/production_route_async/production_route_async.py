@@ -32,6 +32,7 @@ class ProductionSink(lmflow.Kernel):
 
 CONFIG = """
 stats: full
+max_queued_packets: 16
 executors:
   - { name: cpu, type: ThreadPoolExecutor, num_threads: 2 }
 nodes:
@@ -40,11 +41,11 @@ nodes:
     executor: cpu
     input_ports: [frames]
     output_ports: [detections]
-    input_queues: { packets: 8 }
   - name: router
     type: route
     input_ports: [detections]
     output_ports: [high, review, rejected]
+    input_queues: { packets: 8 }
     mode: first
     unmatched: rejected
     routes:

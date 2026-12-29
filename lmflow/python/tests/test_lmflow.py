@@ -1931,7 +1931,7 @@ output_ports: [out]
             with self.assertRaises(ValueError):
                 g.to_dot(view="verbose")
 
-    def test_fixed_size_policy_drops_and_reports(self):
+    def test_lossy_input_queues_drop_oldest_and_reports(self):
         with graph(
             """
 nodes:
@@ -1939,7 +1939,7 @@ nodes:
     kernel: PassThroughKernel
     input_ports: [in]
     output_ports: [out]
-    input_policy: { type: fixed_size, capacity: 2 }
+    input_queues: { packets: 2, overflow: drop_oldest }
 input_ports: [in]
 output_ports: [out]
 """
@@ -1947,12 +1947,13 @@ output_ports: [out]
             out = g.add_poller("out")
             g.start()
             inp = g.input("in")
-            # 暂停隔离 fixed_size:否则空闲节点会立刻认领第一个包(不受丢弃约束)。
+            # 暂停隔离 drop_oldest:否则空闲节点会立刻认领第一个包(不受丢弃约束)。
             g.pause()
             for i in range(10):
                 inp.send(i, ts=i)
             diagnostics = g.to_dot(lmflow.DotView.DIAGNOSTICS)
-            self.assertIn("queue 2/unbounded", diagnostics)
+            self.assertIn("queue 2/2", diagnostics)
+            self.assertIn("overflow drop_oldest", diagnostics)
             self.assertIn("dropped +8", diagnostics)
             self.assertEqual(g.dropped_count("in"), 8, "dropped packets must be observable")
             g.resume()

@@ -42,7 +42,7 @@ LMFLOW_KERNEL_PATH=build-rtsp lmflow run plugins/lmflow-rtsp/examples/pipeline.y
   rtsp_url=rtsp://127.0.0.1:8554/live transport=tcp max_frames=30
 ```
 
-The sample YAML pairs `RtspSource` with `max_queue_size: 4` and a downstream `input_policy: { type: fixed_size, capacity: 1 }` so slow consumers drop stale frames and bound end-to-end latency. Inspect queue depth and drop counts directly in `rtsp.diag.dot`.
+The sample YAML pairs `RtspSource` with `max_queue_size: 4` and a downstream `input_queues: { packets: 1, overflow: latest }` so slow consumers drop stale frames and bound end-to-end latency. Inspect queue depth and drop counts directly in `rtsp.diag.dot`.
 
 ## Options
 

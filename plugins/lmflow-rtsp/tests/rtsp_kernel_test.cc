@@ -611,7 +611,7 @@ void TestResponsiveCancelOnStalledStream() {
   server.Stop();
 }
 
-// ---- 7. Bounded Latest-Frame Drop (fixed_size capacity=1) + Graph::Reset() ----
+// ---- 7. Bounded Latest-Frame Drop (input_queues packets=1, overflow=latest) + Graph::Reset() ----
 
 void TestBoundedDropAndGraphReset() {
   MockRtspConfig cfg;
@@ -650,14 +650,14 @@ void TestBoundedDropAndGraphReset() {
       "  - name: slow_sink\n"
       "    kernel: TestByteCollector\n"
       "    input_ports: [pkt]\n"
-      "    input_policy:\n"
-      "      type: fixed_size\n"
-      "      capacity: 1\n";
+      "    input_queues:\n"
+      "      packets: 1\n"
+      "      overflow: latest\n";
 
   lmflow::Graph g;
   CHECK(g.init_from_yaml(yaml.c_str()).ok());
 
-  // Run 1: slow consumer (15 ms/frame) drops stale frames under fixed_size capacity=1.
+  // Run 1: slow consumer (15 ms/frame) drops stale frames under input_queues latest (packets=1).
   g_collector.Clear(15);
   CHECK(g.start().ok());
   CHECK(g.wait_done().ok());

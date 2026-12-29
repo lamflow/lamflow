@@ -12,7 +12,7 @@
 #   - max_queued_packets: 4   hard ingress watermark (2 LATEST poller slots + up to 2
 #                             queued pipeline packets) -> try_send returns WOULD_BLOCK
 #                             so CameraX preview & analyzer threads never stall
-#   - input_policy fixed_size(2) on each node drops stale frames instead of queueing lag
+#   - input_queues (packets=2, overflow=drop_oldest) on each node drops stale frames instead of queueing lag
 #   - output pollers use capacity=1 + LMFLOW_POLLER_LATEST (never block workers)
 #   - buffer_pool_max_bytes: 8 MiB reuses 320x240x4 overlay buffers across frames
 
@@ -32,9 +32,9 @@ nodes:
     executor: vision_pool
     input_ports: [camera_rgba]
     output_ports: [resized_rgba]
-    input_policy:
-      type: fixed_size
-      capacity: 2
+    input_queues:
+      packets: 2
+      overflow: drop_oldest
     options:
       width: 320
       height: 240
@@ -45,9 +45,9 @@ nodes:
     executor: vision_pool
     input_ports: [resized_rgba]
     output_ports: [metrics_json, edge_rgba]
-    input_policy:
-      type: fixed_size
-      capacity: 2
+    input_queues:
+      packets: 2
+      overflow: drop_oldest
     on_error: skip
     options:
       edge_threshold: 48

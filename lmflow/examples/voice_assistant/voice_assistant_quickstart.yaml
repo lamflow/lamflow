@@ -31,9 +31,9 @@ nodes:
     kernel: MjpegHttpSink
     executor: io_pool
     input_ports: [scene_frame]
-    input_policy:
-      type: fixed_size
-      capacity: 2
+    input_queues:
+      packets: 2
+      overflow: drop_oldest
     options:
       bind: "127.0.0.1"
       port: ${mjpeg_port}

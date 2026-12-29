@@ -39,9 +39,9 @@ nodes:
     executor: vision_pool
     input_ports: [camera_rgba]
     output_ports: [resized_rgba]
-    input_policy:
-      type: fixed_size
-      capacity: 2
+    input_queues:
+      packets: 2
+      overflow: drop_oldest
     options:
       width: 320
       height: 240
@@ -52,9 +52,9 @@ nodes:
     executor: vision_pool
     input_ports: [resized_rgba]
     output_ports: [metrics_json, edge_rgba]
-    input_policy:
-      type: fixed_size
-      capacity: 2
+    input_queues:
+      packets: 2
+      overflow: drop_oldest
     on_error: skip
     options:
       edge_threshold: 48

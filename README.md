@@ -269,7 +269,7 @@ class PassThroughKernel : public lmflow::Kernel {
 | `Graph` | A computation graph declared in YAML; handles init, start, input-close, reset, and termination |
 | `Node` | A node in the graph holding one kernel instance (plus `type: route` / `type: block` control nodes) |
 | `Kernel` | Compute logic implementing `Initialize / BeginRun / Process / EndRun / Shutdown` + `GetContract` |
-| `Edge / Port` | Named connections carrying bounded queues of timestamped packets with configurable input policies (`sync`, `immediate`, `fixed_size`, `sync_set`, `batch`) and `back_edges` |
+| `Edge / Port` | Named connections carrying timestamped packet queues with configurable input policies (`sync`, `immediate`, `sync_set`, `batch`), per-port `input_queues` (`block`, `drop_oldest`, `drop_newest`, `latest`), and `back_edges` |
 | `Packet` | An immutable `Arc`-shared payload + microsecond timestamp; zero-copy clone/forward + CoW |
 | `Contract` | Port type contract checked statically across concrete edges at build time and probed via `lmflow kernels --contracts` |
 | `Poller / Observer` | Pull or push graph output; bounded Pollers support `block` / `drop` / `latest` policies |

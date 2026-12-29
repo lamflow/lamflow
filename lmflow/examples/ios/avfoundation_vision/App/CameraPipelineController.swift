@@ -580,14 +580,14 @@ final class CameraPipelineController: ObservableObject {
         executor: vision_pool
         input_ports: [camera_frame]
         output_ports: [resized_frame]
-        input_policy: { type: fixed_size, capacity: 2 }
+        input_queues: { packets: 2, overflow: drop_oldest }
         options: { width: 320, height: 240, interpolation: nearest }
       - name: analyze
         kernel: CameraVisionKernel
         executor: vision_pool
         input_ports: [resized_frame]
         output_ports: [metrics_json, overlay_rgba]
-        input_policy: { type: fixed_size, capacity: 2 }
+        input_queues: { packets: 2, overflow: drop_oldest }
         on_error: skip
         options: { mode: edges, edge_threshold: 48, motion_threshold: 22, overlay_alpha: 190, contrast: 1.0, input_format: bgra }
     input_ports: [camera_frame]
