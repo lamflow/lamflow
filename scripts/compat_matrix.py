@@ -2168,7 +2168,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     c1 = sub.add_parser("verify-sdk-consumer", help="Verify external CMake consumer against a published/RC SDK archive")
     c1.add_argument("--sdk-archive", help="Local path to candidate SDK .tar.gz/.zip archive")
-    c1.add_argument("--sdk-tag", help="Release/RC tag (e.g. v0.10.0) when downloading from GitHub Release")
+    c1.add_argument("--sdk-tag", help="Release/RC tag (e.g. v0.11.0) when downloading from GitHub Release")
     c1.add_argument("--checksums", help="Optional SHA256SUMS.txt path to verify archive digest")
     c1.add_argument("--target", required=True, help="SDK target suffix (e.g. linux-x86_64, linux-aarch64)")
     c1.add_argument("--lmflow-repo", default=DEFAULT_LMFLOW_REPO)

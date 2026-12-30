@@ -25,7 +25,7 @@ Optional flags (pass via `sh -s -- ...` or environment variables):
 curl -fsSL https://lmflow-ai.github.io/lmflow/install.sh | sh -s -- --with-ffmpeg --prefix "$HOME/.lmflow"
 
 # Pin a specific release tag
-curl -fsSL https://lmflow-ai.github.io/lmflow/install.sh | sh -s -- --version v0.10.0
+curl -fsSL https://lmflow-ai.github.io/lmflow/install.sh | sh -s -- --version v0.11.0
 ```
 
 ### Windows (`x64`)
@@ -37,7 +37,7 @@ irm https://lmflow-ai.github.io/lmflow/install.ps1 | iex
 With options:
 
 ```powershell
-& ([scriptblock]::Create((irm https://lmflow-ai.github.io/lmflow/install.ps1))) -Version v0.10.0 -WithFfmpeg -AddToPath
+& ([scriptblock]::Create((irm https://lmflow-ai.github.io/lmflow/install.ps1))) -Version v0.11.0 -WithFfmpeg -AddToPath
 ```
 
 Both installers verify the downloaded archive against the release's `SHA256SUMS.txt` before extraction and install a self-contained SDK usable directly with CMake (`-DCMAKE_PREFIX_PATH=$HOME/.lmflow`).
@@ -69,7 +69,7 @@ cargo add lmflow
 
 ## 5. Android SDK (Prefab AAR / Maven Central)
 
-Add the Gradle dependency (once published to Maven Central, or from the GitHub Release `lmflow-android-v<ver>-maven.zip` local Maven repository):
+Download and unpack `lmflow-android-v0.11.0-maven.zip` from GitHub Releases and point Gradle at that local Maven repository (or use Maven Central once version `0.11.0` is published):
 
 ```kotlin
 // app/build.gradle.kts
@@ -80,7 +80,7 @@ android {
 }
 
 dependencies {
-    implementation("io.github.lmflow-ai:lmflow-android:0.10.0")
+    implementation("io.github.lmflow-ai:lmflow-android:0.11.0")
 }
 ```
 
@@ -93,7 +93,7 @@ Add the official [`lmflow-ai/lmflow-apple`](https://github.com/lmflow-ai/lmflow-
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/lmflow-ai/lmflow-apple.git", from: "0.10.0"),
+    .package(url: "https://github.com/lmflow-ai/lmflow-apple.git", from: "0.11.0"),
 ]
 ```
 
