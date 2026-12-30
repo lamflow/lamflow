@@ -4,7 +4,7 @@
 # Usage:
 #   curl -fsSL https://lamflow.github.io/lamflow/install.sh | sh
 #   curl -fsSL https://lamflow.github.io/lamflow/install.sh | sh -s -- --with-ffmpeg
-#   curl -fsSL https://lamflow.github.io/lamflow/install.sh | sh -s -- --version v0.11.0 --prefix "$HOME/.lamflow"
+#   curl -fsSL https://lamflow.github.io/lamflow/install.sh | sh -s -- --version v0.12.0 --prefix "$HOME/.lamflow"
 #
 # Environment variables (overridden by flags):
 #   LAMFLOW_VERSION            Release tag (default: latest)
@@ -26,7 +26,7 @@ usage() {
 LamFlow installer (Linux x86_64 / aarch64, macOS arm64)
 
 Options:
-  --version <tag>     Release tag to install (e.g. v0.11.0) or "latest" (default)
+  --version <tag>     Release tag to install (e.g. v0.12.0) or "latest" (default)
   --with-ffmpeg       Install the FFmpeg media plugin variant (requires system FFmpeg 7.x)
   --prefix <dir>      Installation root directory (default: $HOME/.lamflow)
   --base-url <url>    Override download directory URL (e.g. mirror or file:///path)

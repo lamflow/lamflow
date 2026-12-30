@@ -1,0 +1,37 @@
+[
+  {
+    "entry_id": "plugin:lamflow-onnx:min-sdk:linux-x86_64",
+    "rationale": "v0.12.0 executes the breaking LMFlow -> LamFlow C ABI v6 / Plugin ABI v3 symbol rename (lmflow_* -> lamflow_*). No pre-v0.12.0 SDK archive exports lamflow_* symbols, so the minimum-SDK baseline resets to v0.12.0. The live candidate SDK cell plugin:lamflow-onnx:rc:linux-x86_64 still builds, loads, and passes CTest end-to-end against lamflow/lamflow-onnx@main.",
+    "owner": "@laomou",
+    "impact": "Pre-v0.12.0 LMFlow SDK tarballs cannot be compiled against LamFlow-renamed plugins; v0.12.0+ plugins must target min_lamflow_version >= 0.12.0.",
+    "followup_issue": "https://github.com/lamflow/lamflow/issues/677"
+  },
+  {
+    "entry_id": "plugin:lamflow-whisper:rc:linux-x86_64",
+    "rationale": "v0.12.0 renames Plugin ABI v3 symbols from lmflow_* to lamflow_*. The currently indexed lamflow-whisper release archive predates the rename and exports lmflow_kernel_plugin_register; a LamFlow-renamed plugin release will be cut immediately after v0.12.0 publishes the v0.12.0 SDK.",
+    "owner": "@laomou",
+    "impact": "Pre-v0.12.0 lmflow-whisper binaries are incompatible with the v0.12.0 LamFlow runtime until lamflow-whisper v0.12.0 ships.",
+    "followup_issue": "https://github.com/lamflow/lamflow/issues/677"
+  },
+  {
+    "entry_id": "plugin:lamflow-ncnn:rc:linux-x86_64",
+    "rationale": "v0.12.0 renames Plugin ABI v3 symbols from lmflow_* to lamflow_*. The currently indexed lamflow-ncnn release archive predates the rename and exports lmflow_kernel_plugin_register; a LamFlow-renamed plugin release will be cut immediately after v0.12.0 publishes the v0.12.0 SDK.",
+    "owner": "@laomou",
+    "impact": "Pre-v0.12.0 lmflow-ncnn binaries are incompatible with the v0.12.0 LamFlow runtime until lamflow-ncnn v0.12.0 ships.",
+    "followup_issue": "https://github.com/lamflow/lamflow/issues/677"
+  },
+  {
+    "entry_id": "plugin:lamflow-llama:rc:linux-x86_64",
+    "rationale": "v0.12.0 renames Plugin ABI v3 symbols from lmflow_* to lamflow_*. The currently indexed lamflow-llama release archive predates the rename and exports lmflow_kernel_plugin_register; a LamFlow-renamed plugin release will be cut immediately after v0.12.0 publishes the v0.12.0 SDK.",
+    "owner": "@laomou",
+    "impact": "Pre-v0.12.0 lmflow-llama binaries are incompatible with the v0.12.0 LamFlow runtime until lamflow-llama v0.12.0 ships.",
+    "followup_issue": "https://github.com/lamflow/lamflow/issues/677"
+  },
+  {
+    "entry_id": "plugin:lamflow-tts:rc:linux-x86_64",
+    "rationale": "v0.12.0 renames Plugin ABI v3 symbols from lmflow_* to lamflow_*. The currently indexed lamflow-tts release archive predates the rename and exports lmflow_kernel_plugin_register; a LamFlow-renamed plugin release will be cut immediately after v0.12.0 publishes the v0.12.0 SDK.",
+    "owner": "@laomou",
+    "impact": "Pre-v0.12.0 lmflow-tts binaries are incompatible with the v0.12.0 LamFlow runtime until lamflow-tts v0.12.0 ships.",
+    "followup_issue": "https://github.com/lamflow/lamflow/issues/677"
+  }
+]

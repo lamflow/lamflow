@@ -25,7 +25,7 @@ Optional flags (pass via `sh -s -- ...` or environment variables):
 curl -fsSL https://lamflow.github.io/lamflow/install.sh | sh -s -- --with-ffmpeg --prefix "$HOME/.lamflow"
 
 # Pin a specific release tag
-curl -fsSL https://lamflow.github.io/lamflow/install.sh | sh -s -- --version v0.11.0
+curl -fsSL https://lamflow.github.io/lamflow/install.sh | sh -s -- --version v0.12.0
 ```
 
 ### Windows (`x64`)
@@ -37,7 +37,7 @@ irm https://lamflow.github.io/lamflow/install.ps1 | iex
 With options:
 
 ```powershell
-& ([scriptblock]::Create((irm https://lamflow.github.io/lamflow/install.ps1))) -Version v0.11.0 -WithFfmpeg -AddToPath
+& ([scriptblock]::Create((irm https://lamflow.github.io/lamflow/install.ps1))) -Version v0.12.0 -WithFfmpeg -AddToPath
 ```
 
 Both installers verify the downloaded archive against the release's `SHA256SUMS.txt` before extraction and install a self-contained SDK usable directly with CMake (`-DCMAKE_PREFIX_PATH=$HOME/.lamflow`).
@@ -69,7 +69,7 @@ cargo add lamflow
 
 ## 5. Android SDK (Prefab AAR / Maven Central)
 
-Download and unpack `lamflow-android-v0.11.0-maven.zip` from GitHub Releases and point Gradle at that local Maven repository (or use Maven Central once version `0.11.0` is published):
+Download and unpack `lamflow-android-v0.12.0-maven.zip` from GitHub Releases and point Gradle at that local Maven repository (or use Maven Central once version `0.12.0` is published):
 
 ```kotlin
 // app/build.gradle.kts
@@ -80,7 +80,7 @@ android {
 }
 
 dependencies {
-    implementation("io.github.lamflow:lamflow-android:0.11.0")
+    implementation("io.github.lamflow:lamflow-android:0.12.0")
 }
 ```
 
@@ -93,7 +93,7 @@ Add the official [`lamflow/lamflow-apple`](https://github.com/lamflow/lamflow-ap
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/lamflow/lamflow-apple.git", from: "0.11.0"),
+    .package(url: "https://github.com/lamflow/lamflow-apple.git", from: "0.12.0"),
 ]
 ```
 

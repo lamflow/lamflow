@@ -77,7 +77,7 @@ Returns liveness and protocol/ABI negotiation metadata:
   "core_abi_version": 6,
   "plugin_abi_version": 3,
   "protocol_features": ["check_config", "check_config_dot", "kernel_contracts", "plugins", "sse_events", "sse_last_event_id", "job_metrics", "job_trace", "job_diag_dot", "job_yaml", "range_download", "upload_delete", "multi_upload"],
-  "version": "0.11.0",
+  "version": "0.12.0",
   "auth_required": true
 }
 ```

@@ -42,7 +42,7 @@ REPO_URL = "https://github.com/lamflow/lamflow"
 ORG_URL = "https://github.com/lamflow"
 ROOT_SITE_URL = "https://lamflow.github.io/"
 STUDIO_URL = "https://lamflow.github.io/studio/"
-SITE_VERSION = "v0.11.0"
+SITE_VERSION = "v0.12.0"
 SITE_URL = "https://lamflow.github.io/lamflow"
 OG_IMAGE_URL = f"{SITE_URL}/og-card.png"
 

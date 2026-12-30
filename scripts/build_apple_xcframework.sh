@@ -64,7 +64,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 CMAKE_VERSION="$(sed -nE 's/^project\(lamflow VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n1)"
-CMAKE_VERSION="${CMAKE_VERSION:-0.11.0}"
+CMAKE_VERSION="${CMAKE_VERSION:-0.12.0}"
 if [[ -z "$VERSION" ]]; then
   VERSION="$CMAKE_VERSION"
 fi

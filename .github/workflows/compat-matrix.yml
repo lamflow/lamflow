@@ -37,10 +37,10 @@ on:
         type: string
         default: ""
       onnx_ref:
-        description: "Pinned lamflow/lamflow-onnx tag to test"
+        description: "Pinned lamflow/lamflow-onnx tag or branch to test (temporarily main for v0.12.0 LamFlow ABI rename; re-pin after #677)"
         required: false
         type: string
-        default: "v0.9.0"
+        default: "main"
       candidate_sdk_source:
         description: "Candidate RC SDK source: 'artifact' (pre-publish workflow artifact) or 'release' (published GitHub Release)"
         required: false
@@ -54,15 +54,15 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Published or RC tag to verify (e.g. v0.10.0 or v0.11.0-rc.1)"
+        description: "Published or RC tag to verify (e.g. v0.12.0 or v0.12.0-rc.1)"
         required: true
         type: string
-        default: "v0.10.0"
+        default: "v0.12.0"
       onnx_ref:
-        description: "Pinned lamflow/lamflow-onnx tag to test"
+        description: "Pinned lamflow/lamflow-onnx tag or branch to test (temporarily main for v0.12.0 LamFlow ABI rename; re-pin after #677)"
         required: false
         type: string
-        default: "v0.9.0"
+        default: "main"
       attach_to_release:
         description: "Attach compat-matrix-<tag>.json and .md to the GitHub Release"
         required: false
@@ -94,7 +94,7 @@ jobs:
         env:
           TAG: ${{ inputs.release_tag }}
           COMMIT_IN: ${{ inputs.source_commit }}
-          ONNX_REF: ${{ inputs.onnx_ref || 'v0.9.0' }}
+          ONNX_REF: ${{ inputs.onnx_ref || 'main' }}
           SDK_SOURCE: ${{ inputs.candidate_sdk_source || 'release' }}
           ATTACH: ${{ inputs.attach_to_release }}
         run: |
@@ -418,6 +418,10 @@ jobs:
           set -euo pipefail
           TAG="${{ needs.resolve-rc.outputs.tag }}"
           mkdir -p collected-entries compat-report
+          EXC_ARGS=()
+          if [ -f ".github/compat-matrix-exceptions-${TAG}.json" ]; then
+            EXC_ARGS=(--exceptions ".github/compat-matrix-exceptions-${TAG}.json")
+          fi
           python3 scripts/compat_matrix.py assemble \
             --tag "$TAG" \
             --commit "${{ needs.resolve-rc.outputs.commit }}" \
@@ -431,6 +435,7 @@ jobs:
             --require-entry plugin:lamflow-ncnn:rc:linux-x86_64 \
             --require-entry plugin:lamflow-llama:rc:linux-x86_64 \
             --require-entry plugin:lamflow-tts:rc:linux-x86_64 \
+            "${EXC_ARGS[@]}" \
             --out-json "compat-report/compat-matrix-${TAG}.json" \
             --out-md "compat-report/compat-matrix-${TAG}.md" \
             --strict-gate

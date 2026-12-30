@@ -24,7 +24,7 @@ Each tagged release ships per-platform SDK archives — Linux x86_64 / aarch64, 
 Windows x64, iOS arm64, Android arm64 (plus Android Prefab AAR and Apple `CLamFlow.xcframework`):
 
 ```text
-lamflow-v0.11.0-linux-x86_64/
+lamflow-v0.12.0-linux-x86_64/
 ├── include/lamflow/   flow.h · flow.hpp · plugin.h · plugin.hpp · mat.hpp · gpu_buffer.{h,hpp} · flow_platform_log.hpp
 └── lib/              liblamflow_core.a · liblamflow_kernels.a · liblamflow.so
 ```

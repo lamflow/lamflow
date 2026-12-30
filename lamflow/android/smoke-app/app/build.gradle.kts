@@ -11,7 +11,7 @@ fun resolveLamflowVersion(): String {
             .find(rootCmake.readText())
         if (match != null) return match.groupValues[1]
     }
-    return "0.11.0"
+    return "0.12.0"
 }
 
 val lamflowVersion = resolveLamflowVersion()

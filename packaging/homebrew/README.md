@@ -25,12 +25,12 @@ From a release's `SHA256SUMS.txt`:
 
 ```bash
 python3 scripts/generate_homebrew_formula.py \
-  --version v0.11.0 \
+  --version v0.12.0 \
   --checksums SHA256SUMS.txt \
   --out /path/to/homebrew-tap/Formula/lamflow.rb
 
 python3 scripts/generate_homebrew_formula.py \
-  --version v0.11.0 \
+  --version v0.12.0 \
   --checksums SHA256SUMS.txt \
   --ffmpeg \
   --out /path/to/homebrew-tap/Formula/lamflow-ffmpeg.rb

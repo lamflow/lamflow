@@ -4,11 +4,36 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Three artifacts ship from one version number: the `lmflow` crate on crates.io, the
-`pylmflow` wheel on PyPI (imported as `lmflow`), and the per-platform native SDK attached
-to each GitHub Release.
+Three artifacts ship from one version number: the `lamflow` crate on crates.io, the
+`lamflow` wheel on PyPI (imported as `lamflow`), and the per-platform native SDK attached
+to each GitHub Release (historical `v0.11.0` and earlier releases shipped under `lmflow` / `pylmflow`).
 
 ## [Unreleased]
+
+## [0.12.0] — 2026-12-30
+
+Brand & ABI Rename to **LamFlow**, Unified Forward-Input Queue Semantics (ADR-046), Dual-Branch A/V MP4 Muxing & Studio Multi-Upload, and Docs P1 Technical SEO.
+
+### Breaking Changes
+
+- **Project & ABI Symbol Rename (`LMFlow` → `LamFlow`) (#676):**
+  - Renamed the project, organization (`github.com/lamflow`), Rust crate (`lamflow`), PyPI package (`lamflow`), CMake package (`lamflow`), CLI binary (`lamflow`), WebAssembly package (`@lamflow/web`), Android artifact (`io.github.lamflow:lamflow-android`), Apple framework (`CLamFlow.xcframework`), and all C ABI v6 / Plugin ABI v3 symbols from `lmflow_*` / `LMFLOW_*` to `lamflow_*` / `LAMFLOW_*`.
+  - Pre-`v0.12.0` compiled plugins exporting `lmflow_kernel_plugin_register` are not binary-compatible with `v0.12.0+` runtimes and must be rebuilt against `v0.12.0+` SDK headers; companion plugin releases are tracked in [#677](https://github.com/lamflow/lamflow/issues/677).
+
+### Added
+
+- **Unified Forward-Input Queue Capacity & Overflow Semantics (ADR-046) (#671, #672, #673):**
+  - Formalized and implemented unified forward-input queue capacity and overflow semantics across `lamflow/core` and `lamflow-cli`, with edge-case test coverage for `immediate`/`sync_set`, oversized bursts, and post-terminal delivery.
+- **Dual-Branch Audio/Video MP4 Muxing, AAC Encode & Studio `multi_upload` (#669):**
+  - Added dual-branch audio/video MP4 muxing and AAC encoding support in the FFmpeg plugins alongside `multi_upload` support in `lamflow studio`.
+- **Documentation Portal Sitemap & P1 Technical SEO (#674, #675, #676):**
+  - Added `sitemap.xml` with per-page `<lastmod>` dates, `og-card.png`, canonical URLs, Open Graph / Twitter Cards, Schema.org JSON-LD structured data, and ecosystem cross-links to [`lamflow.github.io`](https://lamflow.github.io/) and [LamFlow Studio](https://lamflow.github.io/studio/).
+
+### Changed
+
+- **Release & Compatibility Gate Hardening (#668, #677):**
+  - Hardened release and compatibility-matrix workflows with `overwrite: true` on all artifact uploads and transient HTTP/Git retries (#668).
+  - Recorded scoped one-time `v0.12.0` compatibility-matrix bootstrap exceptions (`.github/compat-matrix-exceptions-v0.12.0.json`, tracked in [#677](https://github.com/lamflow/lamflow/issues/677)) for pre-rename plugin binaries while keeping external CMake SDK consumers (`linux-x86_64`, `linux-aarch64`) and `lamflow/lamflow-onnx@main` end-to-end verified against the staged `v0.12.0` SDK.
 
 ## [0.11.0] — 2026-12-27
 

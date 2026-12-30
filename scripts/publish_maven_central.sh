@@ -5,12 +5,12 @@
 #   1. Build with PGP signing enabled:
 #      ORG_GRADLE_PROJECT_signingInMemoryKey="..." \
 #      ORG_GRADLE_PROJECT_signingInMemoryKeyPassword="..." \
-#      ./scripts/build_android_aar.sh --version 0.11.0
+#      ./scripts/build_android_aar.sh --version 0.12.0
 #   2. Export Sonatype Central Portal user token credentials:
 #      export MAVEN_CENTRAL_USERNAME="..."
 #      export MAVEN_CENTRAL_PASSWORD="..."
 #   3. Run:
-#      ./scripts/publish_maven_central.sh dist/android/lamflow-android-v0.11.0-maven.zip
+#      ./scripts/publish_maven_central.sh dist/android/lamflow-android-v0.12.0-maven.zip
 #      (add --dry-run to validate bundle layout and signatures without uploading)
 set -euo pipefail
 

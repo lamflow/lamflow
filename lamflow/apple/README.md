@@ -11,7 +11,7 @@ Add the official [`lamflow/lamflow-apple`](https://github.com/lamflow/lamflow-ap
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/lamflow/lamflow-apple.git", from: "0.11.0"),
+    .package(url: "https://github.com/lamflow/lamflow-apple.git", from: "0.12.0"),
 ]
 ```
 
@@ -23,7 +23,7 @@ Alternatively, reference `CLamFlow-<tag>.xcframework.zip` directly with its SHA-
 // Package.swift
 .binaryTarget(
     name: "CLamFlow",
-    url: "https://github.com/lamflow/lamflow/releases/download/v0.11.0/CLamFlow-v0.11.0.xcframework.zip",
+    url: "https://github.com/lamflow/lamflow/releases/download/v0.12.0/CLamFlow-v0.12.0.xcframework.zip",
     checksum: "<sha256>"
 )
 ```

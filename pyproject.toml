@@ -5,7 +5,7 @@ build-backend = "scikit_build_core.build"
 [project]
 # PyPI 发布名与导入名统一为 lamflow (pip install lamflow → import lamflow)。
 name = "lamflow"
-version = "0.11.0"
+version = "0.12.0"
 description = "Real-time multimodal & AI dataflow-graph engine (pure-Rust core, C ABI v6, C++/Python/DLPack kernels)"
 readme = "README.md"
 requires-python = ">=3.8"

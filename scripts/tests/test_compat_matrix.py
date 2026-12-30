@@ -837,5 +837,97 @@ let package = Package(
                 )
 
 
+    def test_v0_12_0_breaking_rename_exceptions_validate_and_gate_live_cells(self) -> None:
+        exc_path = REPO_ROOT / ".github" / "compat-matrix-exceptions-v0.12.0.json"
+        self.assertTrue(exc_path.is_file(), "missing .github/compat-matrix-exceptions-v0.12.0.json")
+        exceptions = json.loads(exc_path.read_text(encoding="utf-8"))
+        excused_ids = {e["entry_id"] for e in exceptions}
+        self.assertEqual(
+            excused_ids,
+            {
+                "plugin:lamflow-onnx:min-sdk:linux-x86_64",
+                "plugin:lamflow-whisper:rc:linux-x86_64",
+                "plugin:lamflow-ncnn:rc:linux-x86_64",
+                "plugin:lamflow-llama:rc:linux-x86_64",
+                "plugin:lamflow-tts:rc:linux-x86_64",
+            },
+        )
+        live_entries = [
+            make_entry(id="sdk-consumer:linux-x86_64:rc", sdk_version="v0.12.0", gate_tier="required", milestone=1, outcome="pass"),
+            make_entry(id="sdk-consumer:linux-aarch64:rc", sdk_version="v0.12.0", gate_tier="required", milestone=1, outcome="pass"),
+            make_entry(
+                id="plugin:lamflow-onnx:rc:linux-x86_64",
+                component="lamflow/lamflow-onnx",
+                kind="official_plugin",
+                sdk_version="v0.12.0",
+                gate_tier="required",
+                milestone=1,
+                outcome="pass",
+            ),
+        ]
+        pre_rename_failures = [
+            make_entry(
+                id="plugin:lamflow-onnx:min-sdk:linux-x86_64",
+                component="lamflow/lamflow-onnx",
+                kind="official_plugin",
+                sdk_mode="min_released_sdk",
+                sdk_version="unresolved",
+                gate_tier="required",
+                milestone=1,
+                support_status="failed",
+                checks={"build": "fail", "production_load": "skipped", "representative_runtime_test": "skipped"},
+                outcome="fail",
+            ),
+            *[
+                make_entry(
+                    id=f"plugin:{name}:rc:linux-x86_64",
+                    component=f"lamflow/{name}",
+                    kind="official_plugin",
+                    sdk_version="v0.12.0",
+                    gate_tier="required",
+                    milestone=2,
+                    support_status="failed",
+                    checks={"build": "not_applicable", "production_load": "fail", "representative_runtime_test": "skipped"},
+                    outcome="fail",
+                )
+                for name in ("lamflow-whisper", "lamflow-ncnn", "lamflow-llama", "lamflow-tts")
+            ],
+        ]
+        report_pass = cm.assemble_matrix(
+            tag="v0.12.0",
+            runtime_version="0.12.0",
+            source_commit=FAKE_COMMIT,
+            entries=live_entries + pre_rename_failures,
+            exceptions=exceptions,
+            active_milestone=2,
+        )
+        self.assertEqual(report_pass["summary"]["overall_gate_status"], "pass")
+        self.assertEqual(report_pass["summary"]["required"]["passed"], 3)
+        self.assertEqual(report_pass["summary"]["required"]["excused"], 5)
+
+        # Any failure on the 3 live v0.12.0 gates MUST still block the release.
+        broken_live = list(live_entries)
+        broken_live[2] = make_entry(
+            id="plugin:lamflow-onnx:rc:linux-x86_64",
+            component="lamflow/lamflow-onnx",
+            kind="official_plugin",
+            sdk_version="v0.12.0",
+            gate_tier="required",
+            milestone=1,
+            support_status="failed",
+            checks={"build": "fail", "production_load": "skipped", "representative_runtime_test": "skipped"},
+            outcome="fail",
+        )
+        report_fail = cm.assemble_matrix(
+            tag="v0.12.0",
+            runtime_version="0.12.0",
+            source_commit=FAKE_COMMIT,
+            entries=broken_live + pre_rename_failures,
+            exceptions=exceptions,
+            active_milestone=2,
+        )
+        self.assertEqual(report_fail["summary"]["overall_gate_status"], "fail")
+
+
 if __name__ == "__main__":
     unittest.main()
