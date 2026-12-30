@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-25T14:38:00Z",
+  "generated_at": "2026-12-30T14:36:36Z",
   "core_abi": 6,
   "plugin_abi": 3,
   "plugins": [
@@ -9,7 +9,7 @@
       "repo": "lamflow/lamflow-onnx",
       "description": "General-purpose ONNX Runtime inference plugin (multi-I/O OnnxInfer, vision detection, segmentation/matting, configurable EPs, LamFlowGpuBuffer zero-copy)",
       "license": "Apache-2.0",
-      "latest": "v0.9.0",
+      "latest": "v0.12.0",
       "kernels": [
         "OnnxDetect",
         "OnnxDrawBoxes",
@@ -18,6 +18,41 @@
         "OnnxSegment"
       ],
       "releases": {
+        "v0.12.0": {
+          "core_abi": 6,
+          "plugin_abi": 3,
+          "min_lamflow_version": "0.12.0",
+          "required_features": [],
+          "optional_features": [
+            "gpu_buffer_v1"
+          ],
+          "targets": {
+            "linux-aarch64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-onnx/releases/download/v0.12.0/lamflow-onnx-v0.12.0-linux-aarch64.tar.gz",
+              "sha256": "d93353c4ce4807d28ec1927f37b76e094a6e762f94f808dcee0db5ded03fd007",
+              "size_bytes": 5409521
+            },
+            "linux-x86_64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-onnx/releases/download/v0.12.0/lamflow-onnx-v0.12.0-linux-x86_64.tar.gz",
+              "sha256": "ff7d825f529c63bf73ee98ec0f04196eccea8cde909cda3a14cbcad534b4f5aa",
+              "size_bytes": 6224612
+            },
+            "macos-arm64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-onnx/releases/download/v0.12.0/lamflow-onnx-v0.12.0-macos-arm64.tar.gz",
+              "sha256": "0beff5b35c4966459eeae68a56752ad0597ff5ed34c0ca697259fbf06cc2dd9f",
+              "size_bytes": 6972763
+            },
+            "windows-x86_64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-onnx/releases/download/v0.12.0/lamflow-onnx-v0.12.0-windows-x86_64.zip",
+              "sha256": "734b610447a29d12c6bcb6dc08fdbfa7e5a024ef95fb3135e5e07976f3f309dc",
+              "size_bytes": 4577608
+            }
+          }
+        },
         "v0.9.0": {
           "core_abi": 6,
           "plugin_abi": 3,
@@ -176,13 +211,55 @@
       "repo": "lamflow/lamflow-ncnn",
       "description": "Lightweight Tencent NCNN edge and mobile inference plugin (CPU + Vulkan, LamFlowGpuBuffer zero-copy)",
       "license": "Apache-2.0",
-      "latest": "v0.2.1",
+      "latest": "v0.12.0",
       "kernels": [
         "NcnnInfer",
         "SyntheticTensorSource",
         "TopKClassify"
       ],
       "releases": {
+        "v0.12.0": {
+          "core_abi": 6,
+          "plugin_abi": 3,
+          "min_lamflow_version": "0.12.0",
+          "required_features": [],
+          "optional_features": [
+            "gpu_buffer_v1",
+            "graph_reset"
+          ],
+          "targets": {
+            "android-arm64": {
+              "kind": "static_lib",
+              "url": "https://github.com/lamflow/lamflow-ncnn/releases/download/v0.12.0/lamflow-ncnn-v0.12.0-android-arm64.tar.gz",
+              "sha256": "49adf07201af33a46b5f1001325d7795dab0cd21c793bf5ba2cecda9194244d6",
+              "size_bytes": 170533
+            },
+            "linux-aarch64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-ncnn/releases/download/v0.12.0/lamflow-ncnn-v0.12.0-linux-aarch64.tar.gz",
+              "sha256": "92525296b3aae7ca794757b3a56c21982909fe5fdae06e60bb0887d4f9e7697c",
+              "size_bytes": 2906275
+            },
+            "linux-x86_64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-ncnn/releases/download/v0.12.0/lamflow-ncnn-v0.12.0-linux-x86_64.tar.gz",
+              "sha256": "515d3b041dc1313c50596a1cc22dd58fefb0ef115b4620f87f73449140606d3a",
+              "size_bytes": 11498013
+            },
+            "macos-arm64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-ncnn/releases/download/v0.12.0/lamflow-ncnn-v0.12.0-macos-arm64.tar.gz",
+              "sha256": "cd1fe501398a369a45fda704705ec0144e426f4228886656fe7639dab4c6dca3",
+              "size_bytes": 6054770
+            },
+            "windows-x86_64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-ncnn/releases/download/v0.12.0/lamflow-ncnn-v0.12.0-windows-x86_64.zip",
+              "sha256": "8554577aaaacfcc161c42c4181b157dab5f75500bd67f24894438b3f5e240935",
+              "size_bytes": 6478245
+            }
+          }
+        },
         "v0.2.1": {
           "core_abi": 6,
           "plugin_abi": 3,
@@ -292,7 +369,7 @@
       "repo": "lamflow/lamflow-whisper",
       "description": "Streaming Silero VAD + whisper.cpp speech-to-text plugin",
       "license": "Apache-2.0",
-      "latest": "v0.7.2",
+      "latest": "v0.12.0",
       "kernels": [
         "AudioVadGate",
         "WhisperTranscribe",
@@ -300,6 +377,43 @@
         "TranscriptSink"
       ],
       "releases": {
+        "v0.12.0": {
+          "core_abi": 6,
+          "plugin_abi": 3,
+          "min_lamflow_version": "0.12.0",
+          "required_features": [
+            "kernel_hooks"
+          ],
+          "optional_features": [
+            "graph_reset"
+          ],
+          "targets": {
+            "linux-aarch64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-whisper/releases/download/v0.12.0/lamflow-whisper-v0.12.0-linux-aarch64.tar.gz",
+              "sha256": "a210ec4b4bf112cd5237ba2ba445f2122e3e9eee524a2fe986a22b31e1f97136",
+              "size_bytes": 877353
+            },
+            "linux-x86_64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-whisper/releases/download/v0.12.0/lamflow-whisper-v0.12.0-linux-x86_64.tar.gz",
+              "sha256": "2133a97ac5c8d9247fddac238409e5f779ace37e6a23338e0a15cad37f58a993",
+              "size_bytes": 995736
+            },
+            "macos-arm64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-whisper/releases/download/v0.12.0/lamflow-whisper-v0.12.0-macos-arm64.tar.gz",
+              "sha256": "ea4e829a1ff97cf1de663a3817010a72ecbb644a9c02ff81ee47929bff0b9141",
+              "size_bytes": 798023
+            },
+            "windows-x86_64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-whisper/releases/download/v0.12.0/lamflow-whisper-v0.12.0-windows-x86_64.zip",
+              "sha256": "ef839af6a96377c4a669fccebad6819cb66c116c8e476f02a78bac80a2afcb94",
+              "size_bytes": 681370
+            }
+          }
+        },
         "v0.7.2": {
           "core_abi": 6,
           "plugin_abi": 3,
@@ -394,7 +508,7 @@
       "repo": "lamflow/lamflow-llama",
       "description": "Streaming GGUF LLM and multimodal VLM inference plugin wrapping llama.cpp (libmtmd + LamFlowGpuBuffer)",
       "license": "Apache-2.0",
-      "latest": "v0.2.2",
+      "latest": "v0.12.0",
       "kernels": [
         "LlamaGenerate",
         "PromptTemplate",
@@ -402,6 +516,50 @@
         "TextStreamSink"
       ],
       "releases": {
+        "v0.12.0": {
+          "core_abi": 6,
+          "plugin_abi": 3,
+          "min_lamflow_version": "0.12.0",
+          "required_features": [],
+          "optional_features": [
+            "streaming_continue",
+            "gpu_buffer_v1",
+            "graph_reset",
+            "sticky_inputs"
+          ],
+          "targets": {
+            "android-arm64": {
+              "kind": "static_lib",
+              "url": "https://github.com/lamflow/lamflow-llama/releases/download/v0.12.0/lamflow-llama-v0.12.0-android-arm64.tar.gz",
+              "sha256": "ae65ea35a820fdf914166f5563c1e241197c045f59f4d20415c784f4b124967f",
+              "size_bytes": 29915686
+            },
+            "linux-aarch64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-llama/releases/download/v0.12.0/lamflow-llama-v0.12.0-linux-aarch64.tar.gz",
+              "sha256": "4cbd782f2c4e582b3a0ad3de8f3f535a08fe55ee124012bacac47d9818ad0051",
+              "size_bytes": 3910822
+            },
+            "linux-x86_64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-llama/releases/download/v0.12.0/lamflow-llama-v0.12.0-linux-x86_64.tar.gz",
+              "sha256": "fed2bf29b6a59ac106e7654b6eec38fcc643bdf6c0750c2b7fa171f3aae0de44",
+              "size_bytes": 4217581
+            },
+            "macos-arm64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-llama/releases/download/v0.12.0/lamflow-llama-v0.12.0-macos-arm64.tar.gz",
+              "sha256": "c5432b622a69ca9317d1ea624ec6910e224bc528c33056ab3eee42ccdbd529fe",
+              "size_bytes": 4524031
+            },
+            "windows-x86_64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-llama/releases/download/v0.12.0/lamflow-llama-v0.12.0-windows-x86_64.zip",
+              "sha256": "20ec2ed04bb31cf33a4b97f16c126fb9bf86ed02a147657fa7f6b07fe6c3dd74",
+              "size_bytes": 2914026
+            }
+          }
+        },
         "v0.2.2": {
           "core_abi": 6,
           "plugin_abi": 3,
@@ -561,13 +719,52 @@
       "repo": "lamflow/lamflow-tts",
       "description": "Streaming neural text-to-speech plugin (sherpa-onnx Kokoro/Piper/Matcha + live barge-in)",
       "license": "Apache-2.0",
-      "latest": "v0.1.2",
+      "latest": "v0.12.0",
       "kernels": [
         "TtsSynthesize",
         "TextStreamSource",
         "WavAudioSink"
       ],
       "releases": {
+        "v0.12.0": {
+          "core_abi": 6,
+          "plugin_abi": 3,
+          "min_lamflow_version": "0.12.0",
+          "required_features": [
+            "kernel_hooks",
+            "streaming_continue",
+            "live_options"
+          ],
+          "optional_features": [
+            "graph_reset"
+          ],
+          "targets": {
+            "linux-aarch64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-tts/releases/download/v0.12.0/lamflow-tts-v0.12.0-linux-aarch64.tar.gz",
+              "sha256": "93fb0041f6fe87646da36528f2d12efaceb0013c64533d364bebb2cdbeb580d0",
+              "size_bytes": 14077558
+            },
+            "linux-x86_64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-tts/releases/download/v0.12.0/lamflow-tts-v0.12.0-linux-x86_64.tar.gz",
+              "sha256": "0736521d3b34b4655fb1af8496353c87eeee7640d7f3e58ff7b2c49d9fd516a3",
+              "size_bytes": 11423899
+            },
+            "macos-arm64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-tts/releases/download/v0.12.0/lamflow-tts-v0.12.0-macos-arm64.tar.gz",
+              "sha256": "0d4a7cc97fc78168720e9d0da5db89fdaffb5678006446df088f11ca4723934a",
+              "size_bytes": 10317138
+            },
+            "windows-x86_64": {
+              "kind": "shared_plugin",
+              "url": "https://github.com/lamflow/lamflow-tts/releases/download/v0.12.0/lamflow-tts-v0.12.0-windows-x86_64.zip",
+              "sha256": "cd4a43ca55759da56cd23a5572a03b1086f12f5a5c3ba3c51bb0d7afb0cc415a",
+              "size_bytes": 8336261
+            }
+          }
+        },
         "v0.1.2": {
           "core_abi": 6,
           "plugin_abi": 3,
