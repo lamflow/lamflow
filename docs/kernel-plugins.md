@@ -13,7 +13,7 @@ path-list separator is `:` on Unix and `;` on Windows):
 ```bash
 lamflow plugin search
 lamflow plugin install lamflow-onnx
-lamflow plugin install github:lamflow/lamflow-whisper@v0.7.0
+lamflow plugin install github:lamflow/lamflow-whisper@v0.12.0
 lamflow plugin list
 lamflow plugin upgrade --all --dry-run
 lamflow plugin upgrade lamflow-onnx
