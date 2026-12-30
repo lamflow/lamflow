@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build the official LMFlow Android Prefab AAR and Maven repository bundle.
+# Build the official LamFlow Android Prefab AAR and Maven repository bundle.
 #
 # Outputs under OUT_DIR (default: <repo>/dist/android):
-#   - lmflow-android-v<VERSION>.aar
-#   - lmflow-android-v<VERSION>-maven.zip  (Maven repository layout for 1-line Gradle use)
+#   - lamflow-android-v<VERSION>.aar
+#   - lamflow-android-v<VERSION>-maven.zip  (Maven repository layout for 1-line Gradle use)
 #   - maven-repo/                          (Unpacked local Maven repository)
 #
 # Usage:
@@ -16,8 +16,8 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 VERSION=""
 SDK_DIR=""
 OUT_DIR="${REPO_ROOT}/dist/android"
-API_LEVEL="${LMFLOW_ANDROID_API_LEVEL:-24}"
-NDK_VERSION="${LMFLOW_ANDROID_NDK_VERSION:-}"
+API_LEVEL="${LAMFLOW_ANDROID_API_LEVEL:-24}"
+NDK_VERSION="${LAMFLOW_ANDROID_NDK_VERSION:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -35,7 +35,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "${VERSION}" ]]; then
-  VERSION="$(sed -nE "s/^project\(lmflow VERSION ([0-9]+\.[0-9]+\.[0-9]+[^ )]*).*/\1/p" "${REPO_ROOT}/CMakeLists.txt" | head -n1)"
+  VERSION="$(sed -nE "s/^project\(lamflow VERSION ([0-9]+\.[0-9]+\.[0-9]+[^ )]*).*/\1/p" "${REPO_ROOT}/CMakeLists.txt" | head -n1)"
   VERSION="${VERSION:-0.11.0}"
 fi
 VERSION="${VERSION#v}"
@@ -56,9 +56,9 @@ fi
 mkdir -p "${OUT_DIR}"
 OUT_DIR="$(cd "${OUT_DIR}" && pwd)"
 
-# 1. Build the static android-arm64 LMFlow SDK unless an existing --sdk-dir was supplied.
+# 1. Build the static android-arm64 LamFlow SDK unless an existing --sdk-dir was supplied.
 if [[ -z "${SDK_DIR}" ]]; then
-  SDK_DIR="${REPO_ROOT}/lmflow/android/.sdk/android-arm64"
+  SDK_DIR="${REPO_ROOT}/lamflow/android/.sdk/android-arm64"
   BUILD_DIR="${REPO_ROOT}/build-android-aar-sdk"
   HOST_TAG="$(uname -s | tr "[:upper:]" "[:lower:]")-$(uname -m)"
   case "${HOST_TAG}" in
@@ -72,51 +72,51 @@ if [[ -z "${SDK_DIR}" ]]; then
   export CXX_aarch64_linux_android="${TOOLCHAIN_BIN}/aarch64-linux-android${API_LEVEL}-clang++"
   export AR_aarch64_linux_android="${TOOLCHAIN_BIN}/llvm-ar"
 
-  echo "==> Building static android-arm64 LMFlow SDK (API ${API_LEVEL}) into ${SDK_DIR}"
+  echo "==> Building static android-arm64 LamFlow SDK (API ${API_LEVEL}) into ${SDK_DIR}"
   cmake -S "${REPO_ROOT}" -B "${BUILD_DIR}" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="${NDK_HOME}/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI=arm64-v8a \
     -DANDROID_PLATFORM="android-${API_LEVEL}" \
     -DANDROID_STL=c++_static \
-    -DLMFLOW_RUST_TARGET=aarch64-linux-android \
-    -DLMFLOW_BUILD_SHARED_LIBS=OFF \
-    -DLMFLOW_BUILD_CLI=OFF \
-    -DLMFLOW_BUILD_PYTHON=OFF \
-    -DLMFLOW_BUILD_TESTS=OFF \
+    -DLAMFLOW_RUST_TARGET=aarch64-linux-android \
+    -DLAMFLOW_BUILD_SHARED_LIBS=OFF \
+    -DLAMFLOW_BUILD_CLI=OFF \
+    -DLAMFLOW_BUILD_PYTHON=OFF \
+    -DLAMFLOW_BUILD_TESTS=OFF \
     -DCMAKE_INSTALL_PREFIX="${SDK_DIR}"
-  cmake --build "${BUILD_DIR}" --target lmflow_kernels_archive
+  cmake --build "${BUILD_DIR}" --target lamflow_kernels_archive
   rm -rf "${SDK_DIR}"
   cmake --install "${BUILD_DIR}"
 fi
 
 SDK_DIR="$(cd "${SDK_DIR}" && pwd)"
-echo "==> Building LMFlow Android Prefab AAR v${VERSION} using SDK ${SDK_DIR}"
+echo "==> Building LamFlow Android Prefab AAR v${VERSION} using SDK ${SDK_DIR}"
 
 GRADLE_ARGS=(
-  ":lmflow-android:assembleRelease"
-  ":lmflow-android:publishReleasePublicationToLocalStagingRepository"
-  "-PlmflowVersion=${VERSION}"
-  "-PlmflowAndroidSdkDir=${SDK_DIR}"
+  ":lamflow-android:assembleRelease"
+  ":lamflow-android:publishReleasePublicationToLocalStagingRepository"
+  "-PlamflowVersion=${VERSION}"
+  "-PlamflowAndroidSdkDir=${SDK_DIR}"
   "--no-daemon"
 )
 if [[ -n "${NDK_VERSION}" && -n "${SDK_HOME}" && -d "${SDK_HOME}/ndk/${NDK_VERSION}" ]]; then
-  GRADLE_ARGS+=("-PlmflowNdkVersion=${NDK_VERSION}")
+  GRADLE_ARGS+=("-PlamflowNdkVersion=${NDK_VERSION}")
 fi
 
-(cd "${REPO_ROOT}/lmflow/android" && ./gradlew "${GRADLE_ARGS[@]}")
+(cd "${REPO_ROOT}/lamflow/android" && ./gradlew "${GRADLE_ARGS[@]}")
 
-AAR_SRC="${REPO_ROOT}/lmflow/android/lmflow-android/build/outputs/aar/lmflow-android-release.aar"
-MAVEN_SRC="${REPO_ROOT}/lmflow/android/lmflow-android/build/maven-repo"
+AAR_SRC="${REPO_ROOT}/lamflow/android/lamflow-android/build/outputs/aar/lamflow-android-release.aar"
+MAVEN_SRC="${REPO_ROOT}/lamflow/android/lamflow-android/build/maven-repo"
 if [[ ! -f "${AAR_SRC}" ]]; then
   echo "ERROR: Expected AAR not found at ${AAR_SRC}" >&2
   exit 1
 fi
 
 mkdir -p "${OUT_DIR}"
-AAR_DST="${OUT_DIR}/lmflow-android-v${VERSION}.aar"
+AAR_DST="${OUT_DIR}/lamflow-android-v${VERSION}.aar"
 MAVEN_DST="${OUT_DIR}/maven-repo"
-MAVEN_ZIP="${OUT_DIR}/lmflow-android-v${VERSION}-maven.zip"
+MAVEN_ZIP="${OUT_DIR}/lamflow-android-v${VERSION}-maven.zip"
 
 cp "${AAR_SRC}" "${AAR_DST}"
 rm -rf "${MAVEN_DST}" "${MAVEN_ZIP}"
@@ -136,27 +136,27 @@ with zipfile.ZipFile(aar) as z:
     names = set(z.namelist())
     required = [
         "classes.jar",
-        "jni/arm64-v8a/liblmflow.so",
-        "jni/arm64-v8a/liblmflow_jni.so",
+        "jni/arm64-v8a/liblamflow.so",
+        "jni/arm64-v8a/liblamflow_jni.so",
         "prefab/prefab.json",
-        "prefab/modules/lmflow/module.json",
-        "prefab/modules/lmflow/libs/android.arm64-v8a/abi.json",
-        "prefab/modules/lmflow/libs/android.arm64-v8a/liblmflow.so",
-        "prefab/modules/lmflow/include/lmflow/flow.h",
-        "prefab/modules/lmflow/include/lmflow/flow.hpp",
-        "prefab/modules/lmflow/include/lmflow/gpu_buffer.h",
-        "prefab/modules/lmflow/include/lmflow/gpu_buffer.hpp",
+        "prefab/modules/lamflow/module.json",
+        "prefab/modules/lamflow/libs/android.arm64-v8a/abi.json",
+        "prefab/modules/lamflow/libs/android.arm64-v8a/liblamflow.so",
+        "prefab/modules/lamflow/include/lamflow/flow.h",
+        "prefab/modules/lamflow/include/lamflow/flow.hpp",
+        "prefab/modules/lamflow/include/lamflow/gpu_buffer.h",
+        "prefab/modules/lamflow/include/lamflow/gpu_buffer.hpp",
     ]
     missing = [r for r in required if r not in names]
     if missing:
         raise SystemExit(f"AAR missing required entries: {missing}")
-    abi = json.loads(z.read("prefab/modules/lmflow/libs/android.arm64-v8a/abi.json"))
+    abi = json.loads(z.read("prefab/modules/lamflow/libs/android.arm64-v8a/abi.json"))
     if abi.get("stl") != "none":
-        raise SystemExit(f"Expected Prefab stl=none for pure C-ABI liblmflow.so, got: {abi}")
+        raise SystemExit(f"Expected Prefab stl=none for pure C-ABI liblamflow.so, got: {abi}")
 
     if readelf and os.path.exists(readelf):
         with tempfile.TemporaryDirectory() as td:
-            for rel, is_core in [("jni/arm64-v8a/liblmflow.so", True), ("jni/arm64-v8a/liblmflow_jni.so", False)]:
+            for rel, is_core in [("jni/arm64-v8a/liblamflow.so", True), ("jni/arm64-v8a/liblamflow_jni.so", False)]:
                 so = os.path.join(td, os.path.basename(rel))
                 with open(so, "wb") as f:
                     f.write(z.read(rel))
@@ -172,11 +172,11 @@ with zipfile.ZipFile(aar) as z:
                 # DT_NEEDED check
                 dyn = subprocess.check_output([readelf, "-dW", so], text=True)
                 needed = re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", dyn)
-                allowed = {"libdl.so", "libm.so", "libc.so"} if is_core else {"liblmflow.so", "liblog.so", "libdl.so", "libm.so", "libc.so"}
+                allowed = {"libdl.so", "libm.so", "libc.so"} if is_core else {"liblamflow.so", "liblog.so", "libdl.so", "libm.so", "libc.so"}
                 extra = [n for n in needed if n not in allowed]
                 if extra:
                     raise SystemExit(f"{rel}: unexpected DT_NEEDED {extra} (all={needed})")
-                # Exported dynamic symbol hygiene on liblmflow.so
+                # Exported dynamic symbol hygiene on liblamflow.so
                 if is_core:
                     syms_out = subprocess.check_output([readelf, "--dyn-syms", "-W", so], text=True)
                     exported = []
@@ -185,22 +185,22 @@ with zipfile.ZipFile(aar) as z:
                         if len(parts) >= 8 and parts[4] in ("GLOBAL", "WEAK") and parts[5] == "DEFAULT" and parts[6] != "UND":
                             exported.append(parts[7].split("@")[0])
                     required_syms = (
-                        "lmflow_abi_version",
-                        "lmflow_graph_init_from_yaml",
-                        "lmflow_graph_update_node_options",
-                        "lmflow_graph_update_node_options_ex",
-                        "lmflow_graph_node_options_json",
-                        "lmflow_load_plugin",
-                        "lmflow_load_plugin_ex",
-                        "lmflow_verify_plugin",
+                        "lamflow_abi_version",
+                        "lamflow_graph_init_from_yaml",
+                        "lamflow_graph_update_node_options",
+                        "lamflow_graph_update_node_options_ex",
+                        "lamflow_graph_node_options_json",
+                        "lamflow_load_plugin",
+                        "lamflow_load_plugin_ex",
+                        "lamflow_verify_plugin",
                     )
                     missing_syms = [s for s in required_syms if s not in exported]
                     if missing_syms:
                         raise SystemExit(f"{rel}: missing core C ABI exports {missing_syms} (found {len(exported)})")
-                    leaked = [s for s in exported if not s.startswith("lmflow_")]
+                    leaked = [s for s in exported if not s.startswith("lamflow_")]
                     if leaked:
-                        raise SystemExit(f"{rel}: leaked non-lmflow symbols: {leaked[:15]}")
-                    print(f"Verified ELF {rel}: NEEDED={needed}, {len(exported)} pure lmflow_* exports, 16KB PT_LOAD aligned")
+                        raise SystemExit(f"{rel}: leaked non-lamflow symbols: {leaked[:15]}")
+                    print(f"Verified ELF {rel}: NEEDED={needed}, {len(exported)} pure lamflow_* exports, 16KB PT_LOAD aligned")
                 else:
                     print(f"Verified ELF {rel}: NEEDED={needed}, 16KB PT_LOAD aligned")
 

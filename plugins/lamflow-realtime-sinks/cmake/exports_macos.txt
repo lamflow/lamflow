@@ -1,0 +1,3 @@
+_lamflow_kernel_plugin_abi_version
+_lamflow_kernel_plugin_core_abi_version
+_lamflow_kernel_plugin_register

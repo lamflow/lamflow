@@ -31,7 +31,7 @@ Release Governance, Plugin Ecosystem Hardening, Production Runtime Readiness, We
   - Added opt-in `max_reconnects` / `reconnect_delay_ms` resilience to FFmpeg `VideoCapture` / `AudioCapture`, fixed `MediaMux` `POST_STREAM` composition, certified sustained dual A/V `lavfi` capture+mux soak under Release and ASan+UBSan, and added `route_metadata` benchmarks to CI (`docs/qualification-report.md`).
 - **`lmflow studio` Local Companion Protocol v1.1.0 & Live UI Previews (#637, #648, #665):**
   - Added built-in live media/text preview and `--ui-keep-open` to `lmflow run --ui` (#637).
-  - Added the `lmflow studio` local/remote HTTP+SSE companion bridge (#648) and formalized **Protocol v1.1.0** (`docs/studio-protocol.md`, `docs/studio-protocol.schema.json`, #665) with version-range negotiation, Core/Plugin ABI and sandbox capability discovery, static kernel port contracts (`GET /v1/kernels`), installed plugin compatibility inventory (`GET /v1/plugins`), `POST /v1/check-config` Graphviz DOT + sandbox path auditing, per-job Prometheus metrics & reproducible CLI YAML (`GET /v1/jobs/:id/{metrics,yaml}`), `DELETE /v1/uploads/:id`, and SSE `Last-Event-ID` / `after_event_id` resume for deep integration with [LMFlow Studio](https://github.com/lmflow-ai/studio).
+  - Added the `lmflow studio` local/remote HTTP+SSE companion bridge (#648) and formalized **Protocol v1.1.0** (`docs/studio-protocol.md`, `docs/studio-protocol.schema.json`, #665) with version-range negotiation, Core/Plugin ABI and sandbox capability discovery, static kernel port contracts (`GET /v1/kernels`), installed plugin compatibility inventory (`GET /v1/plugins`), `POST /v1/check-config` Graphviz DOT + sandbox path auditing, per-job Prometheus metrics & reproducible CLI YAML (`GET /v1/jobs/:id/{metrics,yaml}`), `DELETE /v1/uploads/:id`, and SSE `Last-Event-ID` / `after_event_id` resume for deep integration with [LMFlow Studio](https://github.com/lamflow/studio).
 - **Web / WebAssembly SDK (`lmflow/web` / `@lmflow/web`) & `lmflow/core` `wasm32` Clock Support (#641):**
   - Added target-gated `web-time` monotonic `Instant` support (`lmflow/core/src/time.rs`) so `lmflow/core` compiles and runs on `wasm32-unknown-unknown` without panicking and with zero impact on native targets.
   - Added pure-Rust WASM bindings and ESM/TypeScript Web SDK (`lmflow/web`, `@lmflow/web`) exposing the LMFlow graph engine with zero new built-in Rust business kernels: dynamic JS kernel registration (`registerKernel`) with scoped RAII handle safety, zero-copy WASM linear memory views and CoW in-place mutation (`WasmLinearBuffer`, `viewPacket*`, `withMutablePacketView`), Dedicated Web Worker / Node `worker_threads` async driver with `Transferable ArrayBuffer` support (`WorkerGraphClient`), browser `getUserMedia` / `VideoFrame` / Canvas adapters (`CameraStream`, `videoFrameToPacket`, `renderPacketToCanvas`), and async ONNX Runtime Web / WebGPU stage bridging (`AsyncStagePipeline`, `createOnnxStage`, `createWebGpuStage`).
@@ -57,7 +57,7 @@ Full-Platform Distribution, Live Control UI, End-to-End GPU Zero-Copy, Full-Dupl
   - Extended `release.yml` to build and publish `linux-aarch64` (`manylinux_2_28_aarch64`) and `windows-x86_64` (`win_amd64`) Python wheels and prebuilt native SDK archives alongside `linux-x86_64` and `macos-arm64`.
   - Indexed all 5 official companion plugins (`lmflow-onnx`, `lmflow-ncnn`, `lmflow-whisper`, `lmflow-llama`, `lmflow-tts`) in `docs/web/plugins.json` with 4-platform prebuilt binaries (`linux-x86_64`, `linux-aarch64`, `macos-arm64`, `windows-x86_64`).
 - **One-Line Installers & Official Distribution Channels (#615, #630, closes #605):**
-  - Added SHA-256 verified installers (`scripts/install.sh`, `scripts/install.ps1`, published on GitHub Pages), symlinked CLI plugin discovery, and published official [`lmflow-ai/homebrew-tap`](https://github.com/lmflow-ai/homebrew-tap) and [`lmflow-ai/lmflow-apple`](https://github.com/lmflow-ai/lmflow-apple) distribution repositories (`docs/installation.md`).
+  - Added SHA-256 verified installers (`scripts/install.sh`, `scripts/install.ps1`, published on GitHub Pages), symlinked CLI plugin discovery, and published official [`lmflow-ai/homebrew-tap`](https://github.com/lamflow/homebrew-tap) and [`lmflow-ai/lmflow-apple`](https://github.com/lamflow/lamflow-apple) distribution repositories (`docs/installation.md`).
 - **Python Zero-Copy DLPack v0.8 / v1.0 Interop (#616, closes #608):**
   - Added zero-copy `__dlpack__` / `__dlpack_device__` and `Buffer.from_dlpack()` interoperability for `LMFlowBuffer` and `LMFlowGpuBuffer` across PyTorch, JAX, CuPy, and NumPy.
 - **Deterministic Recording, Replay & Golden Diffs (#617, closes #607):**
@@ -130,7 +130,7 @@ Multimodal Runtime & Zero-Friction Ecosystem release built on **Core ABI v6** (`
   - **Cooperative 1-to-N streaming continuation:** Strictly additive Core ABI v6 exports (`lmflow_ctx_request_continue`, `lmflow_runner_wants_continue`, `lmflow_runner_continue_process`, `lmflow_ctx_continue_streaming`), C++ `flow.hpp` (`Context::ContinueStreaming()`, `KernelRunner::wants_continue()` / `continue_process()`), and Python `KernelCtx.continue_streaming()` / `KernelRunner` bindings enabling low-TTFT token/chunk streaming with strictly monotonic output timestamps.
 - **Prebuilt Official Plugin Releases & Static Catalog (#580):**
   - Published self-contained relocatable tarballs (`deps/` bundled via `$ORIGIN/deps` on Linux and `@loader_path/deps` + ad-hoc codesign on macOS, plus `SHA256SUMS.txt`) for `lmflow-ai/lmflow-onnx` (`v0.6.0`), `lmflow-ai/lmflow-ncnn` (`v0.1.0`, incl. `android-arm64` static archive), and `lmflow-ai/lmflow-whisper` (`v0.7.0`).
-  - Published machine-readable `docs/web/plugins.json` served at `https://lmflow-ai.github.io/lmflow/plugins.json` and validated by `docs/web/build.py` and `.github/workflows/docs.yml`.
+  - Published machine-readable `docs/web/plugins.json` served at `https://lamflow.github.io/lamflow/plugins.json` and validated by `docs/web/build.py` and `.github/workflows/docs.yml`.
 - **CLI Plugin Manager (`lmflow plugin`) (#581, #590):**
   - Added `lmflow plugin search | install | list | verify | remove` supporting official catalog names (`lmflow-onnx`, `lmflow-ncnn`, `lmflow-whisper`), direct `github:owner/repo@tag` installs via `SHA256SUMS.txt`, and local `.tar.gz`/`.zip` archives.
   - Mandatory fail-closed SHA-256 verification, tar/zip path-traversal & escaping-symlink guards, isolated subprocess ABI probing (Plugin ABI v3 / Core ABI v6), and atomic `$LMFLOW_PLUGIN_HOME/installed.json` persistence.
@@ -139,7 +139,7 @@ Multimodal Runtime & Zero-Friction Ecosystem release built on **Core ABI v6** (`
   - Added pure-Rust `Graph::diagnostics_snapshot()` exposing per-node p50/p95/p99 latencies, CoW stats, input queue depths (`is_back_edge`/`is_sticky`), `type: route` per-rule counters, edge drops, and executor utilization without modifying Core ABI v6.
   - Added `lmflow run --ui [addr]` (default `127.0.0.1:8080`, zero-async stdlib `TcpListener`, single embedded zero-CDN HTML/SVG/JS live DAG inspector) serving strictly read-only `GET /`, `/api/snapshot`, `/api/trace`, and `/metrics` (Prometheus v0.0.4; write methods return `405 Method Not Allowed`).
 - **`lmflow-ai/lmflow-llama` & Flagship "See + Hear + Think" Demo (#583):**
-  - Published out-of-tree [`lmflow-ai/lmflow-llama`](https://github.com/lmflow-ai/lmflow-llama) wrapping `llama.cpp` (`LlamaGenerate` for GGUF text LLM + `mtmd` VLM via optional `mmproj_path`, cooperative low-TTFT token streaming, `Graph::reset()` weight reuse, `PromptTemplate`, `PromptSource`, `TextStreamSink`, sealed 3-symbol plugin export map, CPU/Metal/Vulkan, and Android `arm64-v8a` static build).
+  - Published out-of-tree [`lmflow-ai/lmflow-llama`](https://github.com/lamflow/lamflow-llama) wrapping `llama.cpp` (`LlamaGenerate` for GGUF text LLM + `mtmd` VLM via optional `mmproj_path`, cooperative low-TTFT token streaming, `Graph::reset()` weight reuse, `PromptTemplate`, `PromptSource`, `TextStreamSink`, sealed 3-symbol plugin export map, CPU/Metal/Vulkan, and Android `arm64-v8a` static build).
   - Delivered a reproducible single-YAML "See + Hear + Think" multimodal pipeline joining `lmflow-ncnn` (vision) + `lmflow-whisper` (Silero VAD + Whisper ASR) via `sticky_inputs` and `PromptTemplate` into streaming `LlamaGenerate`.
 - **Android `arm64-v8a` Tier 1 Graduation (#584, #588):**
   - Promoted Android `arm64-v8a` to Tier 1 in `docs/support-tiers.md` and `ROADMAP.md`, backed by physical-device verification (Vulkan/OpenCL, `lmflow-whisper`, `lmflow-ncnn`, CameraX app, and 30 FPS Vulkan/CPU YOLOv8n APK in `lmflow-ai/lmflow-ncnn`) and CI `assembleDebug` APK verification.
@@ -1003,11 +1003,11 @@ cross-compilation to Android / iOS / HarmonyOS.
 Note: the `v0.1.0` git tag and its GitHub Release were removed after publication; the
 crates.io and PyPI artifacts remain available.
 
-[Unreleased]: https://github.com/lmflow-ai/lmflow/compare/v0.10.0...HEAD
-[0.10.0]: https://github.com/lmflow-ai/lmflow/releases/tag/v0.10.0
-[0.9.0]: https://github.com/lmflow-ai/lmflow/releases/tag/v0.9.0
-[0.8.0]: https://github.com/lmflow-ai/lmflow/releases/tag/v0.8.0
-[0.7.0]: https://github.com/lmflow-ai/lmflow/releases/tag/v0.7.0
+[Unreleased]: https://github.com/lamflow/lamflow/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/lamflow/lamflow/releases/tag/v0.10.0
+[0.9.0]: https://github.com/lamflow/lamflow/releases/tag/v0.9.0
+[0.8.0]: https://github.com/lamflow/lamflow/releases/tag/v0.8.0
+[0.7.0]: https://github.com/lamflow/lamflow/releases/tag/v0.7.0
 [0.5.1]: https://github.com/laomou/lmflow/releases/tag/v0.5.1
 [0.5.0]: https://github.com/laomou/lmflow/releases/tag/v0.5.0
 [0.4.2]: https://github.com/laomou/lmflow/releases/tag/v0.4.2

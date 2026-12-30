@@ -1,4 +1,4 @@
-# Evidence-backed cross-repository compatibility matrix for LMFlow releases (Issue #650).
+# Evidence-backed cross-repository compatibility matrix for LamFlow releases (Issue #650).
 #
 # Pre-publish release gate:
 #   - Called by release.yml with candidate_sdk_source=artifact AFTER stage-release generates
@@ -8,20 +8,20 @@
 #
 # Staged rollout:
 #   - Milestone 1 (Required):
-#       * External CMake find_package(lmflow) + lmflow_add_plugin() consumers consuming
+#       * External CMake find_package(lamflow) + lamflow_add_plugin() consumers consuming
 #         the ACTUAL candidate SDK archives (linux-x86_64, linux-aarch64) verified against
 #         SHA256SUMS.txt.
-#       * Flagship official plugin lmflow-ai/lmflow-onnx built from source, loaded through
-#         the production lmflow CLI, and tested via CTest against BOTH:
+#       * Flagship official plugin lamflow/lamflow-onnx built from source, loaded through
+#         the production lamflow CLI, and tested via CTest against BOTH:
 #           1) the candidate RC SDK archive, AND
-#           2) its declared minimum released SDK (plugin.yaml abi.min_lmflow_version, e.g. v0.5.1)
+#           2) its declared minimum released SDK (plugin.yaml abi.min_lamflow_version, e.g. v0.5.1)
 #              with a hard prohibition against silently falling back to main.
 #   - Milestone 2 Graduated to Required (promoted after 2 consecutive clean releases: v0.11.0-rc.1 & v0.11.0-rc.2):
-#       * Official plugins (lmflow-whisper, lmflow-ncnn, lmflow-llama, lmflow-tts) loaded
-#         through the production RC lmflow CLI + representative synthetic smoke graphs.
+#       * Official plugins (lamflow-whisper, lamflow-ncnn, lamflow-llama, lamflow-tts) loaded
+#         through the production RC lamflow CLI + representative synthetic smoke graphs.
 #   - Milestone 2 Remaining Informational (post-stable sync tracks):
-#       * lmflow-apple (Package.swift / CLmFlow XCFramework checksum verification).
-#       * homebrew-tap (Formula/lmflow.rb generation, syntax, and checksum alignment).
+#       * lamflow-apple (Package.swift / CLamFlow XCFramework checksum verification).
+#       * homebrew-tap (Formula/lamflow.rb generation, syntax, and checksum alignment).
 name: compat-matrix
 
 on:
@@ -37,7 +37,7 @@ on:
         type: string
         default: ""
       onnx_ref:
-        description: "Pinned lmflow-ai/lmflow-onnx tag to test"
+        description: "Pinned lamflow/lamflow-onnx tag to test"
         required: false
         type: string
         default: "v0.9.0"
@@ -59,7 +59,7 @@ on:
         type: string
         default: "v0.10.0"
       onnx_ref:
-        description: "Pinned lmflow-ai/lmflow-onnx tag to test"
+        description: "Pinned lamflow/lamflow-onnx tag to test"
         required: false
         type: string
         default: "v0.9.0"
@@ -142,7 +142,7 @@ jobs:
         with:
           name: release-checksums
           path: staged-checksums
-      - name: Run external find_package(lmflow) + lmflow_add_plugin consumer against RC archive
+      - name: Run external find_package(lamflow) + lamflow_add_plugin consumer against RC archive
         id: verify
         continue-on-error: true
         env:
@@ -163,7 +163,7 @@ jobs:
           )
           if [ "$SDK_SOURCE" = "artifact" ]; then
             ARGS+=(
-              --sdk-archive "staged-sdk/lmflow-${TAG}-${TARGET}.tar.gz"
+              --sdk-archive "staged-sdk/lamflow-${TAG}-${TARGET}.tar.gz"
               --checksums "staged-checksums/SHA256SUMS.txt"
             )
           fi
@@ -176,10 +176,10 @@ jobs:
           overwrite: true
 
   # ---------------------------------------------------------------------------
-  # Milestone 1 (Required): Flagship lmflow-onnx against RC SDK and declared min SDK
+  # Milestone 1 (Required): Flagship lamflow-onnx against RC SDK and declared min SDK
   # ---------------------------------------------------------------------------
-  plugin-lmflow-onnx:
-    name: required · lmflow-onnx (${{ matrix.label }})
+  plugin-lamflow-onnx:
+    name: required · lamflow-onnx (${{ matrix.label }})
     needs: [resolve-rc]
     runs-on: ubuntu-24.04
     strategy:
@@ -205,7 +205,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install Python test dependencies for lmflow-onnx asset generator
+      - name: Install Python test dependencies for lamflow-onnx asset generator
         run: python3 -m pip install --upgrade numpy pillow
       - name: Cache ONNX Runtime C/C++ SDK (v${{ env.ORT_VERSION }})
         id: cache-ort
@@ -222,7 +222,7 @@ jobs:
             -o /tmp/ort/ort.tgz
           tar -xzf /tmp/ort/ort.tgz -C /tmp/ort
           rm -f /tmp/ort/ort.tgz
-      - name: Build, load via production CLI, and run CTest for lmflow-onnx (${{ matrix.label }})
+      - name: Build, load via production CLI, and run CTest for lamflow-onnx (${{ matrix.label }})
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -232,20 +232,20 @@ jobs:
           set -euo pipefail
           ARGS=(
             scripts/compat_matrix.py verify-plugin-source
-            --plugin-repo lmflow-ai/lmflow-onnx
+            --plugin-repo lamflow/lamflow-onnx
             --plugin-ref "${{ needs.resolve-rc.outputs.onnx_ref }}"
             --sdk-mode "${{ matrix.sdk_mode }}"
             --target linux-x86_64
             --ort-root "/tmp/ort/onnxruntime-linux-x64-${{ env.ORT_VERSION }}"
             --gate-tier required
             --milestone 1
-            --out "compat-entries/plugin-lmflow-onnx-${{ matrix.label }}.json"
+            --out "compat-entries/plugin-lamflow-onnx-${{ matrix.label }}.json"
           )
           if [ "${{ matrix.use_rc_tag }}" = "true" ]; then
             ARGS+=(--sdk-tag "$TAG")
             if [ "$SDK_SOURCE" = "artifact" ]; then
               ARGS+=(
-                --sdk-archive "staged-sdk/lmflow-${TAG}-linux-x86_64.tar.gz"
+                --sdk-archive "staged-sdk/lamflow-${TAG}-linux-x86_64.tar.gz"
                 --checksums "staged-checksums/SHA256SUMS.txt"
               )
             fi
@@ -270,10 +270,10 @@ jobs:
       fail-fast: false
       matrix:
         plugin:
-          - lmflow-whisper
-          - lmflow-ncnn
-          - lmflow-llama
-          - lmflow-tts
+          - lamflow-whisper
+          - lamflow-ncnn
+          - lamflow-llama
+          - lamflow-tts
     steps:
       - uses: actions/checkout@v7
       - name: Download staged candidate SDK artifact
@@ -288,7 +288,7 @@ jobs:
         with:
           name: release-checksums
           path: staged-checksums
-      - name: Load published ${{ matrix.plugin }} archive through production RC lmflow CLI
+      - name: Load published ${{ matrix.plugin }} archive through production RC lamflow CLI
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -308,7 +308,7 @@ jobs:
           )
           if [ "$SDK_SOURCE" = "artifact" ]; then
             ARGS+=(
-              --sdk-archive "staged-sdk/lmflow-${TAG}-linux-x86_64.tar.gz"
+              --sdk-archive "staged-sdk/lamflow-${TAG}-linux-x86_64.tar.gz"
               --checksums "staged-checksums/SHA256SUMS.txt"
             )
           fi
@@ -321,10 +321,10 @@ jobs:
           overwrite: true
 
   # ---------------------------------------------------------------------------
-  # Milestone 2 (Informational): lmflow-apple and homebrew-tap metadata checks
+  # Milestone 2 (Informational): lamflow-apple and homebrew-tap metadata checks
   # ---------------------------------------------------------------------------
   ecosystem-metadata-informational:
-    name: informational · lmflow-apple & homebrew-tap metadata
+    name: informational · lamflow-apple & homebrew-tap metadata
     needs: [resolve-rc]
     runs-on: ubuntu-24.04
     steps:
@@ -335,7 +335,7 @@ jobs:
         with:
           name: release-checksums
           path: staged-checksums
-      - name: Verify lmflow-apple Package.swift / XCFramework checksums
+      - name: Verify lamflow-apple Package.swift / XCFramework checksums
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -395,7 +395,7 @@ jobs:
     needs:
       - resolve-rc
       - sdk-consumer
-      - plugin-lmflow-onnx
+      - plugin-lamflow-onnx
       - official-plugins-required
       - ecosystem-metadata-informational
     if: always() && needs.resolve-rc.result == 'success'
@@ -425,12 +425,12 @@ jobs:
             --entries-dir collected-entries \
             --require-entry sdk-consumer:linux-x86_64:rc \
             --require-entry sdk-consumer:linux-aarch64:rc \
-            --require-entry plugin:lmflow-onnx:rc:linux-x86_64 \
-            --require-entry plugin:lmflow-onnx:min-sdk:linux-x86_64 \
-            --require-entry plugin:lmflow-whisper:rc:linux-x86_64 \
-            --require-entry plugin:lmflow-ncnn:rc:linux-x86_64 \
-            --require-entry plugin:lmflow-llama:rc:linux-x86_64 \
-            --require-entry plugin:lmflow-tts:rc:linux-x86_64 \
+            --require-entry plugin:lamflow-onnx:rc:linux-x86_64 \
+            --require-entry plugin:lamflow-onnx:min-sdk:linux-x86_64 \
+            --require-entry plugin:lamflow-whisper:rc:linux-x86_64 \
+            --require-entry plugin:lamflow-ncnn:rc:linux-x86_64 \
+            --require-entry plugin:lamflow-llama:rc:linux-x86_64 \
+            --require-entry plugin:lamflow-tts:rc:linux-x86_64 \
             --out-json "compat-report/compat-matrix-${TAG}.json" \
             --out-md "compat-report/compat-matrix-${TAG}.md" \
             --strict-gate
@@ -457,8 +457,8 @@ jobs:
         if: |
           steps.assemble.outcome != 'success' ||
           needs.sdk-consumer.result != 'success' ||
-          needs.plugin-lmflow-onnx.result != 'success' ||
+          needs.plugin-lamflow-onnx.result != 'success' ||
           needs.official-plugins-required.result != 'success'
         run: |
-          echo "::error::One or more Required compatibility gates failed or did not complete cleanly (assemble=${{ steps.assemble.outcome }}, sdk-consumer=${{ needs.sdk-consumer.result }}, plugin-lmflow-onnx=${{ needs.plugin-lmflow-onnx.result }}, official-plugins-required=${{ needs.official-plugins-required.result }}). Release publishing is blocked; inspect compat-matrix-${{ needs.resolve-rc.outputs.tag }}.md for details."
+          echo "::error::One or more Required compatibility gates failed or did not complete cleanly (assemble=${{ steps.assemble.outcome }}, sdk-consumer=${{ needs.sdk-consumer.result }}, plugin-lamflow-onnx=${{ needs.plugin-lamflow-onnx.result }}, official-plugins-required=${{ needs.official-plugins-required.result }}). Release publishing is blocked; inspect compat-matrix-${{ needs.resolve-rc.outputs.tag }}.md for details."
           exit 1

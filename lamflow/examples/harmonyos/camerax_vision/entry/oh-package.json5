@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "LamFlow HarmonyOS CameraKit real-time vision entry module",
+  "main": "",
+  "author": "lamflow",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "liblamflow_camerax_vision.so": "file:./src/main/cpp/types/liblamflow_camerax_vision"
+  }
+}

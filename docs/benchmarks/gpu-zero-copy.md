@@ -1,14 +1,14 @@
-# Cross-Plugin GPU Zero-Copy Benchmarks (`LMFlowGpuBuffer`)
+# Cross-Plugin GPU Zero-Copy Benchmarks (`LamFlowGpuBuffer`)
 
-This document records end-to-end streaming benchmarks comparing LMFlow's
-`LMFlowGpuBuffer` zero-copy handoff against traditional CPU `LMFlowBuffer`
+This document records end-to-end streaming benchmarks comparing LamFlow's
+`LamFlowGpuBuffer` zero-copy handoff against traditional CPU `LamFlowBuffer`
 download/upload bounce paths across real mobile GPUs and Linux Vulkan drivers.
 
 All measurements were produced by the reproducible in-tree harness
-[`lmflow/adapters/vulkan/benchmarks/gpu_buffer_bench.cc`](../../lmflow/adapters/vulkan/benchmarks/gpu_buffer_bench.cc)
-(`lmflow_vulkan_gpu_buffer_bench`) and
-[`lmflow/adapters/vulkan/benchmarks/chain_bench.cc`](../../lmflow/adapters/vulkan/benchmarks/chain_bench.cc)
-(`lmflow_vulkan_chain_bench`).
+[`lamflow/adapters/vulkan/benchmarks/gpu_buffer_bench.cc`](../../lamflow/adapters/vulkan/benchmarks/gpu_buffer_bench.cc)
+(`lamflow_vulkan_gpu_buffer_bench`) and
+[`lamflow/adapters/vulkan/benchmarks/chain_bench.cc`](../../lamflow/adapters/vulkan/benchmarks/chain_bench.cc)
+(`lamflow_vulkan_chain_bench`).
 
 ## 1. Benchmark Methodology
 
@@ -27,17 +27,17 @@ consumer (`VkAffine`), and synchronizes via a Vulkan 1.2 timeline semaphore:
 - **`cpu_bounce`:**
   `VkUpload -> VkToTensor -> VkDownload -> VkUpload -> VkAffine -> VkSyncSummary`
   — Models a non-zero-copy boundary where preprocessing downloads the normalized
-  `F32` tensor to host RAM (`LMFlowBuffer`) and the inference plugin uploads it
+  `F32` tensor to host RAM (`LamFlowBuffer`) and the inference plugin uploads it
   back to GPU memory.
 
 Every workload verifies numerical equivalence between both graphs before
 measurement, runs a short GPU clock warmup on hardware devices to avoid mobile
 DVFS cold-start skew, and executes under two memory regimes:
 
-1. **Native UMA (`LMFLOW_VK_FORCE_STAGING=0`):** Uses host-visible
+1. **Native UMA (`LAMFLOW_VK_FORCE_STAGING=0`):** Uses host-visible
    `DEVICE_LOCAL | HOST_VISIBLE` buffers where available (typical Android SoC
    unified memory).
-2. **Discrete / Staging Model (`LMFLOW_VK_FORCE_STAGING=1`):** Forces
+2. **Discrete / Staging Model (`LAMFLOW_VK_FORCE_STAGING=1`):** Forces
    `DEVICE_LOCAL`-only GPU buffers with explicit staging copies on host
    download/upload, modeling discrete VRAM / PCIe or non-host-visible
    `AHardwareBuffer` / `DMA-BUF` device buffers.
@@ -105,7 +105,7 @@ DVFS cold-start skew, and executes under two memory regimes:
 | Staging (`FORCE_STAGING=1`) | `1080p_to_640_yolo` | 4.69 MiB | **3.11 ms** | 5.43 ms | **-42.7%** | 321.8 vs 184.3 | 3.16 GB/s |
 | Staging (`FORCE_STAGING=1`) | `1080p_to_1024_seg` | 12.00 MiB | **6.93 ms** | 13.40 ms | **-48.3%** | **144.3 vs 74.6** (1.93x) | 3.63 GB/s |
 
-### Multi-Stage GPU Residency (`lmflow_vulkan_chain_bench`)
+### Multi-Stage GPU Residency (`lamflow_vulkan_chain_bench`)
 
 `VkResize -> VkAffine x4` resident on GPU vs per-stage CPU download/upload
 round-trip vs CPU-only affine (`1080p -> 540p`, `720p -> 360p`):
@@ -123,7 +123,7 @@ round-trip vs CPU-only affine (`1080p -> 540p`, `720p -> 360p`):
 
 Running the benchmark suite across Qualcomm Adreno and ARM Mali silicon
 uncovered three real driver behaviors that are now handled cleanly in
-[`lmflow/adapters/vulkan/include/lmflow/vulkan.hpp`](../../lmflow/adapters/vulkan/include/lmflow/vulkan.hpp):
+[`lamflow/adapters/vulkan/include/lamflow/vulkan.hpp`](../../lamflow/adapters/vulkan/include/lamflow/vulkan.hpp):
 
 1. **Same-`VkDevice` Zero-Copy Borrowing (`Image::Borrow`):**
    Previously, `ImportGpuBuffer` allocated a fresh `vk::Image` and executed a
@@ -150,14 +150,14 @@ uncovered three real driver behaviors that are now handled cleanly in
 
 ## 4. Official Plugin Ecosystem Zero-Copy Coverage
 
-| Plugin | Kernel(s) | `LMFlowGpuBuffer` Support | Status |
+| Plugin | Kernel(s) | `LamFlowGpuBuffer` Support | Status |
 |---|---|---|---|
-| `lmflow` Vulkan adapter | `VkToTensor`, `VkExportGpuBuffer`, `VkImportGpuBuffer` | Same-`VkDevice` `Image::Borrow`, cross-`VkDevice` `OPAQUE_FD`/`DMA_BUF`, `host_map` fallback | In-tree (`v0.9.0+`) |
-| `lmflow` OpenCL adapter | `OclExportGpuBuffer`, `OclImportGpuBuffer` | Same-`cl_context` `cl_mem` handoff + `cl_event` sync + `host_map` | In-tree (`v0.9.0+`) |
-| `lmflow` FFmpeg plugin | `VideoDecodeHw` | VAAPI/DRM-PRIME `DMA_BUF`, VideoToolbox, D3D11VA hardware frames -> `LMFlowGpuBuffer` | In-tree (`v0.9.0+`) |
-| `lmflow-ai/lmflow-onnx` | `OnnxDetect` / `OnnxInfer` | `LMFlowGpuBuffer` zero-copy / `HostMapGuard` ingestion | Merged (`lmflow-onnx#3`) |
-| `lmflow-ai/lmflow-ncnn` | `NcnnInfer` | `LMFlowGpuBuffer` Vulkan / `DMA_BUF` / `HostMapGuard` ingestion | Merged (`lmflow-ncnn#3`) |
-| `lmflow-ai/lmflow-llama` | `LlamaGenerate` (VLM / `mtmd`) | `LMFlowGpuBuffer` RGB8/BGR8/RGBA8/BGRA8/R8/RGB_F32/NV12/NV21/I420 ingestion | Merged (`lmflow-llama#1`) |
+| `lamflow` Vulkan adapter | `VkToTensor`, `VkExportGpuBuffer`, `VkImportGpuBuffer` | Same-`VkDevice` `Image::Borrow`, cross-`VkDevice` `OPAQUE_FD`/`DMA_BUF`, `host_map` fallback | In-tree (`v0.9.0+`) |
+| `lamflow` OpenCL adapter | `OclExportGpuBuffer`, `OclImportGpuBuffer` | Same-`cl_context` `cl_mem` handoff + `cl_event` sync + `host_map` | In-tree (`v0.9.0+`) |
+| `lamflow` FFmpeg plugin | `VideoDecodeHw` | VAAPI/DRM-PRIME `DMA_BUF`, VideoToolbox, D3D11VA hardware frames -> `LamFlowGpuBuffer` | In-tree (`v0.9.0+`) |
+| `lamflow/lamflow-onnx` | `OnnxDetect` / `OnnxInfer` | `LamFlowGpuBuffer` zero-copy / `HostMapGuard` ingestion | Merged (`lamflow-onnx#3`) |
+| `lamflow/lamflow-ncnn` | `NcnnInfer` | `LamFlowGpuBuffer` Vulkan / `DMA_BUF` / `HostMapGuard` ingestion | Merged (`lamflow-ncnn#3`) |
+| `lamflow/lamflow-llama` | `LlamaGenerate` (VLM / `mtmd`) | `LamFlowGpuBuffer` RGB8/BGR8/RGBA8/BGRA8/R8/RGB_F32/NV12/NV21/I420 ingestion | Merged (`lamflow-llama#1`) |
 
 ## 5. Reproducing the Benchmarks
 
@@ -165,19 +165,19 @@ uncovered three real driver behaviors that are now handled cleanly in
 
 ```bash
 cmake -S . -B build-vulkan -DCMAKE_BUILD_TYPE=Release \
-  -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_TESTS=ON \
-  -DLMFLOW_BUILD_BENCHMARKS=ON -DLMFLOW_BUILD_VULKAN_ADAPTER=ON
+  -DLAMFLOW_BUILD_SHARED_LIBS=OFF -DLAMFLOW_BUILD_TESTS=ON \
+  -DLAMFLOW_BUILD_BENCHMARKS=ON -DLAMFLOW_BUILD_VULKAN_ADAPTER=ON
 cmake --build build-vulkan --parallel
-ctest --test-dir build-vulkan -R "^lmflow_vulkan_" --output-on-failure
+ctest --test-dir build-vulkan -R "^lamflow_vulkan_" --output-on-failure
 
 # Native memory path (UMA or discrete VRAM depending on active ICD)
-./build-vulkan/lmflow/adapters/vulkan/lmflow_vulkan_gpu_buffer_bench --warmup 10 --iters 50
+./build-vulkan/lamflow/adapters/vulkan/lamflow_vulkan_gpu_buffer_bench --warmup 10 --iters 50
 
 # Force device-local staging model on UMA hardware
-LMFLOW_VK_FORCE_STAGING=1 ./build-vulkan/lmflow/adapters/vulkan/lmflow_vulkan_gpu_buffer_bench --warmup 8 --iters 30
+LAMFLOW_VK_FORCE_STAGING=1 ./build-vulkan/lamflow/adapters/vulkan/lamflow_vulkan_gpu_buffer_bench --warmup 8 --iters 30
 
 # Machine-readable JSON output
-./build-vulkan/lmflow/adapters/vulkan/lmflow_vulkan_gpu_buffer_bench --json --warmup 5 --iters 20
+./build-vulkan/lamflow/adapters/vulkan/lamflow_vulkan_gpu_buffer_bench --json --warmup 5 --iters 20
 ```
 
 ### Android (`arm64-v8a`, NDK API 31+)
@@ -186,15 +186,15 @@ LMFLOW_VK_FORCE_STAGING=1 ./build-vulkan/lmflow/adapters/vulkan/lmflow_vulkan_gp
 cmake -S . -B build-vk-android -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=31 \
-  -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_CLI=OFF -DLMFLOW_BUILD_PYTHON=OFF \
-  -DLMFLOW_BUILD_TESTS=ON -DLMFLOW_BUILD_BENCHMARKS=ON -DLMFLOW_BUILD_VULKAN_ADAPTER=ON
+  -DLAMFLOW_BUILD_SHARED_LIBS=OFF -DLAMFLOW_BUILD_CLI=OFF -DLAMFLOW_BUILD_PYTHON=OFF \
+  -DLAMFLOW_BUILD_TESTS=ON -DLAMFLOW_BUILD_BENCHMARKS=ON -DLAMFLOW_BUILD_VULKAN_ADAPTER=ON
 cmake --build build-vk-android --parallel \
-  --target lmflow_vulkan_gpu_buffer_test lmflow_vulkan_gpu_buffer_bench lmflow_vulkan_chain_bench
+  --target lamflow_vulkan_gpu_buffer_test lamflow_vulkan_gpu_buffer_bench lamflow_vulkan_chain_bench
 
-adb push build-vk-android/lmflow/adapters/vulkan/lmflow_vulkan_gpu_buffer_test \
-         build-vk-android/lmflow/adapters/vulkan/lmflow_vulkan_gpu_buffer_bench /data/local/tmp/
-adb shell "chmod +x /data/local/tmp/lmflow_vulkan_gpu_buffer_test /data/local/tmp/lmflow_vulkan_gpu_buffer_bench"
-adb shell "/data/local/tmp/lmflow_vulkan_gpu_buffer_test"
-adb shell "/data/local/tmp/lmflow_vulkan_gpu_buffer_bench --warmup 12 --iters 50"
-adb shell "LMFLOW_VK_FORCE_STAGING=1 /data/local/tmp/lmflow_vulkan_gpu_buffer_bench --warmup 8 --iters 30"
+adb push build-vk-android/lamflow/adapters/vulkan/lamflow_vulkan_gpu_buffer_test \
+         build-vk-android/lamflow/adapters/vulkan/lamflow_vulkan_gpu_buffer_bench /data/local/tmp/
+adb shell "chmod +x /data/local/tmp/lamflow_vulkan_gpu_buffer_test /data/local/tmp/lamflow_vulkan_gpu_buffer_bench"
+adb shell "/data/local/tmp/lamflow_vulkan_gpu_buffer_test"
+adb shell "/data/local/tmp/lamflow_vulkan_gpu_buffer_bench --warmup 12 --iters 50"
+adb shell "LAMFLOW_VK_FORCE_STAGING=1 /data/local/tmp/lamflow_vulkan_gpu_buffer_bench --warmup 8 --iters 30"
 ```

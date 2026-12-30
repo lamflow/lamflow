@@ -1,13 +1,13 @@
-# LMFlow Studio Companion Protocol (`v1.2.0`)
+# LamFlow Studio Companion Protocol (`v1.2.0`)
 
-`lmflow studio` exposes a versioned, loopback-first HTTP + Server-Sent Events (SSE) companion protocol so browser workbenches (such as [LMFlow Studio](https://github.com/lmflow-ai/studio)) and external tools can inspect installed kernels/plugins, validate graphs with `lmflow check-config`, execute native pipelines, and retrieve Chrome Trace, Graphviz DOT, Prometheus metrics, and reproducible YAML artifacts.
+`lamflow studio` exposes a versioned, loopback-first HTTP + Server-Sent Events (SSE) companion protocol so browser workbenches (such as [LamFlow Studio](https://github.com/lamflow/studio)) and external tools can inspect installed kernels/plugins, validate graphs with `lamflow check-config`, execute native pipelines, and retrieve Chrome Trace, Graphviz DOT, Prometheus metrics, and reproducible YAML artifacts.
 
 ## 1. Architecture & Separation of Concerns
 
-In accordance with LMFlow organization governance:
+In accordance with LamFlow organization governance:
 
-- **`lmflow-ai/lmflow` (Runtime)** owns deterministic graph validation, execution, ABI/plugin loading, and the stable `lmflow studio` HTTP/SSE protocol contract. `lmflow/core` remains free of UI/frontend dependencies.
-- **`lmflow-ai/studio` (Workbench)** is a browser client that negotiates protocol compatibility and feature capabilities dynamically against any compatible `lmflow studio` server, while keeping browser-only WASM/WebGPU execution independent when no companion engine is attached.
+- **`lamflow/lamflow` (Runtime)** owns deterministic graph validation, execution, ABI/plugin loading, and the stable `lamflow studio` HTTP/SSE protocol contract. `lamflow/core` remains free of UI/frontend dependencies.
+- **`lamflow/studio` (Workbench)** is a browser client that negotiates protocol compatibility and feature capabilities dynamically against any compatible `lamflow studio` server, while keeping browser-only WASM/WebGPU execution independent when no companion engine is attached.
 
 Formal payload definitions live in [`docs/studio-protocol.schema.json`](./studio-protocol.schema.json).
 
@@ -15,7 +15,7 @@ Formal payload definitions live in [`docs/studio-protocol.schema.json`](./studio
 
 ## 2. Protocol Negotiation & Versioning
 
-Every JSON response carries `X-LMFlow-Protocol-Version: 1.2.0`. Clients may send `X-LMFlow-Client-Protocol: <semver>` on requests.
+Every JSON response carries `X-LamFlow-Protocol-Version: 1.2.0`. Clients may send `X-LamFlow-Client-Protocol: <semver>` on requests.
 
 ### Handshake Flow
 
@@ -34,7 +34,7 @@ Every JSON response carries `X-LMFlow-Protocol-Version: 1.2.0`. Clients may send
 
 | Flag | Meaning |
 | --- | --- |
-| `check_config` | `POST /v1/check-config` validates YAML + task parameters via `lmflow check-config --json`. |
+| `check_config` | `POST /v1/check-config` validates YAML + task parameters via `lamflow check-config --json`. |
 | `check_config_dot` | `POST /v1/check-config` accepts `"include_dot": true` and returns Graphviz `dot` plus `sandbox` check metadata. |
 | `kernel_contracts` | `/v1/capabilities` and `GET /v1/kernels` include statically probed port contracts (`inputs`, `outputs`, `required_side_packets`). |
 | `plugins` | `/v1/capabilities` and `GET /v1/plugins` expose installed plugin metadata and host ABI/feature compatibility status. |
@@ -53,8 +53,8 @@ Every JSON response carries `X-LMFlow-Protocol-Version: 1.2.0`. Clients may send
 ## 3. Security & Sandbox Boundary
 
 - **Loopback by default**: binds `127.0.0.1:8787` unless `--host` is explicitly overridden.
-- **Per-session token authentication**: all routes except `GET /v1/health` and `OPTIONS` require constant-time verified token via `Authorization: Bearer <token>`, `X-LMFlow-Token: <token>`, or `?token=<token>` (for browser `EventSource` / `<video src>`), unless started with `--no-auth`.
-- **Origin allowlist & Chrome Private Network Access (PNA)**: only `https://lmflow-ai.github.io`, loopback origins (`localhost`, `127.0.0.1`, `[::1]`), and explicit `--allow-origin` entries are permitted; disallowed origins receive `403 Forbidden`. Preflight responses advertise `Access-Control-Allow-Private-Network: true`.
+- **Per-session token authentication**: all routes except `GET /v1/health` and `OPTIONS` require constant-time verified token via `Authorization: Bearer <token>`, `X-LamFlow-Token: <token>`, or `?token=<token>` (for browser `EventSource` / `<video src>`), unless started with `--no-auth`.
+- **Origin allowlist & Chrome Private Network Access (PNA)**: only `https://lamflow.github.io`, loopback origins (`localhost`, `127.0.0.1`, `[::1]`), and explicit `--allow-origin` entries are permitted; disallowed origins receive `403 Forbidden`. Preflight responses advertise `Access-Control-Allow-Private-Network: true`.
 - **Sandboxed YAML paths**: unless started with `--allow-host-paths`, `POST /v1/jobs` rejects absolute paths, parent-directory traversal (`..`), and Windows drive prefixes inside `path`, `include`, `file`, `input_path`, and `output_path` fields, and strips client `params` matching any placeholder used in those path-bearing fields; job inputs must arrive via `POST /v1/uploads` bound through `upload_id` or `uploads`.
 - **No host path leakage in plugin inventory**: `plugins` entries in `/v1/capabilities` and `/v1/plugins` omit host filesystem install directories.
 
@@ -69,7 +69,7 @@ Returns liveness and protocol/ABI negotiation metadata:
 ```json
 {
   "ok": true,
-  "service": "lmflow-studio",
+  "service": "lamflow-studio",
   "protocol_version": 1,
   "min_protocol_version": 1,
   "max_protocol_version": 1,
@@ -92,7 +92,7 @@ Returns registered kernels. Static port contracts (`contract`) are included by d
 
 ### `GET /v1/plugins` (Authenticated)
 
-Reads the local plugin store (`$LMFLOW_PLUGIN_HOME/installed.json`) live and returns each installed plugin's version, ABI, declared `min_lmflow_version`, `required_features`, `kernels`, `present`, `compatible`, and `compatibility_error`.
+Reads the local plugin store (`$LAMFLOW_PLUGIN_HOME/installed.json`) live and returns each installed plugin's version, ABI, declared `min_lamflow_version`, `required_features`, `kernels`, `present`, `compatible`, and `compatibility_error`.
 
 ### `POST /v1/check-config` (Authenticated)
 
@@ -106,7 +106,7 @@ Request body:
 }
 ```
 
-Runs `lmflow check-config --json` (and optionally `--dot` when `include_dot: true` and validation succeeds). Returns `200 OK` on valid graphs or `422 Unprocessable Entity` on invalid graphs, always enriched with `sandbox: { allow_host_paths, ok, error }`.
+Runs `lamflow check-config --json` (and optionally `--dot` when `include_dot: true` and validation succeeds). Returns `200 OK` on valid graphs or `422 Unprocessable Entity` on invalid graphs, always enriched with `sandbox: { allow_host_paths, ok, error }`.
 
 ### `POST /v1/uploads` & `DELETE /v1/uploads/:id` (Authenticated)
 
@@ -127,7 +127,7 @@ Runs `lmflow check-config --json` (and optionally `--dot` when `include_dot: tru
 
 Streams Server-Sent Events with monotonic numeric `id`:
 - `status`: lifecycle & progress updates
-- `log`: stderr log lines emitted by `lmflow run`
+- `log`: stderr log lines emitted by `lamflow run`
 - `done` / `error` / `cancelled`: terminal job snapshot, after which the server closes the stream
 
 Clients reconnecting after a dropped connection pass either the standard HTTP `Last-Event-ID: <N>` header or `?after_event_id=<N>` query parameter to receive only events with `id > N`.

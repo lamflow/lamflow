@@ -11,16 +11,16 @@ endif()
 # 非 MSVC 生成器会忽略这个变量。
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
 
-project(lmflow VERSION 0.11.0 LANGUAGES CXX)
+project(lamflow VERSION 0.11.0 LANGUAGES CXX)
 
-# 引擎是纯 Rust crate(lmflow/core),Cargo 产 core staticlib；CMake 单独编译
-# lmflow/cpp/kernels，并按开关组合原生 SDK 与 Python 扩展。
+# 引擎是纯 Rust crate(lamflow/core),Cargo 产 core staticlib；CMake 单独编译
+# lamflow/cpp/kernels，并按开关组合原生 SDK 与 Python 扩展。
 # **各组件的构建规则在各自文件夹的 CMakeLists**,根文件只做:公共基座 + 编排 + SDK 安装。
 #
 # 用法:
 #   cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build && ctest --test-dir build
-#   cmake --install build --prefix /opt/lmflow            # 出 C/C++ SDK
-#   -DLMFLOW_BUILD_PYTHON=ON   额外编 pybind11 扩展(scikit-build 出 wheel 时会开)
+#   cmake --install build --prefix /opt/lamflow            # 出 C/C++ SDK
+#   -DLAMFLOW_BUILD_PYTHON=ON   额外编 pybind11 扩展(scikit-build 出 wheel 时会开)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,51 +30,51 @@ if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_GENERATOR MATCHES "V
   # multi-file targets parallelize across cores; Ninja/Make already schedule per TU.
   add_compile_options(/MP)
 endif()
-set(LMFLOW_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")   # 仓库根:cmake/ · third_party/ · pyproject
-set(LMFLOW_SRC  "${LMFLOW_ROOT}/lmflow")          # 源码根:core/ · cli/ · cpp/ · include/ · python/
+set(LAMFLOW_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")   # 仓库根:cmake/ · third_party/ · pyproject
+set(LAMFLOW_SRC  "${LAMFLOW_ROOT}/lamflow")          # 源码根:core/ · cli/ · cpp/ · include/ · python/
 
-option(LMFLOW_BUILD_TESTS  "Build C++ tests"                          ON)
-option(LMFLOW_BUILD_BENCHMARKS "Build native performance benchmarks" OFF)
-option(LMFLOW_BUILD_PYTHON "Build the pybind11 Python extension"      OFF)
-option(LMFLOW_WITH_CV_TEST "Compile the CV test kernel into _lmflow"  OFF)
-option(LMFLOW_BUILD_CLI     "Build the lmflow command-line interface" OFF)
+option(LAMFLOW_BUILD_TESTS  "Build C++ tests"                          ON)
+option(LAMFLOW_BUILD_BENCHMARKS "Build native performance benchmarks" OFF)
+option(LAMFLOW_BUILD_PYTHON "Build the pybind11 Python extension"      OFF)
+option(LAMFLOW_WITH_CV_TEST "Compile the CV test kernel into _lamflow"  OFF)
+option(LAMFLOW_BUILD_CLI     "Build the lamflow command-line interface" OFF)
 # Bundled base/image kernels are always plugins. FFmpeg media kernels are optional
 # plugins too; there is no separate static-kernel build mode.
-option(LMFLOW_BUILD_FFMPEG_PLUGINS "Build optional FFmpeg audio/video kernel plugins" OFF)
-option(LMFLOW_BUILD_OPENCV_ADAPTER "Build/install the optional OpenCV adapter" OFF)
-option(LMFLOW_BUILD_OPENCL_ADAPTER "Build/install the optional OpenCL adapter" OFF)
-option(LMFLOW_BUILD_VULKAN_ADAPTER "Build/install the optional Vulkan adapter" OFF)
-option(LMFLOW_BUILD_SHARED_LIBS
-  "Build LMFlow shared libraries without changing parent project settings"
+option(LAMFLOW_BUILD_FFMPEG_PLUGINS "Build optional FFmpeg audio/video kernel plugins" OFF)
+option(LAMFLOW_BUILD_OPENCV_ADAPTER "Build/install the optional OpenCV adapter" OFF)
+option(LAMFLOW_BUILD_OPENCL_ADAPTER "Build/install the optional OpenCL adapter" OFF)
+option(LAMFLOW_BUILD_VULKAN_ADAPTER "Build/install the optional Vulkan adapter" OFF)
+option(LAMFLOW_BUILD_SHARED_LIBS
+  "Build LamFlow shared libraries without changing parent project settings"
   ON)
-set(LMFLOW_RUST_TARGET "" CACHE STRING "Optional Rust target triple for cross-compiling the core")
+set(LAMFLOW_RUST_TARGET "" CACHE STRING "Optional Rust target triple for cross-compiling the core")
 
-include("${LMFLOW_ROOT}/cmake/engine.cmake")     # → lmflow::core(cargo 驱动)
+include("${LAMFLOW_ROOT}/cmake/engine.cmake")     # → lamflow::core(cargo 驱动)
 
-if(LMFLOW_BUILD_TESTS AND CMAKE_SOURCE_DIR STREQUAL LMFLOW_ROOT)
+if(LAMFLOW_BUILD_TESTS AND CMAKE_SOURCE_DIR STREQUAL LAMFLOW_ROOT)
   enable_testing()
 endif()
 
-if(LMFLOW_BUILD_OPENCV_ADAPTER OR LMFLOW_WITH_CV_TEST)
-  add_subdirectory(lmflow/adapters/opencv)
+if(LAMFLOW_BUILD_OPENCV_ADAPTER OR LAMFLOW_WITH_CV_TEST)
+  add_subdirectory(lamflow/adapters/opencv)
 endif()
 
-if(LMFLOW_BUILD_OPENCL_ADAPTER)
-  add_subdirectory(lmflow/adapters/opencl)
+if(LAMFLOW_BUILD_OPENCL_ADAPTER)
+  add_subdirectory(lamflow/adapters/opencl)
 endif()
 
-if(LMFLOW_BUILD_VULKAN_ADAPTER)
-  add_subdirectory(lmflow/adapters/vulkan)
+if(LAMFLOW_BUILD_VULKAN_ADAPTER)
+  add_subdirectory(lamflow/adapters/vulkan)
 endif()
 
-if(LMFLOW_BUILD_PYTHON)
-  add_subdirectory(lmflow/python)                 # 只编 + 装 pybind11 扩展(供 wheel)
-elseif(CMAKE_SOURCE_DIR STREQUAL LMFLOW_ROOT)     # 作为顶层工程时:C++ 测试 + 装 C/C++ SDK
-  if(LMFLOW_BUILD_TESTS)
-    add_subdirectory(lmflow/cpp/tests)
+if(LAMFLOW_BUILD_PYTHON)
+  add_subdirectory(lamflow/python)                 # 只编 + 装 pybind11 扩展(供 wheel)
+elseif(CMAKE_SOURCE_DIR STREQUAL LAMFLOW_ROOT)     # 作为顶层工程时:C++ 测试 + 装 C/C++ SDK
+  if(LAMFLOW_BUILD_TESTS)
+    add_subdirectory(lamflow/cpp/tests)
   endif()
-  if(LMFLOW_BUILD_BENCHMARKS)
-    add_subdirectory(lmflow/benchmarks)
+  if(LAMFLOW_BUILD_BENCHMARKS)
+    add_subdirectory(lamflow/benchmarks)
   endif()
-  include("${LMFLOW_ROOT}/cmake/install-sdk.cmake")
+  include("${LAMFLOW_ROOT}/cmake/install-sdk.cmake")
 endif()

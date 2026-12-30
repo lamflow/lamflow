@@ -1,0 +1,3 @@
+add_executable(lamflow_native_throughput native_throughput.cc)
+target_link_libraries(lamflow_native_throughput PRIVATE lamflow::kernels)
+add_dependencies(lamflow_native_throughput flow_engine)

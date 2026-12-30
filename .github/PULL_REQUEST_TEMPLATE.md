@@ -9,7 +9,7 @@
 ## ABI & Guardrail Checklist
 
 - [ ] **Core ABI v6 / Plugin ABI v3 impact:** None or strictly additive (or explicitly approved for a breaking milestone)
-- [ ] **Pure-Rust core stays zero-C++** (`lmflow/core` remains publishable without C++ dependencies)
+- [ ] **Pure-Rust core stays zero-C++** (`lamflow/core` remains publishable without C++ dependencies)
 - [ ] **Deterministic regression test added** (required for bug fixes)
 - [ ] **`CHANGELOG.md` updated** under `[Unreleased]` (if user-visible)
 

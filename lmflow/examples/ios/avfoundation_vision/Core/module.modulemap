@@ -1,4 +1,0 @@
-module LmFlowVisionCore {
-    header "vision_bridge.h"
-    export *
-}

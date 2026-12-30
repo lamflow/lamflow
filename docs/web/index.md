@@ -2,15 +2,15 @@
   <div class="hero-eyebrow">{{version}} &middot; Core ABI v6 &middot; Plugin ABI v3 &middot; Pure-Rust Core</div>
   <h1>Real-time multimodal &amp; AI dataflow graphs, <span class="accent-text">built in Rust.</span></h1>
   <p class="hero-lead">
-    <strong>lmflow</strong> is a single-process, multi-threaded dataflow-graph compute engine behind a frozen
+    <strong>lamflow</strong> is a single-process, multi-threaded dataflow-graph compute engine behind a frozen
     <strong>C ABI</strong>. Prototype pipelines in Python, load out-of-tree C++/ONNX/FFmpeg plugins via
     Plugin ABI v3, and deploy the <strong>exact same YAML</strong> natively via the standalone CLI, C++, or Rust.
   </p>
   <div class="hero-actions">
     <a class="btn btn-primary" href="#quick-start">Quick Start</a>
-    <a class="btn btn-secondary" href="https://github.com/lmflow-ai/lmflow-onnx">ONNX Vision Demo</a>
+    <a class="btn btn-secondary" href="https://lamflow.github.io/studio/">Try Studio (WebAssembly)</a>
+    <a class="btn btn-secondary" href="https://github.com/lamflow/lamflow-onnx">ONNX Vision Demo</a>
     <a class="btn btn-secondary" href="deep-dive/">Engineering Deep Dive</a>
-    <a class="btn btn-secondary" href="https://github.com/lmflow-ai/lmflow-plugin-template">5-Min Plugin Template</a>
   </div>
 </section>
 
@@ -28,7 +28,7 @@
   <div class="metric-card">
     <div class="metric-value">2.6 MB</div>
     <div class="metric-label">Stripped Native CLI</div>
-    <div class="metric-note">liblmflow_core.so 3.7 MB &middot; heavy runtimes stay out-of-tree</div>
+    <div class="metric-note">liblamflow_core.so 3.7 MB &middot; heavy runtimes stay out-of-tree</div>
   </div>
   <div class="metric-card">
     <div class="metric-value">ABI v6 / v3</div>
@@ -42,7 +42,7 @@
 Nodes hold **kernels**; edges carry queues of immutable, reference-counted, **timestamped packets**. Because every host and kernel crosses the same C ABI vtable, a kernel never knows what language its upstream or downstream neighbor is written in.
 
 <div class="diagram-frame">
-  <svg viewBox="0 0 820 265" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="LMFlow architecture diagram: Hosts call Core ABI v6 into the Pure-Rust Engine, which invokes Rust, C++, Python, and out-of-tree plugins via Plugin ABI v3.">
+  <svg viewBox="0 0 820 265" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="LamFlow architecture diagram: Hosts call Core ABI v6 into the Pure-Rust Engine, which invokes Rust, C++, Python, and out-of-tree plugins via Plugin ABI v3.">
     <defs>
       <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
         <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--accent-2)"/>
@@ -55,23 +55,23 @@ Nodes hold **kernels**; edges carry queues of immutable, reference-counted, **ti
     <!-- Hosts Layer -->
     <rect x="20" y="14" width="780" height="54" rx="10" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.3"/>
     <text x="38" y="36" fill="var(--fg-soft)" font-size="11" font-weight="700" font-family="ui-monospace, monospace">HOSTS</text>
-    <text x="38" y="55" fill="var(--fg)" font-size="13.5" font-weight="600" font-family="system-ui, sans-serif">lmflow CLI  &middot;  Python (pylmflow)  &middot;  Rust Crate  &middot;  C / C++ SDK  &middot;  Android / iOS / HarmonyOS</text>
+    <text x="38" y="55" fill="var(--fg)" font-size="13.5" font-weight="600" font-family="system-ui, sans-serif">lamflow CLI  &middot;  Python (lamflow)  &middot;  Rust Crate  &middot;  C / C++ SDK  &middot;  Android / iOS / HarmonyOS</text>
 
     <!-- Arrow 1 -->
     <line x1="410" y1="68" x2="410" y2="96" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#arrow-teal)"/>
     <rect x="424" y="72" width="232" height="20" rx="10" fill="var(--accent-2-soft)"/>
-    <text x="434" y="86" fill="var(--accent-2)" font-size="11.5" font-weight="700" font-family="ui-monospace, monospace">Core ABI v6 (lmflow/flow.h)</text>
+    <text x="434" y="86" fill="var(--accent-2)" font-size="11.5" font-weight="700" font-family="ui-monospace, monospace">Core ABI v6 (lamflow/flow.h)</text>
 
     <!-- Engine Layer -->
     <rect x="20" y="100" width="780" height="72" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
-    <text x="38" y="123" fill="var(--accent)" font-size="11.5" font-weight="700" font-family="ui-monospace, monospace">PURE-RUST ENGINE (lmflow-core)</text>
+    <text x="38" y="123" fill="var(--accent)" font-size="11.5" font-weight="700" font-family="ui-monospace, monospace">PURE-RUST ENGINE (lamflow-core)</text>
     <text x="38" y="143" fill="var(--fg)" font-size="13.5" font-weight="600" font-family="system-ui, sans-serif">Lock-Ordered Scheduler  &middot;  ThreadPool &amp; Delegating Executors  &middot;  Input Policies (Sync / Immediate / Batch)</text>
     <text x="38" y="161" fill="var(--fg-muted)" font-size="12.2" font-family="system-ui, sans-serif">Zero-Copy Arc Packets &amp; Buffer Pool  &middot;  Bounded Backpressure  &middot;  Static Contract Probing  &middot;  --trace &amp; --diag-dot</text>
 
     <!-- Arrow 2 -->
     <line x1="410" y1="172" x2="410" y2="200" stroke="var(--accent)" stroke-width="2" marker-end="url(#arrow-amber)"/>
     <rect x="424" y="176" width="278" height="20" rx="10" fill="var(--accent-soft)"/>
-    <text x="434" y="190" fill="var(--accent)" font-size="11.5" font-weight="700" font-family="ui-monospace, monospace">Plugin ABI v3 (lmflow/plugin.h)</text>
+    <text x="434" y="190" fill="var(--accent)" font-size="11.5" font-weight="700" font-family="ui-monospace, monospace">Plugin ABI v3 (lamflow/plugin.h)</text>
 
     <!-- Kernels Layer -->
     <rect x="20" y="204" width="182" height="48" rx="9" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2"/>
@@ -84,7 +84,7 @@ Nodes hold **kernels**; edges carry queues of immutable, reference-counted, **ti
 
     <rect x="418" y="204" width="182" height="48" rx="9" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2"/>
     <text x="509" y="225" text-anchor="middle" fill="var(--fg)" font-size="13" font-weight="700" font-family="system-ui, sans-serif">Python Kernels</text>
-    <text x="509" y="242" text-anchor="middle" fill="var(--fg-muted)" font-size="11.5" font-family="ui-monospace, monospace">@lmflow.kernel</text>
+    <text x="509" y="242" text-anchor="middle" fill="var(--fg-muted)" font-size="11.5" font-family="ui-monospace, monospace">@lamflow.kernel</text>
 
     <rect x="617" y="204" width="183" height="48" rx="9" fill="var(--accent-2-soft)" stroke="var(--accent-2)" stroke-width="1.3"/>
     <text x="708" y="225" text-anchor="middle" fill="var(--fg)" font-size="13" font-weight="700" font-family="system-ui, sans-serif">Out-of-Tree Plugins</text>
@@ -98,49 +98,54 @@ Nodes hold **kernels**; edges carry queues of immutable, reference-counted, **ti
   <a href="rust/">
     <span class="card-badge">Pure Rust</span>
     <strong>Rust API</strong>
-    <span>The <code>lmflow</code> engine crate: <code>Graph</code>, <code>Packet</code>, <code>Mat</code>, <code>trait Kernel</code>, and <code>KernelRunner</code>. Tracks <code>main</code> (released crate on docs.rs).</span>
+    <span>The <code>lamflow</code> engine crate: <code>Graph</code>, <code>Packet</code>, <code>Mat</code>, <code>trait Kernel</code>, and <code>KernelRunner</code>. Tracks <code>main</code> (released crate on docs.rs).</span>
   </a>
   <a href="cpp/">
     <span class="card-badge">Core ABI v6</span>
     <strong>C / C++ &amp; Plugin Guide</strong>
-    <span><code>flow.h</code>, header-only <code>flow.hpp</code> / <code>mat.hpp</code> / <code>gpu_buffer.hpp</code>, unified <code>lmflow_load_plugin()</code>, OpenCV/Vulkan adapters, and mobile Prefab AAR / XCFramework.</span>
+    <span><code>flow.h</code>, header-only <code>flow.hpp</code> / <code>mat.hpp</code> / <code>gpu_buffer.hpp</code>, unified <code>lamflow_load_plugin()</code>, OpenCV/Vulkan adapters, and mobile Prefab AAR / XCFramework.</span>
   </a>
   <a href="python/">
-    <span class="card-badge">pylmflow</span>
+    <span class="card-badge">lamflow</span>
     <strong>Python API</strong>
-    <span>Graphs, <code>@lmflow.kernel</code>, DLPack v0.8/v1.0 zero-copy interop, live <code>update_node_options()</code>, async event streams, and optional FFmpeg 7.x media kernels.</span>
+    <span>Graphs, <code>@lamflow.kernel</code>, DLPack v0.8/v1.0 zero-copy interop, live <code>update_node_options()</code>, async event streams, and optional FFmpeg 7.x media kernels.</span>
+  </a>
+  <a href="https://lamflow.github.io/studio/">
+    <span class="card-badge">WebAssembly</span>
+    <strong>LamFlow Studio</strong>
+    <span>Run 14 real-time image, video, and voice pipelines directly in your browser via WebAssembly — zero install, 100% local processing.</span>
   </a>
   <a href="deep-dive/">
     <span class="card-badge">Architecture</span>
     <strong>Engineering Deep Dive</strong>
     <span>Pure-Rust scheduler behind Core ABI v6, concurrency hardening under TSan/ASan/Miri, and full benchmark methodology.</span>
   </a>
-  <a href="https://github.com/lmflow-ai/lmflow-onnx">
+  <a href="https://github.com/lamflow/lamflow-onnx">
     <span class="card-badge">Flagship Demo</span>
-    <strong>lmflow-onnx Pipeline</strong>
+    <strong>lamflow-onnx Pipeline</strong>
     <span>Real-time ONNX Runtime vision graph with <code>type: route</code> branching, Python prototype &rarr; native CLI deployment, and 4-arm benchmarks.</span>
   </a>
-  <a href="https://github.com/lmflow-ai/lmflow-whisper">
+  <a href="https://github.com/lamflow/lamflow-whisper">
     <span class="card-badge">Audio AI</span>
-    <strong>lmflow-whisper Plugin</strong>
+    <strong>lamflow-whisper Plugin</strong>
     <span>Streaming Silero VAD + <code>whisper.cpp</code> transcription with <code>type: route</code>, <code>on_error: skip</code>, and <code>--trace</code> RTF/RSS benchmarks.</span>
   </a>
-  <a href="https://github.com/lmflow-ai/lmflow-ncnn">
+  <a href="https://github.com/lamflow/lamflow-ncnn">
     <span class="card-badge">Edge / Mobile</span>
-    <strong>lmflow-ncnn Plugin</strong>
+    <strong>lamflow-ncnn Plugin</strong>
     <span>Tencent NCNN inference as a dynamic desktop plugin and Android <code>arm64-v8a</code> static archive with same-YAML Python &rarr; CLI parity.</span>
   </a>
-  <a href="https://github.com/lmflow-ai/lmflow-llama">
+  <a href="https://github.com/lamflow/lamflow-llama">
     <span class="card-badge">LLM &amp; VLM</span>
-    <strong>lmflow-llama Plugin</strong>
-    <span><code>llama.cpp</code> GGUF text LLM + <code>mtmd</code> VLM with <code>LMFlowGpuBuffer</code> zero-copy input, cooperative low-TTFT token streaming, and <code>PromptTemplate</code>.</span>
+    <strong>lamflow-llama Plugin</strong>
+    <span><code>llama.cpp</code> GGUF text LLM + <code>mtmd</code> VLM with <code>LamFlowGpuBuffer</code> zero-copy input, cooperative low-TTFT token streaming, and <code>PromptTemplate</code>.</span>
   </a>
-  <a href="https://github.com/lmflow-ai/lmflow-tts">
+  <a href="https://github.com/lamflow/lamflow-tts">
     <span class="card-badge">Streaming TTS</span>
-    <strong>lmflow-tts Plugin</strong>
+    <strong>lamflow-tts Plugin</strong>
     <span><code>sherpa-onnx</code> neural TTS (Kokoro / Piper VITS / Matcha) + offline synth with cooperative PCM streaming and live barge-in, powering the single-YAML See + Hear + Think + Speak demo.</span>
   </a>
-  <a href="https://github.com/lmflow-ai/lmflow-plugin-template">
+  <a href="https://github.com/lamflow/lamflow-plugin-template">
     <span class="card-badge">Template Repo</span>
     <strong>5-Minute Plugin Template</strong>
     <span>Build an out-of-tree C++17 Plugin ABI v3 library against a prebuilt SDK tarball with <code>KernelRunner</code> tests and CI.</span>
@@ -154,21 +159,21 @@ Nodes hold **kernels**; edges carry queues of immutable, reference-counted, **ti
 Install the prebuilt native CLI &amp; C/C++ SDK in one command (SHA-256 verified), then inspect plugins, validate graphs offline, and profile bottlenecks:
 
 ```bash
-# 0. One-line install (Linux x86_64/aarch64 & macOS arm64; Windows: irm https://lmflow-ai.github.io/lmflow/install.ps1 | iex)
-curl -fsSL https://lmflow-ai.github.io/lmflow/install.sh | sh
+# 0. One-line install (Linux x86_64/aarch64 & macOS arm64; Windows: irm https://lamflow.github.io/lamflow/install.ps1 | iex)
+curl -fsSL https://lamflow.github.io/lamflow/install.sh | sh
 
 # 1. Install prebuilt official plugins (SHA-256 + Plugin ABI v3 verified)
-lmflow plugin search
-lmflow plugin install lmflow-onnx
+lamflow plugin search
+lamflow plugin install lamflow-onnx
 
 # 2. Discover loaded kernels and machine-readable port contracts
-lmflow kernels --json --contracts
+lamflow kernels --json --contracts
 
 # 3. Validate YAML, contracts, and task parameters without starting threads
-lmflow check-config pipeline.yaml --json -- threads=2 queue_size=16
+lamflow check-config pipeline.yaml --json -- threads=2 queue_size=16
 
 # 4. Execute natively with live --ui inspector (or opt-in --ui-control) + Perfetto --trace + --diag-dot heatmap
-lmflow run pipeline.yaml --ui 127.0.0.1:8080 --json --trace trace.json --diag-dot diag.dot -- \
+lamflow run pipeline.yaml --ui 127.0.0.1:8080 --json --trace trace.json --diag-dot diag.dot -- \
   threads=2 queue_size=16
 ```
 
@@ -176,21 +181,21 @@ lmflow run pipeline.yaml --ui 127.0.0.1:8080 --json --trace trace.json --diag-do
 Install prebuilt wheels (Linux x86_64/aarch64, macOS arm64 &amp; Windows x64; optional FFmpeg 7.x plugins &amp; DLPack zero-copy included):
 
 ```bash
-pip install pylmflow
+pip install lamflow
 ```
 
 ```python
-import lmflow
+import lamflow
 
 # Optional: load any out-of-tree C++ Plugin ABI v3 library directly in Python
-# lmflow.load_plugin("build/liblmflow_onnx_plugin.so")
+# lamflow.load_plugin("build/liblamflow_onnx_plugin.so")
 
-@lmflow.kernel("Double")
-class Double(lmflow.Kernel):
+@lamflow.kernel("Double")
+class Double(lamflow.Kernel):
     def process(self, cc):
         cc.emit(0, cc.input(0).as_int() * 2)
 
-g = lmflow.Graph.from_yaml("""
+g = lamflow.Graph.from_yaml("""
 nodes:
   - { name: d, kernel: Double, input_ports: [in], output_ports: [out] }
 input_ports: [in]
@@ -205,20 +210,20 @@ g.wait_done(timeout=5.0)
 ```
 
 <!-- tab: Rust -->
-The crates.io `lmflow` crate is the **pure-Rust engine** — no C++ compiler required:
+The crates.io `lamflow` crate is the **pure-Rust engine** — no C++ compiler required:
 
 ```bash
-cargo add lmflow
+cargo add lamflow
 ```
 
 ```rust
-use lmflow::{register_kernel, Graph, Kernel, KernelCtx, Packet};
+use lamflow::{register_kernel, Graph, Kernel, KernelCtx, Packet};
 
 #[derive(Default)]
 struct Double;
 
 impl Kernel for Double {
-    fn process(&mut self, cc: &mut KernelCtx) -> lmflow::Result<()> {
+    fn process(&mut self, cc: &mut KernelCtx) -> lamflow::Result<()> {
         let v = cc.input(0).and_then(|p| p.as_i64()).unwrap_or(0);
         cc.emit(0, Packet::from_i64(v * 2))
     }
@@ -229,29 +234,29 @@ let graph = Graph::from_yaml(yaml)?;
 ```
 
 <!-- tab: C++ & Out-of-Tree Plugin -->
-Consume a released SDK tarball (`lmflow-v0.11.0-<platform>.tar.gz`) with standard CMake — no monorepo checkout needed:
+Consume a released SDK tarball (`lamflow-v0.11.0-<platform>.tar.gz`) with standard CMake — no monorepo checkout needed:
 
 ```cmake
-find_package(lmflow REQUIRED)
+find_package(lamflow REQUIRED)
 
 # Build a runtime-loadable Plugin ABI v3 shared library in 3 lines:
-lmflow_add_plugin(my_plugin SOURCES my_kernel.cc)
+lamflow_add_plugin(my_plugin SOURCES my_kernel.cc)
 # Or embed core + static bundled kernels into a native host:
-# target_link_libraries(my_app PRIVATE lmflow::kernels)
+# target_link_libraries(my_app PRIVATE lamflow::kernels)
 ```
 
 ```cpp
-#include "lmflow/plugin.hpp"
+#include "lamflow/plugin.hpp"
 
-class ScaleKernel : public lmflow::Kernel {
+class ScaleKernel : public lamflow::Kernel {
  public:
-  static void GetContract(lmflow::Contract& c) {
+  static void GetContract(lamflow::Contract& c) {
     c.InputSetI64(0);
     c.OutputSetI64(0);
   }
-  lmflow::Status Process(lmflow::Context& cc) override {
+  lamflow::Status Process(lamflow::Context& cc) override {
     int64_t v = 0;
-    if (cc.Input(0).GetI64(&v) != LMFLOW_OK) return lmflow::Status::InvalidArg("expected i64");
+    if (cc.Input(0).GetI64(&v) != LAMFLOW_OK) return lamflow::Status::InvalidArg("expected i64");
     return cc.EmitI64(0, v * 2);
   }
 };
@@ -260,7 +265,7 @@ class ScaleKernel : public lmflow::Kernel {
 
 ## Flagship Demo: Same-YAML ONNX Vision Pipeline
 
-[`lmflow-ai/lmflow-onnx`](https://github.com/lmflow-ai/lmflow-onnx) demonstrates the full **Python prototype &rarr; zero-Python native CLI** loop using an out-of-tree ONNX Runtime plugin and declarative `type: route` confidence branching:
+[`lamflow/lamflow-onnx`](https://github.com/lamflow/lamflow-onnx) demonstrates the full **Python prototype &rarr; zero-Python native CLI** loop using an out-of-tree ONNX Runtime plugin and declarative `type: route` confidence branching:
 
 <div class="diagram-frame">
   <svg viewBox="0 0 820 132" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ONNX vision pipeline: ImageSequenceRead feeds OnnxDetect into a confidence route node that branches to OnnxDrawBoxes + ImageSequenceWrite and OnnxJsonSink.">
@@ -304,20 +309,20 @@ class ScaleKernel : public lmflow::Kernel {
   </svg>
 </div>
 
-| Platform (GitHub Actions CI) | Python Threaded | LMFlow Native CLI (0 Python) | Measured Gain |
+| Platform (GitHub Actions CI) | Python Threaded | LamFlow Native CLI (0 Python) | Measured Gain |
 |---|---:|---:|---|
 | **Linux x86_64** (`ubuntu-latest`) | 709.4 FPS &middot; 5.57 ms p95 &middot; 60.4 MiB RSS | **2,333.3 FPS** &middot; **0.32 ms p95** &middot; **39.6 MiB RSS** | **3.29&times; FPS**, 17.4&times; lower p95, 34% less RSS |
 | **macOS arm64** (`macos-15`) | 642.9 FPS &middot; 14.74 ms p95 &middot; 48.4 MiB RSS | **1,181.4 FPS** &middot; **0.48 ms p95** &middot; **21.2 MiB RSS** | **1.84&times; FPS**, 30.7&times; lower p95, 56% less RSS |
 
-## Where LMFlow Fits
+## Where LamFlow Fits
 
-| Target Domain | What LMFlow Provides |
+| Target Domain | What LamFlow Provides |
 |---|---|
-| **Real-time edge &amp; on-device vision** | Camera / RTSP ingest, preprocessing, ONNX &amp; NCNN detection, confidence routing (`type: route`), and cross-plugin `LMFlowGpuBuffer` zero-copy across desktop, Android, iOS, and HarmonyOS |
+| **Real-time edge &amp; on-device vision** | Camera / RTSP ingest, preprocessing, ONNX &amp; NCNN detection, confidence routing (`type: route`), and cross-plugin `LamFlowGpuBuffer` zero-copy across desktop, Android, iOS, and HarmonyOS |
 | **Streaming audio &amp; voice AI** | VAD gating, `whisper.cpp` streaming ASR, cooperative token-streaming LLM/VLM (`llama.cpp`), streaming neural TTS (`sherpa-onnx`), and mid-stream barge-in in one YAML graph |
-| **Python prototype &rarr; native production** | Mix `@lmflow.kernel` + NumPy/DLPack zero-copy with native C++ plugins during development, then run the **exact same YAML** natively via the 2.6 MB CLI or C++/Rust host |
+| **Python prototype &rarr; native production** | Mix `@lamflow.kernel` + NumPy/DLPack zero-copy with native C++ plugins during development, then run the **exact same YAML** natively via the 2.6 MB CLI or C++/Rust host |
 | **Deterministic embedded execution** | Single-process Rust scheduler with bounded backpressure, `on_error: skip` fault isolation, zero-downtime live option updates, and built-in `--contracts` / `--trace` / `--diag-dot` / replay tooling |
-| **Lightweight native packaging** | Standard Cargo, CMake `find_package(lmflow)`, prebuilt SDK tarballs, Android Prefab AAR, and Apple XCFramework built on frozen Core ABI v6 &amp; Plugin ABI v3 |
+| **Lightweight native packaging** | Standard Cargo, CMake `find_package(lamflow)`, prebuilt SDK tarballs, Android Prefab AAR, and Apple XCFramework built on frozen Core ABI v6 &amp; Plugin ABI v3 |
 
 ## Core Engine Capabilities
 
@@ -335,20 +340,20 @@ class ScaleKernel : public lmflow::Kernel {
   <div class="feature-card">
     <span class="card-badge">Observability &amp; Live Control</span>
     <strong>Zero-Downtime Tuning &amp; Replay</strong>
-    <span><code>lmflow run --ui-control</code> live option/route updates with atomic rollback, mid-stream barge-in, <code>lmflow-record</code> deterministic capture/replay, Perfetto <code>--trace</code>, and Agent Skills.</span>
+    <span><code>lamflow run --ui-control</code> live option/route updates with atomic rollback, mid-stream barge-in, <code>lamflow-record</code> deterministic capture/replay, Perfetto <code>--trace</code>, and Agent Skills.</span>
   </div>
   <div class="feature-card">
     <span class="card-badge">Zero-Copy</span>
     <strong>Cross-Plugin GPU &amp; DLPack</strong>
-    <span><code>LMFlowGpuBuffer</code> (<code>VkBuffer</code> / <code>DMA-BUF</code> / <code>AHardwareBuffer</code> / <code>IOSurface</code> / <code>cl_mem</code>) cuts end-to-end GPU pipeline latency up to 56.9%, plus Python DLPack v0.8/v1.0 for PyTorch, JAX &amp; CuPy.</span>
+    <span><code>LamFlowGpuBuffer</code> (<code>VkBuffer</code> / <code>DMA-BUF</code> / <code>AHardwareBuffer</code> / <code>IOSurface</code> / <code>cl_mem</code>) cuts end-to-end GPU pipeline latency up to 56.9%, plus Python DLPack v0.8/v1.0 for PyTorch, JAX &amp; CuPy.</span>
   </div>
 </div>
 
 ## Where Next
 
-- [Install LMFlow](install/) &middot; [Kernel Plugins (ABI v3)](plugins/) &middot; [Runtime Control Plane](control-plane/)
-- [Rust API Reference](rust/) &middot; [docs.rs/lmflow](https://docs.rs/lmflow) (published crate)
+- [Install LamFlow](install/) &middot; [Kernel Plugins (ABI v3)](plugins/) &middot; [Runtime Control Plane](control-plane/)
+- [Rust API Reference](rust/) &middot; [docs.rs/lamflow](https://docs.rs/lamflow) (published crate)
 - [C / C++ Guide](cpp/) &middot; [Python API Reference](python/)
 - [Cross-Plugin GPU Zero-Copy](gpu/) &middot; [Voice Assistant Demo](voice-assistant/) &middot; [Hardware Qualification Report](qualification/)
 - [Engineering Deep Dive](deep-dive/) &middot; [Authoritative Design Document (中文)](design/)
-- [Source on GitHub](https://github.com/lmflow-ai/lmflow) &middot; [GPU Benchmarks](https://github.com/lmflow-ai/lmflow/blob/main/docs/benchmarks/gpu-zero-copy.md) &middot; [Roadmap](https://github.com/lmflow-ai/lmflow/blob/main/ROADMAP.md) &middot; [Platform Support Tiers](https://github.com/lmflow-ai/lmflow/blob/main/docs/support-tiers.md)
+- [Source on GitHub](https://github.com/lamflow/lamflow) &middot; [GPU Benchmarks](https://github.com/lamflow/lamflow/blob/main/docs/benchmarks/gpu-zero-copy.md) &middot; [Roadmap](https://github.com/lamflow/lamflow/blob/main/ROADMAP.md) &middot; [Platform Support Tiers](https://github.com/lamflow/lamflow/blob/main/docs/support-tiers.md)

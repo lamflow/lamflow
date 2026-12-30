@@ -1,15 +1,15 @@
-# Contributing to LMFlow
+# Contributing to LamFlow
 
-Thank you for your interest in contributing to **LMFlow** (`lm-flow`). This guide explains where code lives, how to build and verify changes locally, the ABI and architectural guardrails we maintain, and the fastest ways to make a high-impact contribution.
+Thank you for your interest in contributing to **LamFlow** (`lamflow`). This guide explains where code lives, how to build and verify changes locally, the ABI and architectural guardrails we maintain, and the fastest ways to make a high-impact contribution.
 
 ## Fastest Ways to Contribute
 
 1. **Build an out-of-tree kernel plugin (recommended entry path):**
-   Heavy domain and ML inference integrations (ONNX Runtime, Whisper/VAD, NCNN/MNN, RTSP, custom domain I/O) belong **out-of-tree** as Plugin ABI v3 shared libraries rather than inside the core repository. You can develop, test with `KernelRunner`, and load plugins via `LMFLOW_KERNEL_PATH` without rebuilding the full monorepo. See [`docs/kernel-plugins.md`](docs/kernel-plugins.md).
+   Heavy domain and ML inference integrations (ONNX Runtime, Whisper/VAD, NCNN/MNN, RTSP, custom domain I/O) belong **out-of-tree** as Plugin ABI v3 shared libraries rather than inside the core repository. You can develop, test with `KernelRunner`, and load plugins via `LAMFLOW_KERNEL_PATH` without rebuilding the full monorepo. See [`docs/kernel-plugins.md`](docs/kernel-plugins.md).
 2. **Deepen a Tier 2 platform or backend:**
    Tier 2 areas (Windows full media packaging, OpenCL ops/hardware tests, Android/iOS/HarmonyOS real-device & camera demos) keep CI baselines green and welcome community ownership. See [`docs/support-tiers.md`](docs/support-tiers.md).
 3. **Core engine, CLI, bindings, docs, or benchmarks:**
-   Bug fixes, diagnostics/CLI ergonomics, Python/C++ ergonomics, and reproducible benchmark coverage are always welcome. Check [`ROADMAP.md`](ROADMAP.md) and open [GitHub Milestones](https://github.com/lmflow-ai/lmflow/milestones) before starting large work.
+   Bug fixes, diagnostics/CLI ergonomics, Python/C++ ergonomics, and reproducible benchmark coverage are always welcome. Check [`ROADMAP.md`](ROADMAP.md) and open [GitHub Milestones](https://github.com/lamflow/lamflow/milestones) before starting large work.
 
 ---
 
@@ -17,15 +17,15 @@ Thank you for your interest in contributing to **LMFlow** (`lm-flow`). This guid
 
 | Path | Role |
 |---|---|
-| `lmflow/core/` | Pure-Rust dataflow engine crate (`lmflow` on crates.io; `lib` + `staticlib`, zero C++ deps) |
-| `lmflow/cli/` | Standalone Rust CLI crate (`lmflow`: `run`, `check-config`, `kernels`, `show-schema`) |
-| `lmflow/include/lmflow/` | Public C ABI (`flow.h`, `plugin.h`) and header-only C++17 facades (`flow.hpp`, `plugin.hpp`) |
-| `lmflow/cpp/` | Bundled C++ kernel plugins (base/image + optional FFmpeg media) and native C++ tests |
-| `lmflow/python/` | `pylmflow` pybind11 extension, Python wrapper, asyncio driver, and Python test suite |
-| `lmflow/adapters/` | Optional zero-copy adapters (`opencv`, `vulkan`, `opencl`) |
-| `lmflow/benchmarks/` | Native C/C++, Python/NumPy, and repeatability/comparison benchmark tooling |
+| `lamflow/core/` | Pure-Rust dataflow engine crate (`lamflow` on crates.io; `lib` + `staticlib`, zero C++ deps) |
+| `lamflow/cli/` | Standalone Rust CLI crate (`lamflow`: `run`, `check-config`, `kernels`, `show-schema`) |
+| `lamflow/include/lamflow/` | Public C ABI (`flow.h`, `plugin.h`) and header-only C++17 facades (`flow.hpp`, `plugin.hpp`) |
+| `lamflow/cpp/` | Bundled C++ kernel plugins (base/image + optional FFmpeg media) and native C++ tests |
+| `lamflow/python/` | `lamflow` pybind11 extension, Python wrapper, asyncio driver, and Python test suite |
+| `lamflow/adapters/` | Optional zero-copy adapters (`opencv`, `vulkan`, `opencl`) |
+| `lamflow/benchmarks/` | Native C/C++, Python/NumPy, and repeatability/comparison benchmark tooling |
 | `docs/` | Architecture design (`docs/design.md`), plugin guide, support tiers, production readiness, web docs |
-| `.agents/skills/` | Agent skill definitions (`lmflow/`, `lmflow-dev/`) |
+| `.agents/skills/` | Agent skill definitions (`lamflow/`, `lamflow-dev/`) |
 | `third_party/pybind11` | Git submodule used for building the Python extension |
 
 ---
@@ -41,27 +41,27 @@ All commands below mirror [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
 - **Python >= 3.8** + `numpy` (for Python extension builds; initialize submodules first via `git submodule update --init --recursive`)
 - Optional: **Graphviz** (`dot`) for SVG rendering tests, **FFmpeg 7.x**, **OpenCV**, **Vulkan**, or **OpenCL** dev headers when testing optional plugins/adapters
 
-### 1. Pure Rust Core (`lmflow/core`)
+### 1. Pure Rust Core (`lamflow/core`)
 
 ```bash
-cd lmflow/core
+cd lamflow/core
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
-cargo test                                # set LMFLOW_REQUIRE_GRAPHVIZ=1 when Graphviz dot is installed
+cargo test                                # set LAMFLOW_REQUIRE_GRAPHVIZ=1 when Graphviz dot is installed
 cargo publish --dry-run                   # verifies pure-Rust crate stays self-contained (zero C++)
 ```
 
 Optional memory-watermark soak test (run single-threaded because RSS is process-wide):
 
 ```bash
-cd lmflow/core
-LMFLOW_SOAK_PACKETS=8000 cargo test --test soak -- --ignored --nocapture --test-threads=1
+cd lamflow/core
+LAMFLOW_SOAK_PACKETS=8000 cargo test --test soak -- --ignored --nocapture --test-threads=1
 ```
 
-### 2. CLI (`lmflow/cli`)
+### 2. CLI (`lamflow/cli`)
 
 ```bash
-cd lmflow/cli
+cd lamflow/cli
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
@@ -73,34 +73,34 @@ From the repository root:
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
-  -DLMFLOW_BUILD_SHARED_LIBS=OFF \
-  -DLMFLOW_BUILD_CLI=ON
+  -DLAMFLOW_BUILD_SHARED_LIBS=OFF \
+  -DLAMFLOW_BUILD_CLI=ON
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-> **Note:** If you previously built CLI plugins against an older plugin ABI or toggled `LMFLOW_BUILD_FFMPEG_PLUGINS`, remove stale plugin libraries under `lmflow/cli/target/<profile>/kernels/` before running `ctest` so `lmflow` does not load mismatched ABI binaries.
+> **Note:** If you previously built CLI plugins against an older plugin ABI or toggled `LAMFLOW_BUILD_FFMPEG_PLUGINS`, remove stale plugin libraries under `lamflow/cli/target/<profile>/kernels/` before running `ctest` so `lamflow` does not load mismatched ABI binaries.
 
 Optional CMake switches (off by default):
 
-- `-DLMFLOW_BUILD_SHARED_LIBS=ON` — build shared `liblmflow` / `liblmflow_core`
-- `-DLMFLOW_BUILD_FFMPEG_PLUGINS=ON` — optional FFmpeg audio/video plugins
-- `-DLMFLOW_BUILD_OPENCV_ADAPTER=ON` — optional OpenCV `Mat` adapter
-- `-DLMFLOW_BUILD_VULKAN_ADAPTER=ON` — optional Vulkan compute adapter
-- `-DLMFLOW_BUILD_OPENCL_ADAPTER=ON` — optional OpenCL compute adapter
-- `-DLMFLOW_BUILD_BENCHMARKS=ON` — native C/C++ benchmark targets
+- `-DLAMFLOW_BUILD_SHARED_LIBS=ON` — build shared `liblamflow` / `liblamflow_core`
+- `-DLAMFLOW_BUILD_FFMPEG_PLUGINS=ON` — optional FFmpeg audio/video plugins
+- `-DLAMFLOW_BUILD_OPENCV_ADAPTER=ON` — optional OpenCV `Mat` adapter
+- `-DLAMFLOW_BUILD_VULKAN_ADAPTER=ON` — optional Vulkan compute adapter
+- `-DLAMFLOW_BUILD_OPENCL_ADAPTER=ON` — optional OpenCL compute adapter
+- `-DLAMFLOW_BUILD_BENCHMARKS=ON` — native C/C++ benchmark targets
 
-### 4. Python Bindings (`pylmflow`)
+### 4. Python Bindings (`lamflow`)
 
-`pylmflow` supports **Python >= 3.8** (CI tests both 3.8 and 3.11). Avoid Python 3.9+ runtime-only syntax/APIs in `lmflow/python/`.
+`lamflow` supports **Python >= 3.8** (CI tests both 3.8 and 3.11). Avoid Python 3.9+ runtime-only syntax/APIs in `lamflow/python/`.
 
 ```bash
 git submodule update --init --recursive
 python -m pip install -v . \
   --config-settings=build-dir=build/python-dev \
-  --config-settings=cmake.define.LMFLOW_BUILD_TESTS=ON
-python -m unittest discover -s lmflow/python/tests -v
-python -m compileall -q lmflow/python
+  --config-settings=cmake.define.LAMFLOW_BUILD_TESTS=ON
+python -m unittest discover -s lamflow/python/tests -v
+python -m compileall -q lamflow/python
 ```
 
 ### 5. Sanitizers & Miri (Rust Core, Nightly)
@@ -108,7 +108,7 @@ python -m compileall -q lmflow/python
 TSan and ASan/Miri on pure-Rust core are **required CI gates**:
 
 ```bash
-cd lmflow/core
+cd lamflow/core
 # ThreadSanitizer (required in CI)
 RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -Zbuild-std \
   --target x86_64-unknown-linux-gnu --lib --tests
@@ -124,10 +124,10 @@ cargo +nightly miri test --lib
 ### 6. Documentation Preview
 
 ```bash
-RUSTDOCFLAGS=-D warnings cargo doc --no-deps --manifest-path lmflow/core/Cargo.toml
+RUSTDOCFLAGS=-D warnings cargo doc --no-deps --manifest-path lamflow/core/Cargo.toml
 python docs/web/build.py site
-cp -R lmflow/core/target/doc/. site/rust/ && rm -f site/rust/.lock
-python -m pdoc lmflow -o site/python    # requires `pip install .` and `pip install pdoc`
+cp -R lamflow/core/target/doc/. site/rust/ && rm -f site/rust/.lock
+python -m pdoc lamflow -o site/python    # requires `pip install .` and `pip install pdoc`
 python -m http.server -d site 8000
 ```
 
@@ -137,10 +137,10 @@ python -m http.server -d site 8000
 
 Please check these invariants before opening a PR:
 
-- **Pure-Rust core stays zero-C++:** `lmflow/core` must remain publishable on crates.io without compiling C++ or pulling `lmflow/include` / `lmflow/cpp` into the crate. Keep `cargo publish --dry-run` green.
+- **Pure-Rust core stays zero-C++:** `lamflow/core` must remain publishable on crates.io without compiling C++ or pulling `lamflow/include` / `lamflow/cpp` into the crate. Keep `cargo publish --dry-run` green.
 - **Core ABI v6 & Plugin ABI v3 stability (`0.5.x`):** Throughout the `0.5.x` series, Core ABI v6 (`flow.h`) and Plugin ABI v3 (`plugin.h`) are **frozen against breaking changes**. Changes must be strictly additive or live behind higher-level Rust/CLI/plugin seams.
 - **Thin core repository:** Keep heavy ML frameworks and domain-specific runtimes out-of-tree as Plugin ABI v3 libraries.
-- **No exceptions or panics across FFI:** Rust `extern "C"` boundaries must catch panics; C++ kernel callbacks and destructors must not throw across `LMFlowKernelVTable`.
+- **No exceptions or panics across FFI:** Rust `extern "C"` boundaries must catch panics; C++ kernel callbacks and destructors must not throw across `LamFlowKernelVTable`.
 - **Deterministic regression tests:** Every bug fix must ship with a deterministic test that fails before the fix and passes after it.
 - **Honest verification boundaries:** State exactly what you ran. Do not claim skipped optional tests, software ICDs (e.g., POCL CPU OpenCL or software Vulkan), or compile-only cross-builds as physical hardware validation.
 
@@ -153,7 +153,7 @@ For changes that affect Runtime behavior, public APIs, plugins, bindings, or dep
 - **Keep the ABI boundary intentional:** the C ABI is the stable cross-language binary contract. C++ wrappers are convenience layers, not a separate stable C++ ABI. Rust-internal calls should remain Rust APIs unless crossing the language boundary is required.
 - **Protect compatibility and ownership:** assess Core ABI / Plugin ABI versioning, struct layout, callback lifetime, DSO lifetime, buffer release, panic/exception containment, cancellation, reset, shutdown, and cleanup behavior. The current 0.5.x ABI v6 / Plugin ABI v3 commitment is additive-only.
 - **Do not duplicate Runtime semantics:** Flow may parse, expand, validate, and plan graphs; it must not add a second scheduler, packet queue, backpressure mechanism, or lifecycle. Plugin loading owns discovery, registration, and library lifetime—not graph scheduling. Deploy integrations supervise a host; they do not add Docker/systemd/service-manager dependencies to Core.
-- **Use existing decisions as authority:** check the relevant ADRs in [`docs/design.md`](docs/design.md), public headers under [`lmflow/include/lmflow/`](lmflow/include/lmflow/), implementation, and regression tests before proposing a new abstraction or changing a contract. If sources disagree, document the contradiction and resolve it explicitly; do not silently reinterpret an ADR.
+- **Use existing decisions as authority:** check the relevant ADRs in [`docs/design.md`](docs/design.md), public headers under [`lamflow/include/lamflow/`](lamflow/include/lamflow/), implementation, and regression tests before proposing a new abstraction or changing a contract. If sources disagree, document the contradiction and resolve it explicitly; do not silently reinterpret an ADR.
 - **Show evidence:** link the affected implementation and tests, distinguish static inspection from tests actually run, and keep cross-platform / hardware claims within the CI evidence.
 - **Keep the review proportional:** documentation-only and trivial changes do not need an exhaustive architecture report. For a confirmed architectural defect, open a focused issue with reproduction/evidence rather than hiding it in a broad refactor.
 

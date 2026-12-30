@@ -30,17 +30,17 @@ FAKE_SHA = "b" * 64
 def make_entry(**overrides):
     base = {
         "id": "sdk-consumer:linux-x86_64:rc",
-        "component": "lmflow-ai/lmflow",
+        "component": "lamflow/lamflow",
         "kind": "sdk_consumer",
         "gate_tier": "required",
         "milestone": 1,
         "sdk_mode": "rc_artifact",
         "sdk_version": "v0.11.0-rc.1",
-        "sdk_artifact": "lmflow-v0.11.0-rc.1-linux-x86_64.tar.gz",
+        "sdk_artifact": "lamflow-v0.11.0-rc.1-linux-x86_64.tar.gz",
         "sdk_artifact_sha256": FAKE_SHA,
         "component_ref": "v0.11.0-rc.1",
         "component_commit": FAKE_COMMIT,
-        "declared_min_lmflow_version": None,
+        "declared_min_lamflow_version": None,
         "declared_required_features": [],
         "platform": {
             "target": "linux-x86_64",
@@ -57,12 +57,12 @@ def make_entry(**overrides):
         "outcome": "pass",
         "artifacts": [
             {
-                "name": "lmflow-v0.11.0-rc.1-linux-x86_64.tar.gz",
+                "name": "lamflow-v0.11.0-rc.1-linux-x86_64.tar.gz",
                 "sha256": FAKE_SHA,
                 "size_bytes": 123456,
             }
         ],
-        "ci_run_url": "https://github.com/lmflow-ai/lmflow/actions/runs/12345",
+        "ci_run_url": "https://github.com/lamflow/lamflow/actions/runs/12345",
         "notes": "ok",
     }
     base.update(overrides)
@@ -72,13 +72,13 @@ def make_entry(**overrides):
 class TestCompatMatrixParsers(unittest.TestCase):
     def test_parse_plugin_yaml_official_format(self) -> None:
         raw = """schema_version: 1
-name: lmflow-onnx
+name: lamflow-onnx
 version: 0.9.0
-repository: https://github.com/lmflow-ai/lmflow-onnx
+repository: https://github.com/lamflow/lamflow-onnx
 abi:
   core_abi_version: 6
   plugin_abi_version: 3
-  min_lmflow_version: "0.5.1"
+  min_lamflow_version: "0.5.1"
   required_features:
     - plugin_compat_v1
   optional_features: [gpu_buffer]
@@ -96,11 +96,11 @@ kernels:
 """
         parsed = cm.parse_plugin_yaml(raw)
         self.assertEqual(parsed["schema_version"], 1)
-        self.assertEqual(parsed["name"], "lmflow-onnx")
+        self.assertEqual(parsed["name"], "lamflow-onnx")
         self.assertEqual(parsed["version"], "0.9.0")
         self.assertEqual(parsed["abi"]["core_abi_version"], 6)
         self.assertEqual(parsed["abi"]["plugin_abi_version"], 3)
-        self.assertEqual(parsed["abi"]["min_lmflow_version"], "0.5.1")
+        self.assertEqual(parsed["abi"]["min_lamflow_version"], "0.5.1")
         self.assertEqual(parsed["abi"]["required_features"], ["plugin_compat_v1"])
         self.assertEqual(parsed["abi"]["optional_features"], ["gpu_buffer"])
         self.assertEqual(parsed["kernels"], ["OnnxInfer", "OnnxDetect"])
@@ -115,21 +115,21 @@ kernels:
     def test_parse_apple_package_swift_and_homebrew_formula(self) -> None:
         pkg = """
         .binaryTarget(
-            name: "CLmFlow",
-            url: "https://github.com/lmflow-ai/lmflow/releases/download/v0.10.0/CLmFlow-v0.10.0.xcframework.zip",
+            name: "CLamFlow",
+            url: "https://github.com/lamflow/lamflow/releases/download/v0.10.0/CLamFlow-v0.10.0.xcframework.zip",
             checksum: "c577ea9e4adaf4f01826ab37b114c96f37a9b5b6871834b6a25e4267166d171a"
         )
         """
         url, sha = cm.parse_apple_package_swift(pkg)
-        self.assertTrue(url.endswith("CLmFlow-v0.10.0.xcframework.zip"))
+        self.assertTrue(url.endswith("CLamFlow-v0.10.0.xcframework.zip"))
         self.assertEqual(sha, "c577ea9e4adaf4f01826ab37b114c96f37a9b5b6871834b6a25e4267166d171a")
 
         rb = """
-class Lmflow < Formula
+class Lamflow < Formula
   version "0.10.0"
   on_macos do
     on_arm do
-      url "https://github.com/lmflow-ai/lmflow/releases/download/v0.10.0/lmflow-v0.10.0-macos-arm64.tar.gz"
+      url "https://github.com/lamflow/lamflow/releases/download/v0.10.0/lamflow-v0.10.0-macos-arm64.tar.gz"
       sha256 "0723a7e6a1490146afdb141ecadca5ef5ae768ad684175dc5029d902d37cfdb9"
     end
   end
@@ -138,7 +138,7 @@ end
         parsed_rb = cm.parse_homebrew_formula(rb)
         self.assertEqual(parsed_rb["version"], "0.10.0")
         self.assertEqual(
-            parsed_rb["assets"]["lmflow-v0.10.0-macos-arm64.tar.gz"],
+            parsed_rb["assets"]["lamflow-v0.10.0-macos-arm64.tar.gz"],
             "0723a7e6a1490146afdb141ecadca5ef5ae768ad684175dc5029d902d37cfdb9",
         )
 
@@ -146,7 +146,7 @@ end
 class TestCompatMatrixInvariants(unittest.TestCase):
     def test_validate_entry_rejects_main_in_min_released_sdk(self) -> None:
         bad = make_entry(
-            id="plugin:lmflow-onnx:min-sdk:linux-x86_64",
+            id="plugin:lamflow-onnx:min-sdk:linux-x86_64",
             kind="official_plugin",
             sdk_mode="min_released_sdk",
             sdk_version="main",
@@ -182,8 +182,8 @@ class TestCompatMatrixInvariants(unittest.TestCase):
     def test_assemble_distinguishes_required_vs_informational_and_exceptions(self) -> None:
         req_ok = make_entry(id="sdk-consumer:linux-x86_64:rc", gate_tier="required", outcome="pass")
         info_fail = make_entry(
-            id="plugin:lmflow-tts:rc:linux-x86_64",
-            component="lmflow-ai/lmflow-tts",
+            id="plugin:lamflow-tts:rc:linux-x86_64",
+            component="lamflow/lamflow-tts",
             kind="official_plugin",
             gate_tier="informational",
             milestone=2,
@@ -196,7 +196,7 @@ class TestCompatMatrixInvariants(unittest.TestCase):
             runtime_version="0.11.0-rc.1",
             source_commit=FAKE_COMMIT,
             entries=[req_ok, info_fail],
-            ci_run_url="https://github.com/lmflow-ai/lmflow/actions/runs/999",
+            ci_run_url="https://github.com/lamflow/lamflow/actions/runs/999",
         )
         self.assertEqual(report["summary"]["overall_gate_status"], "pass")
         self.assertEqual(report["summary"]["required"]["passed"], 1)
@@ -243,9 +243,9 @@ class TestCompatMatrixInvariants(unittest.TestCase):
                 {
                     "entry_id": "sdk-consumer:linux-aarch64:rc",
                     "rationale": "arm64 runner outage; verified manually on Graviton host",
-                    "owner": "@lmflow-maintainers",
+                    "owner": "@lamflow-maintainers",
                     "impact": "automated arm64 check skipped for RC1 only",
-                    "followup_issue": "https://github.com/lmflow-ai/lmflow/issues/650",
+                    "followup_issue": "https://github.com/lamflow/lamflow/issues/650",
                 }
             ],
         )
@@ -259,26 +259,26 @@ class TestCompatMatrixInvariants(unittest.TestCase):
         arm_sha = hashlib.sha256(b"arm").hexdigest()
         xc_sha = hashlib.sha256(b"xc").hexdigest()
 
-        with tempfile.TemporaryDirectory(prefix="lmflow-compat-test-") as td:
+        with tempfile.TemporaryDirectory(prefix="lamflow-compat-test-") as td:
             root = Path(td)
             sums = root / "SHA256SUMS.txt"
             sums.write_text(
-                f"{mac_sha}  lmflow-v0.10.0-macos-arm64.tar.gz\n"
-                f"{x64_sha}  lmflow-v0.10.0-linux-x86_64.tar.gz\n"
-                f"{arm_sha}  lmflow-v0.10.0-linux-aarch64.tar.gz\n"
-                f"{xc_sha}  CLmFlow-v0.10.0.xcframework.zip\n",
+                f"{mac_sha}  lamflow-v0.10.0-macos-arm64.tar.gz\n"
+                f"{x64_sha}  lamflow-v0.10.0-linux-x86_64.tar.gz\n"
+                f"{arm_sha}  lamflow-v0.10.0-linux-aarch64.tar.gz\n"
+                f"{xc_sha}  CLamFlow-v0.10.0.xcframework.zip\n",
                 encoding="utf-8",
             )
 
-            apple_dir = root / "lmflow-apple"
+            apple_dir = root / "lamflow-apple"
             apple_dir.mkdir()
             (apple_dir / "Package.swift").write_text(
                 f"""
 let package = Package(
   targets: [
     .binaryTarget(
-      name: "CLmFlow",
-      url: "https://github.com/lmflow-ai/lmflow/releases/download/v0.10.0/CLmFlow-v0.10.0.xcframework.zip",
+      name: "CLamFlow",
+      url: "https://github.com/lamflow/lamflow/releases/download/v0.10.0/CLamFlow-v0.10.0.xcframework.zip",
       checksum: "{xc_sha}"
     )
   ]
@@ -289,10 +289,10 @@ let package = Package(
             sizes = root / "ASSET_SIZES.json"
             sizes.write_text(
                 json.dumps({
-                    "CLmFlow-v0.10.0.xcframework.zip": 123456,
-                    "lmflow-v0.10.0-macos-arm64.tar.gz": 234567,
-                    "lmflow-v0.10.0-linux-x86_64.tar.gz": 345678,
-                    "lmflow-v0.10.0-linux-aarch64.tar.gz": 456789,
+                    "CLamFlow-v0.10.0.xcframework.zip": 123456,
+                    "lamflow-v0.10.0-macos-arm64.tar.gz": 234567,
+                    "lamflow-v0.10.0-linux-x86_64.tar.gz": 345678,
+                    "lamflow-v0.10.0-linux-aarch64.tar.gz": 456789,
                 }),
                 encoding="utf-8",
             )
@@ -322,7 +322,7 @@ let package = Package(
                     str(REPO_ROOT / "scripts" / "generate_homebrew_formula.py"),
                     "--version", "v0.10.0",
                     "--checksums", str(sums),
-                    "--out", str(tap_dir / "Formula" / "lmflow.rb"),
+                    "--out", str(tap_dir / "Formula" / "lamflow.rb"),
                 ],
                 check=True,
             )
@@ -341,9 +341,9 @@ let package = Package(
             self.assertEqual(brew_entry["outcome"], "pass")
             self.assertEqual(brew_entry["support_status"], "declared")
             sizes_by_name = {a["name"]: a["size_bytes"] for a in brew_entry["artifacts"]}
-            self.assertEqual(sizes_by_name["lmflow-v0.10.0-macos-arm64.tar.gz"], 234567)
-            self.assertEqual(sizes_by_name["lmflow-v0.10.0-linux-x86_64.tar.gz"], 345678)
-            self.assertEqual(sizes_by_name["lmflow-v0.10.0-linux-aarch64.tar.gz"], 456789)
+            self.assertEqual(sizes_by_name["lamflow-v0.10.0-macos-arm64.tar.gz"], 234567)
+            self.assertEqual(sizes_by_name["lamflow-v0.10.0-linux-x86_64.tar.gz"], 345678)
+            self.assertEqual(sizes_by_name["lamflow-v0.10.0-linux-aarch64.tar.gz"], 456789)
             self.assertEqual(cm.validate_entry(brew_entry), [])
 
     def test_strict_semver_2_0_0_across_python_and_schemas(self) -> None:
@@ -395,10 +395,10 @@ let package = Package(
         matrix_schema = json.loads((REPO_ROOT / "docs" / "release-compat-matrix.schema.json").read_text(encoding="utf-8"))
         schema_semver_patterns = [
             plugin_schema["properties"]["version"]["pattern"],
-            plugin_schema["properties"]["abi"]["properties"]["min_lmflow_version"]["pattern"],
+            plugin_schema["properties"]["abi"]["properties"]["min_lamflow_version"]["pattern"],
             plugin_schema["properties"]["abi"]["properties"]["min_runtime_version"]["pattern"],
             matrix_schema["properties"]["release_candidate"]["properties"]["runtime_version"]["pattern"],
-            matrix_schema["$defs"]["matrixEntry"]["properties"]["declared_min_lmflow_version"]["pattern"],
+            matrix_schema["$defs"]["matrixEntry"]["properties"]["declared_min_lamflow_version"]["pattern"],
         ]
         tag_schema_re = re.compile(matrix_schema["properties"]["release_candidate"]["properties"]["tag"]["pattern"])
         sdk_ver_schema_re = re.compile(matrix_schema["$defs"]["matrixEntry"]["properties"]["sdk_version"]["pattern"])
@@ -411,7 +411,7 @@ let package = Package(
             for pat in schema_semver_patterns:
                 self.assertIsNotNone(re.fullmatch(pat, v), f"schema pattern {pat} rejected {v!r}")
             self.assertEqual(
-                cm.infer_tag_from_sdk_filename(f"lmflow-v{v}-linux-x86_64.tar.gz"),
+                cm.infer_tag_from_sdk_filename(f"lamflow-v{v}-linux-x86_64.tar.gz"),
                 f"v{v}",
             )
 
@@ -427,11 +427,11 @@ let package = Package(
             with self.assertRaises(ValueError):
                 cm.validate_released_sdk_tag(f"v{bad}", sdk_mode="min_released_sdk")
 
-        # Entry declared_min_lmflow_version and build-metadata hyphen is_prerelease checks
-        bad_min_entry = make_entry(declared_min_lmflow_version="v0.5.1")
-        self.assertTrue(any("declared_min_lmflow_version" in e for e in cm.validate_entry(bad_min_entry)))
-        bad_lz_entry = make_entry(declared_min_lmflow_version="01.0.0")
-        self.assertTrue(any("declared_min_lmflow_version" in e for e in cm.validate_entry(bad_lz_entry)))
+        # Entry declared_min_lamflow_version and build-metadata hyphen is_prerelease checks
+        bad_min_entry = make_entry(declared_min_lamflow_version="v0.5.1")
+        self.assertTrue(any("declared_min_lamflow_version" in e for e in cm.validate_entry(bad_min_entry)))
+        bad_lz_entry = make_entry(declared_min_lamflow_version="01.0.0")
+        self.assertTrue(any("declared_min_lamflow_version" in e for e in cm.validate_entry(bad_lz_entry)))
 
         # Build metadata containing a hyphen must NOT mark release as prerelease
         build_only_entry = make_entry(sdk_version="v1.0.0+build-1")
@@ -462,8 +462,8 @@ let package = Package(
             required_entry_ids=[
                 "sdk-consumer:linux-x86_64:rc",
                 "sdk-consumer:linux-aarch64:rc",
-                "plugin:lmflow-onnx:rc:linux-x86_64",
-                "plugin:lmflow-onnx:min-sdk:linux-x86_64",
+                "plugin:lamflow-onnx:rc:linux-x86_64",
+                "plugin:lamflow-onnx:min-sdk:linux-x86_64",
             ],
         )
         self.assertEqual(report["summary"]["overall_gate_status"], "fail")
@@ -475,13 +475,13 @@ let package = Package(
             missing_ids,
             {
                 "sdk-consumer:linux-aarch64:rc",
-                "plugin:lmflow-onnx:rc:linux-x86_64",
-                "plugin:lmflow-onnx:min-sdk:linux-x86_64",
+                "plugin:lamflow-onnx:rc:linux-x86_64",
+                "plugin:lamflow-onnx:min-sdk:linux-x86_64",
             },
         )
 
         # CLI --require-entry with empty entries-dir still produces report and exits 1 under --strict-gate
-        with tempfile.TemporaryDirectory(prefix="lmflow-missing-req-") as td:
+        with tempfile.TemporaryDirectory(prefix="lamflow-missing-req-") as td:
             root = Path(td)
             empty_dir = root / "entries"
             empty_dir.mkdir()
@@ -543,26 +543,26 @@ let package = Package(
         for req_id in (
             "sdk-consumer:linux-x86_64:rc",
             "sdk-consumer:linux-aarch64:rc",
-            "plugin:lmflow-onnx:rc:linux-x86_64",
-            "plugin:lmflow-onnx:min-sdk:linux-x86_64",
-            "plugin:lmflow-whisper:rc:linux-x86_64",
-            "plugin:lmflow-ncnn:rc:linux-x86_64",
-            "plugin:lmflow-llama:rc:linux-x86_64",
-            "plugin:lmflow-tts:rc:linux-x86_64",
+            "plugin:lamflow-onnx:rc:linux-x86_64",
+            "plugin:lamflow-onnx:min-sdk:linux-x86_64",
+            "plugin:lamflow-whisper:rc:linux-x86_64",
+            "plugin:lamflow-ncnn:rc:linux-x86_64",
+            "plugin:lamflow-llama:rc:linux-x86_64",
+            "plugin:lamflow-tts:rc:linux-x86_64",
         ):
             self.assertIn(f"--require-entry {req_id}", compat_yml)
         graduated_blk = job_block(compat_yml, "official-plugins-required")
         self.assertIn("--gate-tier required", graduated_blk)
         self.assertIn("--milestone 2", compat_yml)
         self.assertIn("needs.sdk-consumer.result != 'success'", compat_yml)
-        self.assertIn("needs.plugin-lmflow-onnx.result != 'success'", compat_yml)
+        self.assertIn("needs.plugin-lamflow-onnx.result != 'success'", compat_yml)
         self.assertIn("needs.official-plugins-required.result != 'success'", compat_yml)
 
     def test_milestone_2_graduated_plugins_render_and_block_on_failure(self) -> None:
         m1_ok = make_entry(id="sdk-consumer:linux-x86_64:rc", gate_tier="required", milestone=1, outcome="pass")
         m2_ok = make_entry(
-            id="plugin:lmflow-ncnn:rc:linux-x86_64",
-            component="lmflow-ai/lmflow-ncnn",
+            id="plugin:lamflow-ncnn:rc:linux-x86_64",
+            component="lamflow/lamflow-ncnn",
             kind="official_plugin",
             gate_tier="required",
             milestone=2,
@@ -573,7 +573,7 @@ let package = Package(
             runtime_version="0.12.0-rc.1",
             source_commit=FAKE_COMMIT,
             entries=[m1_ok, m2_ok],
-            required_entry_ids=["sdk-consumer:linux-x86_64:rc", "plugin:lmflow-ncnn:rc:linux-x86_64"],
+            required_entry_ids=["sdk-consumer:linux-x86_64:rc", "plugin:lamflow-ncnn:rc:linux-x86_64"],
             active_milestone=2,
         )
         self.assertEqual(report_ok["summary"]["overall_gate_status"], "pass")
@@ -586,7 +586,7 @@ let package = Package(
             runtime_version="0.12.0-rc.1",
             source_commit=FAKE_COMMIT,
             entries=[m1_ok],
-            required_entry_ids=["sdk-consumer:linux-x86_64:rc", "plugin:lmflow-tts:rc:linux-x86_64"],
+            required_entry_ids=["sdk-consumer:linux-x86_64:rc", "plugin:lamflow-tts:rc:linux-x86_64"],
             active_milestone=2,
         )
         self.assertEqual(report_missing["summary"]["overall_gate_status"], "fail")
@@ -611,8 +611,8 @@ let package = Package(
         for plugin in catalog["plugins"]:
             for tag, rel in plugin["releases"].items():
                 self.assertTrue(
-                    cm.is_strict_semver(rel["min_lmflow_version"]),
-                    f"{plugin['name']}@{tag} invalid min_lmflow_version: {rel.get('min_lmflow_version')!r}",
+                    cm.is_strict_semver(rel["min_lamflow_version"]),
+                    f"{plugin['name']}@{tag} invalid min_lamflow_version: {rel.get('min_lamflow_version')!r}",
                 )
                 for field in ("required_features", "optional_features"):
                     self.assertIn(field, rel, f"{plugin['name']}@{tag} missing {field}")
@@ -625,15 +625,15 @@ let package = Package(
                         )
 
         bad_catalog = json.loads(json.dumps(catalog))
-        bad_catalog["plugins"][0]["releases"][bad_catalog["plugins"][0]["latest"]]["min_lmflow_version"] = "v0.5.1"
+        bad_catalog["plugins"][0]["releases"][bad_catalog["plugins"][0]["latest"]]["min_lamflow_version"] = "v0.5.1"
         errs = cm.validate_plugin_catalog(bad_catalog)
-        self.assertTrue(any("min_lmflow_version" in e for e in errs), errs)
+        self.assertTrue(any("min_lamflow_version" in e for e in errs), errs)
 
         build_py_text = (REPO_ROOT / "docs" / "web" / "build.py").read_text(encoding="utf-8")
         self.assertIn("compat_matrix.validate_plugin_catalog", build_py_text)
 
     def test_download_url_retries_transient_errors_and_writes_atomically(self) -> None:
-        payload = b"lmflow-sdk-payload-bytes"
+        payload = b"lamflow-sdk-payload-bytes"
         expected_sha = hashlib.sha256(payload).hexdigest()
         attempts = {"count": 0}
 
@@ -660,7 +660,7 @@ let package = Package(
             return _FakeResp(payload)
 
         with tempfile.TemporaryDirectory() as td:
-            dest = Path(td) / "lmflow-v0.11.0-linux-x86_64.tar.gz"
+            dest = Path(td) / "lamflow-v0.11.0-linux-x86_64.tar.gz"
             with mock.patch.object(cm.urllib.request, "urlopen", side_effect=fake_urlopen), mock.patch.object(
                 cm.time, "sleep"
             ) as sleep_mock:
@@ -773,7 +773,7 @@ let package = Package(
             return subprocess.CompletedProcess(cmd, returncode=0, stdout=f"{FAKE_COMMIT}\trefs/tags/v0.11.0\n", stderr="")
 
         with mock.patch.object(cm, "run_cmd", side_effect=fake_ls_remote), mock.patch.object(cm.time, "sleep"):
-            sha = cm.resolve_remote_commit("lmflow-ai/lmflow", "v0.11.0", retries=3, backoff_s=0.1)
+            sha = cm.resolve_remote_commit("lamflow/lamflow", "v0.11.0", retries=3, backoff_s=0.1)
         self.assertEqual(sha, FAKE_COMMIT)
         self.assertEqual(ls_calls["count"], 2)
 
@@ -793,7 +793,7 @@ let package = Package(
                 return subprocess.CompletedProcess(cmd, returncode=0, stdout="", stderr="")
 
             with mock.patch.object(cm, "run_cmd", side_effect=fake_clone), mock.patch.object(cm.time, "sleep"):
-                cm.clone_repo_shallow("https://github.com/lmflow-ai/lmflow-onnx.git", "v0.9.0", target, retries=3, backoff_s=0.1)
+                cm.clone_repo_shallow("https://github.com/lamflow/lamflow-onnx.git", "v0.9.0", target, retries=3, backoff_s=0.1)
             self.assertEqual(clone_calls["count"], 2)
             self.assertTrue((target / "plugin.yaml").is_file())
             self.assertFalse((target / "partial.tmp").exists())
@@ -810,7 +810,7 @@ let package = Package(
             with mock.patch.object(cm, "run_cmd", side_effect=fake_missing_branch), mock.patch.object(cm.time, "sleep"):
                 with self.assertRaises(subprocess.CalledProcessError):
                     cm.clone_repo_shallow(
-                        "https://github.com/lmflow-ai/lmflow-onnx.git", "v9.9.9", Path(td) / "missing", retries=3, backoff_s=0.1
+                        "https://github.com/lamflow/lamflow-onnx.git", "v9.9.9", Path(td) / "missing", retries=3, backoff_s=0.1
                     )
             self.assertEqual(missing_calls["count"], 1)
 

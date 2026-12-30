@@ -1,0 +1,33 @@
+#![allow(clippy::missing_safety_doc)]
+use super::*;
+
+#[no_mangle]
+pub unsafe extern "C" fn lamflow_graph_observe(
+    g: *mut LamFlowGraph,
+    port: *const c_char,
+    cb: Option<unsafe extern "C" fn(*mut c_void, LamFlowPacket)>,
+    user: *mut c_void,
+) -> i32 {
+    lamflow_graph_observe_ex(g, port, false, cb, user)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn lamflow_graph_observe_ex(
+    g: *mut LamFlowGraph,
+    port: *const c_char,
+    observe_timestamp_bounds: bool,
+    cb: Option<unsafe extern "C" fn(*mut c_void, LamFlowPacket)>,
+    user: *mut c_void,
+) -> i32 {
+    guard(|| {
+        let Some(f) = cb else {
+            return fail(Error::InvalidArg("callback is null".into()));
+        };
+        let Some(name) = cstr(port) else {
+            return fail(Error::InvalidArg("port name is null".into()));
+        };
+        with_graph(g, |gr| {
+            to_status(gr.observe_c(name, f, user, observe_timestamp_bounds))
+        })
+    })
+}

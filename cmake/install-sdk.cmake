@@ -1,64 +1,64 @@
 # Install the native SDK: public headers, pure Rust core, optional kernels, and
-# the complete shared library selected by LMFLOW_BUILD_SHARED_LIBS.
+# the complete shared library selected by LAMFLOW_BUILD_SHARED_LIBS.
 
 install(FILES
-    "${LMFLOW_SRC}/include/lmflow/flow.h"
-    "${LMFLOW_SRC}/include/lmflow/flow.hpp"
-    "${LMFLOW_SRC}/include/lmflow/flow_platform_log.hpp"
-    "${LMFLOW_SRC}/include/lmflow/gpu_buffer.h"
-    "${LMFLOW_SRC}/include/lmflow/gpu_buffer.hpp"
-    "${LMFLOW_SRC}/include/lmflow/mat.hpp"
-    "${LMFLOW_SRC}/include/lmflow/plugin.h"
-    "${LMFLOW_SRC}/include/lmflow/plugin.hpp"
-    DESTINATION include/lmflow)
+    "${LAMFLOW_SRC}/include/lamflow/flow.h"
+    "${LAMFLOW_SRC}/include/lamflow/flow.hpp"
+    "${LAMFLOW_SRC}/include/lamflow/flow_platform_log.hpp"
+    "${LAMFLOW_SRC}/include/lamflow/gpu_buffer.h"
+    "${LAMFLOW_SRC}/include/lamflow/gpu_buffer.hpp"
+    "${LAMFLOW_SRC}/include/lamflow/mat.hpp"
+    "${LAMFLOW_SRC}/include/lamflow/plugin.h"
+    "${LAMFLOW_SRC}/include/lamflow/plugin.hpp"
+    DESTINATION include/lamflow)
 
 # Cargo owns the pure Rust archive, so install it as a file rather than a CMake target.
-install(FILES "${LMFLOW_CORE_LIB}"
+install(FILES "${LAMFLOW_CORE_LIB}"
     DESTINATION lib
-    RENAME "${LMFLOW_CORE_INSTALL_FILENAME}")
+    RENAME "${LAMFLOW_CORE_INSTALL_FILENAME}")
 
-install(TARGETS lmflow_kernels_archive
+install(TARGETS lamflow_kernels_archive
     ARCHIVE DESTINATION lib)
 
-if(LMFLOW_BUILD_SHARED_LIBS)
-  install(TARGETS lmflow_core_shared lmflow_complete
+if(LAMFLOW_BUILD_SHARED_LIBS)
+  install(TARGETS lamflow_core_shared lamflow_complete
       RUNTIME DESTINATION bin
       LIBRARY DESTINATION lib
       ARCHIVE DESTINATION lib)
 endif()
 
-if(LMFLOW_BUILD_CLI)
-  install(PROGRAMS "${_lmflow_cli_binary}"
+if(LAMFLOW_BUILD_CLI)
+  install(PROGRAMS "${_lamflow_cli_binary}"
       DESTINATION bin
-      RENAME "lmflow${CMAKE_EXECUTABLE_SUFFIX}")
+      RENAME "lamflow${CMAKE_EXECUTABLE_SUFFIX}")
   if(WIN32)
-    install(FILES "${_lmflow_cli_import_lib}"
+    install(FILES "${_lamflow_cli_import_lib}"
         DESTINATION lib
-        RENAME "lmflow_cli.lib")
+        RENAME "lamflow_cli.lib")
   endif()
 endif()
 
-if(LMFLOW_BUILD_CLI)
-  install(TARGETS lmflow_cpp_plugin
+if(LAMFLOW_BUILD_CLI)
+  install(TARGETS lamflow_cpp_plugin
       RUNTIME DESTINATION bin/kernels
       LIBRARY DESTINATION bin/kernels)
 endif()
 
-if(_lmflow_build_cli_ffmpeg_plugins)
-  install(TARGETS lmflow_audio_plugin lmflow_video_plugin
+if(_lamflow_build_cli_ffmpeg_plugins)
+  install(TARGETS lamflow_audio_plugin lamflow_video_plugin
       RUNTIME DESTINATION bin/kernels
       LIBRARY DESTINATION bin/kernels)
 endif()
 
 include(CMakePackageConfigHelpers)
 configure_package_config_file(
-    "${LMFLOW_ROOT}/cmake/lmflowConfig.cmake.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/lmflowConfig.cmake"
-    INSTALL_DESTINATION lib/cmake/lmflow)
+    "${LAMFLOW_ROOT}/cmake/lamflowConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/lamflowConfig.cmake"
+    INSTALL_DESTINATION lib/cmake/lamflow)
 write_basic_package_version_file(
-    "${CMAKE_CURRENT_BINARY_DIR}/lmflowConfigVersion.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/lamflowConfigVersion.cmake"
     VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
 install(FILES
-    "${CMAKE_CURRENT_BINARY_DIR}/lmflowConfig.cmake"
-    "${CMAKE_CURRENT_BINARY_DIR}/lmflowConfigVersion.cmake"
-    DESTINATION lib/cmake/lmflow)
+    "${CMAKE_CURRENT_BINARY_DIR}/lamflowConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/lamflowConfigVersion.cmake"
+    DESTINATION lib/cmake/lamflow)

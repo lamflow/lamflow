@@ -1,7 +1,7 @@
 # 生成三端 API 文档并发到 GitHub Pages。
 # 前提(仓库管理员一次性):Settings → Pages → Source 选 "GitHub Actions"。
 #
-# 文档站 https://lmflow-ai.github.io/lmflow/ 的构成:
+# 文档站 https://lamflow.github.io/lamflow/ 的构成:
 #   /                手写英文门户首页          docs/web/index.md             → build.py
 #   /install/        全渠道安装指南            docs/installation.md          → build.py
 #   /rust/           Rust API(跟 main)       cargo doc --no-deps
@@ -36,7 +36,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with: { submodules: recursive }   # third_party/pybind11:建扩展要用
+        with:
+          submodules: recursive   # third_party/pybind11:建扩展要用
+          fetch-depth: 0          # 为 sitemap.xml 和 JSON-LD 提供准确的逐页 lastmod 日期
       - uses: dtolnay/rust-toolchain@stable
       - uses: ./.github/actions/rust-cache
       - uses: actions/setup-python@v7
@@ -49,7 +51,7 @@ jobs:
         with:
           packages: pkg-config libavformat-dev libavcodec-dev libavutil-dev libavdevice-dev libswresample-dev libswscale-dev
           key: docs-ffmpeg-dev
-      - name: 装 lmflow(带扩展)+ pdoc
+      - name: 装 lamflow(带扩展)+ pdoc
         run: |
           python -m pip install .          # scikit-build-core:cargo 引擎 + pybind11 扩展
           python -m pip install pdoc       # 顺带带来 markdown2 / pygments,供 build.py 用
@@ -58,30 +60,49 @@ jobs:
         # -D warnings 让失效的 intra-doc 链接直接失败。
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --manifest-path lmflow/core/Cargo.toml
+        run: cargo doc --no-deps --manifest-path lamflow/core/Cargo.toml
       - name: build.py 生成首页 / C++ 指南 / 设计文档
         run: python docs/web/build.py site
       - name: 合入 rustdoc 产出
         # `/.` 只合并内容,不会删掉 build.py 写的 site/rust/index.html 重定向壳
-        # (cargo doc 的产出根目录本身没有 index.html,真入口是 lmflow/index.html)。
+        # (cargo doc 的产出根目录本身没有 index.html,真入口是 lamflow/index.html)。
         run: |
-          cp -R lmflow/core/target/doc/. site/rust/
+          cp -R lamflow/core/target/doc/. site/rust/
           rm -f site/rust/.lock          # cargo 的锁文件,不该发布
-      - name: pdoc 生成 Python API 文档(内省已装的 lmflow 包)
-        run: python -m pdoc lmflow -o site/python
+      - name: pdoc 生成 Python API 文档(内省已装的 lamflow 包)
+        run: python -m pdoc lamflow -o site/python
       - name: 校验站点产物齐全
         # 宁可构建失败,也不要把半成品站点静默发布出去。
         run: |
-          for f in index.html sitemap.xml style.css highlight.css plugins.json install.sh install.ps1 \
+          for f in index.html sitemap.xml og-card.png style.css highlight.css plugins.json install.sh install.ps1 \
                    install/index.html cpp/index.html plugins/index.html \
                    control-plane/index.html gpu/index.html voice-assistant/index.html \
                    qualification/index.html deep-dive/index.html design/index.html \
-                   rust/index.html rust/lmflow/index.html \
-                   python/index.html python/lmflow.html; do
+                   rust/index.html rust/lamflow/index.html \
+                   python/index.html python/lamflow.html; do
             [ -f "site/$f" ] || { echo "缺少产物:site/$f"; exit 1; }
           done
           python -c "import json; d = json.load(open('site/plugins.json')); assert d['schema_version'] == 1 and len(d['plugins']) >= 3"
-          python -c "import xml.etree.ElementTree as ET; ET.parse('site/sitemap.xml')"
+          python - <<'PY'
+          import json, re, xml.etree.ElementTree as ET
+          from pathlib import Path
+          ns = {'sm': 'http://www.sitemaps.org/schemas/sitemap/0.9'}
+          tree = ET.parse('site/sitemap.xml')
+          urls = tree.findall('sm:url', ns)
+          assert len(urls) >= 13, f"expected >=13 sitemap URLs, got {len(urls)}"
+          for u in urls:
+              loc = u.findtext('sm:loc', default='', namespaces=ns)
+              assert loc.startswith('https://lamflow.github.io/lamflow/'), f"bad loc: {loc}"
+          for rel in ['index.html', 'install/index.html', 'cpp/index.html', 'deep-dive/index.html', 'design/index.html']:
+              txt = Path('site', rel).read_text(encoding='utf-8')
+              assert 'rel="canonical"' in txt, f"missing canonical in {rel}"
+              assert 'og:image' in txt and 'og-card.png' in txt, f"missing og:image in {rel}"
+              assert 'twitter:card' in txt, f"missing twitter:card in {rel}"
+              m = re.search(r'<script type="application/ld\+json">(.*?)</script>', txt, re.S)
+              assert m, f"missing JSON-LD in {rel}"
+              ld = json.loads(m.group(1))
+              assert ld.get('@context') == 'https://schema.org' and ld.get('@graph'), f"invalid JSON-LD in {rel}"
+          PY
           echo "站点产物齐全"
       - uses: actions/upload-pages-artifact@v5
         with: { path: site }

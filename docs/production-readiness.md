@@ -2,7 +2,7 @@
 
 ## Performance benchmarks
 
-Run the Rust benchmark suites from `lmflow/core`:
+Run the Rust benchmark suites from `lamflow/core`:
 
 ```sh
 cargo bench --bench packet
@@ -24,21 +24,21 @@ comparable.
 The production Python example also exercises the complete path:
 
 ```sh
-PYTHONPATH=.pydeps:lmflow/python python3 \
-  lmflow/examples/python/production_route_async/production_route_async.py
+PYTHONPATH=.pydeps:lamflow/python python3 \
+  lamflow/examples/python/production_route_async/production_route_async.py
 ```
 
 ## Cross-language metadata API
 
 | Capability | Rust | C | C++ | Python |
 | --- | --- | --- | --- | --- |
-| Set scalar/string | `Packet::set_metadata` | `lmflow_packet_set_metadata_*` | `Packet::SetMetadata` | `Packet.set_metadata` |
-| Read scalar/string | `metadata_value` | `lmflow_packet_metadata_*` | `Packet::Metadata` | `Packet.metadata` |
-| Test key existence | `has_metadata` | `lmflow_packet_has_metadata` | `Packet::HasMetadata` | `Packet.has_metadata` |
-| Remove key | `remove_metadata` | `lmflow_packet_remove_metadata` | `Packet::RemoveMetadata` | `Packet.remove_metadata` |
+| Set scalar/string | `Packet::set_metadata` | `lamflow_packet_set_metadata_*` | `Packet::SetMetadata` | `Packet.set_metadata` |
+| Read scalar/string | `metadata_value` | `lamflow_packet_metadata_*` | `Packet::Metadata` | `Packet.metadata` |
+| Test key existence | `has_metadata` | `lamflow_packet_has_metadata` | `Packet::HasMetadata` | `Packet.has_metadata` |
+| Remove key | `remove_metadata` | `lamflow_packet_remove_metadata` | `Packet::RemoveMetadata` | `Packet.remove_metadata` |
 | Enumerate keys | `metadata_keys` | `metadata_count/key_at` | `Packet::MetadataKeys` | `Packet.metadata_keys` |
 
-The C ABI `LMFlowPacket` layout is unchanged. Metadata is stored in a separate copy-on-write map;
+The C ABI `LamFlowPacket` layout is unchanged. Metadata is stored in a separate copy-on-write map;
 adding, removing, or enumerating metadata never copies the payload.
 
 Supported values are bool, signed 64-bit integer, double, and UTF-8 string. Metadata setters require
@@ -49,14 +49,14 @@ an owned engine packet. Borrowed input packets should be copied or taken before 
 Use static validation before deployment:
 
 ```sh
-lmflow check-config graph.yaml --json
-lmflow check-config graph.yaml --dot > plan.dot
+lamflow check-config graph.yaml --json
+lamflow check-config graph.yaml --dot > plan.dot
 ```
 
-For self-contained CLI runs, export runtime diagnostic DOT, Prometheus metrics, and a Chrome Trace directly from `lmflow run`:
+For self-contained CLI runs, export runtime diagnostic DOT, Prometheus metrics, and a Chrome Trace directly from `lamflow run`:
 
 ```sh
-lmflow run graph.yaml --trace trace.json --diag-dot diag.dot --metrics-out metrics.prom --json
+lamflow run graph.yaml --trace trace.json --diag-dot diag.dot --metrics-out metrics.prom --json
 ```
 
 `--trace <path>` automatically enables a bounded trace ring (`65536` entries) when `trace_capacity` is unset in YAML (or preserves an explicit `trace_capacity`); `--diag-dot <path>` and `--metrics-out <path>` automatically enable `stats: full` when no stats level is configured. All three artifacts are still written on controlled runtime failures and `SIGTERM`/`SIGINT` cancellation so you can inspect failure timelines, backpressure, and termination state.
@@ -64,7 +64,7 @@ lmflow run graph.yaml --trace trace.json --diag-dot diag.dot --metrics-out metri
 Use runtime diagnostics from host code during a canary run:
 
 ```python
-graph.to_dot(lmflow.DotView.DIAGNOSTICS)
+graph.to_dot(lamflow.DotView.DIAGNOSTICS)
 ```
 
 The diagnostic graph includes queue/backpressure state, executor saturation, route rule hit counts,
@@ -88,7 +88,7 @@ Every Initialize/BeginRun/Process/EndRun/Shutdown callback records one span; the
 stays bounded — the capacity is in *entries*, and one span is 40 bytes, so 4096 entries is about 160 KB.
 Enabling it forces `stats: full` (per-call timing is required), so it is a profiling aid,
 not a steady-state production setting. The same export is available from C
-(`lmflow_graph_to_chrome_trace`) and the Rust `Graph`. With tracing off, the exporter returns a valid
+(`lamflow_graph_to_chrome_trace`) and the Rust `Graph`. With tracing off, the exporter returns a valid
 empty trace.
 
 Recommended production checks:
@@ -119,19 +119,19 @@ Maintained Docker and systemd reference files, a finite smoke-test graph, and a 
 
 ## Host-facing health and readiness contract
 
-LMFlow exposes lifecycle and diagnostic primitives; the embedding application owns the health endpoint, supervisor integration, readiness policy, and any external dependency checks. The Core does not run an HTTP server and the one-shot CLI is not a live health service.
+LamFlow exposes lifecycle and diagnostic primitives; the embedding application owns the health endpoint, supervisor integration, readiness policy, and any external dependency checks. The Core does not run an HTTP server and the one-shot CLI is not a live health service.
 
 ### Signals and ownership
 
 Keep three independent signals rather than collapsing them into one boolean:
 
-1. **Liveness (host-owned):** whether the process and its control/event loop are responsive. A graph state of `Running` is not proof that the host event loop is responsive, and a blocked native callback cannot be forcibly preempted by LMFlow.
+1. **Liveness (host-owned):** whether the process and its control/event loop are responsive. A graph state of `Running` is not proof that the host event loop is responsive, and a blocked native callback cannot be forcibly preempted by LamFlow.
 2. **Readiness (host-owned, informed by Runtime):** whether the host is prepared to accept new work. Require successful configuration/plugin preflight, graph construction, required external dependency checks, and a successful `Graph::start()`. Clear readiness before reset, drain, cancellation, or final shutdown. A graph that has completed or is draining is not ready for new work.
 3. **Runtime condition (Runtime-reported):** lifecycle state, run termination, cleanup report, and queue/node diagnostics. These explain what the graph is doing; they do not replace process liveness.
 
 ### State mapping
 
-Rust exposes `Graph::state()` / `State`; the stable C ABI exposes `lmflow_graph_state()` / `LMFlowGraphState`. The C numeric values are part of the existing ABI:
+Rust exposes `Graph::state()` / `State`; the stable C ABI exposes `lamflow_graph_state()` / `LamFlowGraphState`. The C numeric values are part of the existing ABI:
 
 | Runtime state | C value | Suggested host interpretation |
 |---|---:|---|
@@ -153,13 +153,13 @@ Rust exposes `Graph::termination() -> Option<RunTermination>` and `Graph::cleanu
 
 Cleanup failures are collected independently in `CleanupReport` (for example, `EndRun` or `Shutdown` callback failures). Do not overwrite a primary `Error` or `Cancelled` result with a cleanup error, and do not report a normal completion as fully clean if the cleanup report is non-empty. Hosts should publish both fields separately, for example `termination=normal` and `cleanup_failures=1`.
 
-The stable C ABI provides corresponding surfaces: `lmflow_graph_termination()` with `LMFLOW_TERMINATION_NORMAL/ERROR/CANCELLED` (returning `LMFLOW_ERR_WOULD_BLOCK` until a termination reason has been claimed), `lmflow_graph_cleanup_report_json()`, and `lmflow_graph_last_error()`. Strings returned through `error_out` and `lmflow_graph_cleanup_report_json()` point to thread-local engine-owned buffers that are overwritten by subsequent calls on the same thread; copy them if they must outlive the call. Use `lmflow_graph_last_error()` for graph-associated diagnostics; `lmflow_last_error()` is thread-local and is not a substitute for reading an error produced on a worker thread.
+The stable C ABI provides corresponding surfaces: `lamflow_graph_termination()` with `LAMFLOW_TERMINATION_NORMAL/ERROR/CANCELLED` (returning `LAMFLOW_ERR_WOULD_BLOCK` until a termination reason has been claimed), `lamflow_graph_cleanup_report_json()`, and `lamflow_graph_last_error()`. Strings returned through `error_out` and `lamflow_graph_cleanup_report_json()` point to thread-local engine-owned buffers that are overwritten by subsequent calls on the same thread; copy them if they must outlive the call. Use `lamflow_graph_last_error()` for graph-associated diagnostics; `lamflow_last_error()` is thread-local and is not a substitute for reading an error produced on a worker thread.
 
 ### Backpressure is not automatically failure
 
 The public graph states do not contain a separate `Backpressured` state. A graph may remain `Running` while bounded queues apply backpressure or a producer waits for downstream capacity. Treat that as a runtime condition, not an automatic failure or liveness failure. Hosts may expose a degraded condition or withdraw readiness only under an explicit workload-specific policy (for example, sustained queue saturation beyond an operational threshold).
 
-Use existing diagnostics rather than inventing a second status counter: Rust diagnostic DOT via `Graph::to_dot_with_view(DotView::Diagnostics)`; C node/queue statistics such as `lmflow_graph_node_stats()`, queue-depth and dropped-count queries; and the existing total-queued/backpressure fields. `wait_until_idle_timeout()` reports a momentary absence of in-flight work; it does not mean the graph is complete, the host is live, or the graph is ready.
+Use existing diagnostics rather than inventing a second status counter: Rust diagnostic DOT via `Graph::to_dot_with_view(DotView::Diagnostics)`; C node/queue statistics such as `lamflow_graph_node_stats()`, queue-depth and dropped-count queries; and the existing total-queued/backpressure fields. `wait_until_idle_timeout()` reports a momentary absence of in-flight work; it does not mean the graph is complete, the host is live, or the graph is ready.
 
 ### Start, reset, drain, and shutdown transitions
 
@@ -174,7 +174,7 @@ Use existing diagnostics rather than inventing a second status counter: Rust dia
 This example shows classification using existing public APIs; the host still owns liveness and external dependency checks:
 
 ```rust
-use lmflow::{Graph, RunTermination, State};
+use lamflow::{Graph, RunTermination, State};
 
 fn graph_condition(graph: &Graph) -> &'static str {
     match graph.state() {
@@ -205,10 +205,10 @@ fn graph_condition(graph: &Graph) -> &'static str {
 
 ### CLI boundary and telemetry endpoints
 
-`lmflow check-config graph.yaml --json` is a static preflight, not a live readiness probe. `lmflow run graph.yaml --json` reports the outcome of one self-contained execution after it finishes (including separate `summary.termination` and `summary.cleanup_failures` fields); do not use a second `lmflow run` invocation as a health check for an already-running graph.
+`lamflow check-config graph.yaml --json` is a static preflight, not a live readiness probe. `lamflow run graph.yaml --json` reports the outcome of one self-contained execution after it finishes (including separate `summary.termination` and `summary.cleanup_failures` fields); do not use a second `lamflow run` invocation as a health check for an already-running graph.
 
 Pull-based Prometheus and OpenTelemetry OTLP/JSON metrics plus liveness/readiness probes are provided without adding any hot-path scheduler overhead:
 
-- **CLI live server (`lmflow run --ui [addr]`):** read-only by default, serving `GET/HEAD /healthz` (`200 OK` liveness), `GET/HEAD /readyz` (`200 OK` only when `state == "running"` and `last_error == null`, otherwise `503 Service Unavailable`), `GET/HEAD /metrics` (Prometheus exposition v0.0.4), and `GET/HEAD /api/otlp/metrics` (OpenTelemetry OTLP/HTTP JSON v1).
-- **CLI one-shot export (`lmflow run --metrics-out <path>`):** writes the final Prometheus v0.0.4 snapshot at run completion, failure, or `SIGTERM`/`SIGINT` cancellation.
-- **Python embedding host (`lmflow.metrics`):** `render_prometheus()`, `render_otlp_metrics()`, and `PrometheusExporter.serve()` serving `/metrics`, `/api/otlp/metrics`, `/healthz`, and `/readyz`.
+- **CLI live server (`lamflow run --ui [addr]`):** read-only by default, serving `GET/HEAD /healthz` (`200 OK` liveness), `GET/HEAD /readyz` (`200 OK` only when `state == "running"` and `last_error == null`, otherwise `503 Service Unavailable`), `GET/HEAD /metrics` (Prometheus exposition v0.0.4), and `GET/HEAD /api/otlp/metrics` (OpenTelemetry OTLP/HTTP JSON v1).
+- **CLI one-shot export (`lamflow run --metrics-out <path>`):** writes the final Prometheus v0.0.4 snapshot at run completion, failure, or `SIGTERM`/`SIGINT` cancellation.
+- **Python embedding host (`lamflow.metrics`):** `render_prometheus()`, `render_otlp_metrics()`, and `PrometheusExporter.serve()` serving `/metrics`, `/api/otlp/metrics`, `/healthz`, and `/readyz`.

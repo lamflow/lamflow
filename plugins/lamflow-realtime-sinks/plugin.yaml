@@ -1,0 +1,10 @@
+name: lamflow-realtime-sinks
+version: 0.1.0
+abi_version: 3
+core_abi_version: 6
+description: Real-time audio I/O (PulseAudio/ALSA/CoreAudio/WAV) and MJPEG HTTP live preview sinks for LamFlow
+kernels:
+  - AudioPlaybackSink
+  - AudioCaptureSource
+  - MjpegHttpSink
+  - SyntheticVideoSource

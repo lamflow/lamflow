@@ -2,14 +2,14 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-28
-- **Issue:** [#670](https://github.com/lmflow-ai/lmflow/issues/670)
+- **Issue:** [#670](https://github.com/lamflow/lamflow/issues/670)
 - **Related decisions:** ADR #11, #19, #20, #30, #36, #41
-- **Affected code:** `lmflow/core/src/config.rs`, `lmflow/core/src/dot.rs`, `lmflow/core/src/graph/{admission,backpressure,build,lifecycle,node,scheduler,introspect,dot/mod,dot/snapshot}.rs`, `lmflow/core/src/expand.rs`, `lmflow/core/src/graph.rs`, `lmflow/core/src/graph/poller.rs` (semantic reference), `lmflow/core/src/ffi/graph/diagnostics.rs`, `lmflow/cli/src/{main,ui}.rs`, `lmflow/cli/src/ui_index.html`, `docs/lmflow-config.schema.json`, SDK bindings/docs, examples and `.agents/skills/lmflow/`.
+- **Affected code:** `lamflow/core/src/config.rs`, `lamflow/core/src/dot.rs`, `lamflow/core/src/graph/{admission,backpressure,build,lifecycle,node,scheduler,introspect,dot/mod,dot/snapshot}.rs`, `lamflow/core/src/expand.rs`, `lamflow/core/src/graph.rs`, `lamflow/core/src/graph/poller.rs` (semantic reference), `lamflow/core/src/ffi/graph/diagnostics.rs`, `lamflow/cli/src/{main,ui}.rs`, `lamflow/cli/src/ui_index.html`, `docs/lamflow-config.schema.json`, SDK bindings/docs, examples and `.agents/skills/lamflow/`.
 - **Compatibility:** Graph YAML breaking change; Core ABI v6 and Plugin ABI v3 remain unchanged.
 
 ## Context
 
-LMFlow currently exposes two independent mechanisms for forward-input queue behavior:
+LamFlow currently exposes two independent mechanisms for forward-input queue behavior:
 
 1. `input_policy.type: fixed_size` gives a node's forward input queues a bounded, lossy, drop-oldest behavior.
 2. `input_queues` configures bounded, lossless queues. On internal edges when full, producers retain their output staging, release the executor worker, and resume after downstream capacity becomes available.
@@ -195,7 +195,7 @@ For the unified configuration, any explicit per-port entry targeting a back-edge
 - Rate-limit logs independently by `(consumer node, input port, cause)`: log the first drop and then power-of-two per-key totals. Include the edge aggregate in each emitted warning so one port/cause cannot suppress another's first warning.
 - Cooperative `block` is backpressure, not a drop. Feedback-register and sticky overwrite/retirement causes remain distinct.
 - Populate DOT input-port pressure `dropped` from per-port counters instead of hard-coded zero.
-- Keep `LMFlowInputQueueStats` C ABI layout/functions unchanged. Its existing `packet_capacity` field now reports the finite capacity for lossy ports (previously the `fixed_size` path reported 0); `reserved_packets`, `blocked`, `block_events`, and blocked durations remain zero for lossy ports. Document/test this observable change, including CLI queue-watermark rendering.
+- Keep `LamFlowInputQueueStats` C ABI layout/functions unchanged. Its existing `packet_capacity` field now reports the finite capacity for lossy ports (previously the `fixed_size` path reported 0); `reserved_packets`, `blocked`, `block_events`, and blocked durations remain zero for lossy ports. Document/test this observable change, including CLI queue-watermark rendering.
 - Do not add C ABI fields for per-cause counters; keep those internal/Rust diagnostics.
 
 ### 10. Graph-wide memory protection
@@ -382,41 +382,41 @@ The design is sufficiently specified to begin implementation once the ADR is acc
 
 ### Core configuration and preflight
 
-- `lmflow/core/src/config.rs` (`GraphConfig` + `GraphPlan`)
+- `lamflow/core/src/config.rs` (`GraphConfig` + `GraphPlan`)
   - Add a snake-case `OverflowPolicy` enum with `Block` default; add node-default and optional per-port overflow fields.
-  - Perform all effective `{ packets, overflow }` resolution and validation once in `GraphPlan` (which already resolves `edges[edge].graph_input`, producers, and consumers for both `lmflow check-config` / `preflight_*` and runtime build, preserving single-source parity).
+  - Perform all effective `{ packets, overflow }` resolution and validation once in `GraphPlan` (which already resolves `edges[edge].graph_input`, producers, and consumers for both `lamflow check-config` / `preflight_*` and runtime build, preserving single-source parity).
   - Reject lossy+unbounded, `latest` capacity other than 1 (including omitted `packets` inheriting a non-1 default), bounded `block` on direct graph-input edges, non-default queue settings on nodes with no ordinary forward inputs, unknown ports, any special-input per-port entry, non-default queue settings on inline block stages, and non-default queue settings on subgraph instances.
   - Remove `fixed_size` from accepted `input_policy.type`; retain `input_policy.capacity` for Batch only.
   - Preserve single-input Batch hard error and multi-input diagnostic warning; update both messages to refer to effective queue capacity, not only lossless queues.
-- `lmflow/core/src/expand.rs`: reject non-default `input_queues` on subgraph instance nodes, including non-default overflow.
-- `docs/lmflow-config.schema.json`: remove `fixed_size`; add overflow to node/per-port schema; enforce `latest` capacity 1 where locally expressible; constrain `blockInputQueues` to `packets: 0`, no per-port entries, and `overflow: block`. Rust `GraphPlan` preflight is authoritative for inherited effective pairs, zero-forward-input nodes, and graph-input edge topology.
-- `lmflow/core/src/graph/build.rs`: consume the effective `(capacity, overflow)` already validated by `GraphPlan` when constructing `InputPort` (do not duplicate graph-input validation in `build.rs`).
-- `lmflow/core/src/graph/admission.rs` / `scheduler.rs`: preserve current `send/try_send` ingress admission; no new per-port block waiting. Tests verify global watermark behavior and lossy dispatch at graph ingress.
+- `lamflow/core/src/expand.rs`: reject non-default `input_queues` on subgraph instance nodes, including non-default overflow.
+- `docs/lamflow-config.schema.json`: remove `fixed_size`; add overflow to node/per-port schema; enforce `latest` capacity 1 where locally expressible; constrain `blockInputQueues` to `packets: 0`, no per-port entries, and `overflow: block`. Rust `GraphPlan` preflight is authoritative for inherited effective pairs, zero-forward-input nodes, and graph-input edge topology.
+- `lamflow/core/src/graph/build.rs`: consume the effective `(capacity, overflow)` already validated by `GraphPlan` when constructing `InputPort` (do not duplicate graph-input validation in `build.rs`).
+- `lamflow/core/src/graph/admission.rs` / `scheduler.rs`: preserve current `send/try_send` ingress admission; no new per-port block waiting. Tests verify global watermark behavior and lossy dispatch at graph ingress.
 
 ### Runtime and scheduler
 
-- `lmflow/core/src/graph/node.rs`: store effective policy per ordinary input; implement block/drop_oldest/drop_newest/latest. Return evicted and rejected payloads for deferred disposal. Update bytes/global accounting only for actual queue insertions/removals.
-- `lmflow/core/src/graph/backpressure.rs`: reserve only block ports; preserve producer-flush-wide rollback. Add internal per-port/per-cause counters and reset them with input queue stats.
-- `lmflow/core/src/graph/scheduler.rs`: dispatch by effective per-port policy; preserve lock ordering and bound advancement. Rate-limit logs per (consumer, port, cause), include edge aggregate. Clear stale `batch_wait` and cancel its wake generation when `batch_readiness` returns `NotReady` (without resetting active deadlines on evictions that leave surviving aligned rounds). Release all deferred payloads before `schedule_consumers(edge)`.
-- `lmflow/core/src/graph/lifecycle.rs`: ensure `Graph::reset()` resets per-port/per-cause drop and rate-limit counters.
-- `lmflow/core/src/dot.rs`, `lmflow/core/src/graph/dot/mod.rs`, `lmflow/core/src/graph/dot/snapshot.rs`: update static DOT queue labels for overflow policy, remove `InputPolicy::FixedSize` match arm, and populate input-port `DotPressureCounters.dropped` from per-port totals.
-- `lmflow/core/src/graph.rs`, `lmflow/core/src/ffi/graph/diagnostics.rs`, Python/Web bindings: keep C ABI layout/functions unchanged; document lossy `packet_capacity` reporting finite capacity while reservation/block fields remain zero.
-- `lmflow/cli/src/{main,ui}.rs`, `lmflow/cli/src/ui_index.html`: verify queue-watermark rendering with the new lossy packet capacity.
+- `lamflow/core/src/graph/node.rs`: store effective policy per ordinary input; implement block/drop_oldest/drop_newest/latest. Return evicted and rejected payloads for deferred disposal. Update bytes/global accounting only for actual queue insertions/removals.
+- `lamflow/core/src/graph/backpressure.rs`: reserve only block ports; preserve producer-flush-wide rollback. Add internal per-port/per-cause counters and reset them with input queue stats.
+- `lamflow/core/src/graph/scheduler.rs`: dispatch by effective per-port policy; preserve lock ordering and bound advancement. Rate-limit logs per (consumer, port, cause), include edge aggregate. Clear stale `batch_wait` and cancel its wake generation when `batch_readiness` returns `NotReady` (without resetting active deadlines on evictions that leave surviving aligned rounds). Release all deferred payloads before `schedule_consumers(edge)`.
+- `lamflow/core/src/graph/lifecycle.rs`: ensure `Graph::reset()` resets per-port/per-cause drop and rate-limit counters.
+- `lamflow/core/src/dot.rs`, `lamflow/core/src/graph/dot/mod.rs`, `lamflow/core/src/graph/dot/snapshot.rs`: update static DOT queue labels for overflow policy, remove `InputPolicy::FixedSize` match arm, and populate input-port `DotPressureCounters.dropped` from per-port totals.
+- `lamflow/core/src/graph.rs`, `lamflow/core/src/ffi/graph/diagnostics.rs`, Python/Web bindings: keep C ABI layout/functions unchanged; document lossy `packet_capacity` reporting finite capacity while reservation/block fields remain zero.
+- `lamflow/cli/src/{main,ui}.rs`, `lamflow/cli/src/ui_index.html`: verify queue-watermark rendering with the new lossy packet capacity.
 
 ### Tests and compatibility surfaces
 
-- Configuration: `lmflow/core/tests/config_preflight.rs`, schema parity tests, and graph-input admission tests. Cover the full effective-value truth table, no-forward-input nodes, inline block stages, subgraph instances, special inputs, and graph-input direct bounded-`block` rejection.
+- Configuration: `lamflow/core/tests/config_preflight.rs`, schema parity tests, and graph-input admission tests. Cover the full effective-value truth table, no-forward-input nodes, inline block stages, subgraph instances, special inputs, and graph-input direct bounded-`block` rejection.
 - Queue behavior: unit tests around `InputPort::enqueue_impl`; integration tests for all four policies with `sync`, `immediate`, `sync_set`, and valid Batch combinations; mixed fan-out; timestamps/bounds; reservations; close/cancellation.
-- Ownership/concurrency: extend `lmflow/core/tests/payload_destructor_reentry.rs` for rejected `drop_newest`; assert rejected packets are not cloned for non-final recipients, destructed outside both locks, and disposed before downstream scheduling.
+- Ownership/concurrency: extend `lamflow/core/tests/payload_destructor_reentry.rs` for rejected `drop_newest`; assert rejected packets are not cloned for non-final recipients, destructed outside both locks, and disposed before downstream scheduling.
 - Batch: add both Scenario #7 timelines—zero-round `NotReady` stale-`batch_wait` cleanup with fresh deadline, and sustained-eviction `max_wait_ms` non-starvation—plus `drop_newest` prefix-preserving behavior.
 - Observability: test per-key warning throttling, edge aggregate, DOT port drops, Graph::reset counter reset, and C ABI packet_capacity semantics.
 - Migrate existing non-`fixed_size` configs/tests affected by rejecting bounded `block` on direct graph inputs:
-  - `lmflow/core/tests/internal_backpressure.rs` (6 mixed internal + graph-input join tests: `wait_done_reports_open_inputs_before_backpressure_stall`, `reset_clears_input_queue_backpressure_stats`, `cancel_releases_blocked_staging`, `close_output_resumes_after_downstream_dequeue`, `impossible_alignment_reports_backpressure_stall`, `forced_termination_discards_end_run_output_in_every_close_path`)
-  - `lmflow/core/tests/config_preflight.rs` (`graph_plan_warns_for_multi_input_batch_capacity_below_batch_size`)
-  - `lmflow/core/tests/subgraph.rs` (boundary port remapping test instantiating `Sub` directly on top-level graph input `outer`)
-  - `lmflow/examples/python/production_route_async/production_route_async.py` (`detector` fed directly by graph input `frames` with `input_queues: { packets: 8 }`)
+  - `lamflow/core/tests/internal_backpressure.rs` (6 mixed internal + graph-input join tests: `wait_done_reports_open_inputs_before_backpressure_stall`, `reset_clears_input_queue_backpressure_stats`, `cancel_releases_blocked_staging`, `close_output_resumes_after_downstream_dequeue`, `impossible_alignment_reports_backpressure_stall`, `forced_termination_discards_end_run_output_in_every_close_path`)
+  - `lamflow/core/tests/config_preflight.rs` (`graph_plan_warns_for_multi_input_batch_capacity_below_batch_size`)
+  - `lamflow/core/tests/subgraph.rs` (boundary port remapping test instantiating `Sub` directly on top-level graph input `outer`)
+  - `lamflow/examples/python/production_route_async/production_route_async.py` (`detector` fed directly by graph input `frames` with `input_queues: { packets: 8 }`)
 - Migrate current `fixed_size` config docs/examples: RTSP, voice assistant, Python real-time pipeline, Android/iOS/HarmonyOS CameraX, RTSP plugin examples, C/C++ guide, Core README, English/Chinese README, header comments, Python dropped-count docs, and agent skill references. Preserve historical changelog/qualification evidence.
-- Studio uses Core's real parser through `studio-wasm`; after Core merges, bump `lmflow-ai/studio/crates/studio-wasm/Cargo.toml` from Core revision `4e6522b2cd4a216949a69ca52e2a0b028cc77054`, rebuild WASM, and run Studio validation/build tests. The YAML playground has no separate queue-policy schema.
+- Studio uses Core's real parser through `studio-wasm`; after Core merges, bump `lamflow/studio/crates/studio-wasm/Cargo.toml` from Core revision `4e6522b2cd4a216949a69ca52e2a0b028cc77054`, rebuild WASM, and run Studio validation/build tests. The YAML playground has no separate queue-policy schema.
 
 ### Non-goals and release boundary
 

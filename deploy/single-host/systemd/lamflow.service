@@ -1,0 +1,31 @@
+[Unit]
+Description=LamFlow single-host graph workload
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=lamflow
+Group=lamflow
+WorkingDirectory=/var/lib/lamflow
+EnvironmentFile=-/etc/lamflow/lamflow.env
+ExecStart=/usr/local/bin/lamflow run /etc/lamflow/graph.yaml --json
+
+Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=2 130
+KillSignal=SIGTERM
+TimeoutStopSec=30s
+UMask=0027
+
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/lamflow
+ReadOnlyPaths=/etc/lamflow

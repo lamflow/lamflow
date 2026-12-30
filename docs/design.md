@@ -1,4 +1,4 @@
-# lmflow 设计方案
+# lamflow 设计方案
 
 > 状态:**成品**。Rust 引擎、C ABI、C++ 糖层、可选 OpenCV adapter、26 个内置算子、
 > Python 绑定(pybind11)、原生 SDK 发布(各平台头文件+库)、三端文档站全部就位;
@@ -18,7 +18,7 @@
 ### 0.1 做什么
 
 - 引擎(调度、线程、边队列、拓扑、YAML 解析)用 **Rust** 实现。
-- 对外**只暴露一层 C ABI**(`include/lmflow/flow.h`)。这是唯一的稳定接口。
+- 对外**只暴露一层 C ABI**(`include/lamflow/flow.h`)。这是唯一的稳定接口。
 - 算子可用 **C++**(经 `flow.hpp` 糖层)或 **Python**(经 pybind11)编写,YAML 中平等引用。
 - 图的拓扑与参数由 **YAML** 描述,含每节点的 `options`。
 
@@ -40,7 +40,7 @@
 ### 0.3 非目标
 
 - 不做分布式 / 跨进程;单进程内多线程。
-- 不做 GPU 内存空间(`LMFlowBuffer.device` 已预留字段,但本版本只有 CPU)。
+- 不做 GPU 内存空间(`LamFlowBuffer.device` 已预留字段,但本版本只有 CPU)。
 - ~~不支持图跑完后重跑~~ → **已支持** `reset`(§7.13):保留算子实例复位重跑。
 
 ---
@@ -58,14 +58,14 @@
 | 5 | **Python 绑定用 pybind11**(非 PyO3) | 场景要 OpenCV:`cv::Mat` ↔ numpy 零拷贝是 pybind11 最成熟的路径 |
 | 6 | **引擎不解释 payload**,只搬引用 | 任意数据类型都能流动;张量、图像只是「又一个类型」,不该做成引擎的一等概念 |
 | 7 | **内建类型只为跨语言存在**,对引擎无特权 | 跨语言时对方无法解读不透明 C++ 对象,故需一套双方都认识的内存约定 |
-| 8 | **`LMFlowBuffer` 一个 N 维描述符统管**图像/张量/音频 | 避免 IMAGE/TENSOR/AUDIO 各设一种类型;语义对齐 numpy buffer protocol |
+| 8 | **`LamFlowBuffer` 一个 N 维描述符统管**图像/张量/音频 | 避免 IMAGE/TENSOR/AUDIO 各设一种类型;语义对齐 numpy buffer protocol |
 | 9 | **Python 算子只收发内建类型** | 保持 payload 语言中立。否则 Python 算子的输出接到 C++ 算子上会得到无法解读的指针,且只在运行时暴露;另有 GIL-in-drop 死锁风险 |
 | 10 | **省拷贝用 CoW**(`take_input` + `make_mutable`) | 线性管线全程零拷贝;被扇出共享时才复制,从而不污染其它分支 |
 | 11 | **只有图输入口限流,内部边不对生产者背压** | 内部边设硬上界会让「扇出后汇合」的合法 DAG 死锁(详见 §7.5)。*注：已由协作式有界 `input_queues`（`overflow: block`）机制细化，详见 [ADR #46](adr-046-unified-forward-input-queue-semantics.md)；直接阻塞执行器工作线程仍严格禁止。* |
 | 12 | **手写 `flow.h` 为权威 + 布局一致性测试**(不用 cbindgen) | header 是给用户看的文档,可读性优先;用 `static_assert` + Rust 测试钉死布局,拿到等价安全性 |
 | 13 | **`flow.hpp` 糖层保留**,但不属于 ABI | 让 C++ 算子写法自然;模板便利全部在用户 TU 内 monomorphize,不过界 |
-| 14 | **OpenCV 不进 core/默认 SDK**,隔离成 `adapters/opencv` 可选组件 | 引擎与 `flow.h`/`flow.hpp` 零图像库依赖；默认配置不查找、不链接、不安装 OpenCV。显式开启 `LMFLOW_BUILD_OPENCV_ADAPTER` 后才提供 `<lmflow/opencv.hpp>` 与 `lmflow::opencv` |
-| 15 | **`LMFlowBuffer` 预留 `flags`/`device`/`reserved`** | 一次性预留,未来加字段(最可能是 GPU 内存空间)不破 ABI |
+| 14 | **OpenCV 不进 core/默认 SDK**,隔离成 `adapters/opencv` 可选组件 | 引擎与 `flow.h`/`flow.hpp` 零图像库依赖；默认配置不查找、不链接、不安装 OpenCV。显式开启 `LAMFLOW_BUILD_OPENCV_ADAPTER` 后才提供 `<lamflow/opencv.hpp>` 与 `lamflow::opencv` |
+| 15 | **`LamFlowBuffer` 预留 `flags`/`device`/`reserved`** | 一次性预留,未来加字段(最可能是 GPU 内存空间)不破 ABI |
 | 16 | **节点默认跑在默认线程池(按 CPU 核数)**;宿主线程执行改为显式 `DelegatingExecutor` | 默认不必宿主进入引擎就能推进(旧默认下「只 `send` 不 `wait` 就不动」是常见困惑);要零并发/顺序确定/Python 免 GIL 争抢,自己声明一个具名 `DelegatingExecutor`、把节点指过去 |
 | 17 | **端口扁平序号 = YAML 声明顺序** | 常见做法是按 tag 字典序分组,混用「有标签/无标签」端口时 `Index(0)` 拿到的不是写的第一个 —— 真实陷阱,故分道 |
 | 18 | **引入 side packet(常量输入)** | `options` 只能给标量/JSON,无法交付「一个已初始化好的模型」这类对象 |
@@ -84,15 +84,15 @@
 | 40 | **F16 用自写的软件转换**,不用 `_Float16`、不用 F16C / NEON 内建 | F16 是移动端推理的标准张量 dtype,而张量前处理组此前遇 F16 直接报错 —— 在最相关的场景里用不了。选软件转换的理由:`_Float16` 不是所有目标编译器都有(**MSVC 没有可移植的 half 类型**),内建指令要按架构分派 + 运行期探测;而前处理不在最内层推理热路径上,这点成本换来「任意编译器 / 架构上逐位一致」是值得的 —— 且正因不依赖编译器,舍入行为才**能被测试钉死**。舍入取 IEEE 默认(就近、平局取偶);`double → half` **直接从 double 位模式做、不经 float 中转**,否则会双重舍入(极少数入参偏 1 ulp)。见 §5.3 |
 | 41 | **`batch` 多输入口 = `capacity` 个「对齐元组」**,而非「各口各自数够 `capacity` 个」 | 后者实现最省事,但会把 0 号口的第 k 个与 1 号口的第 k 个配成一对,而它们未必是同一帧 —— 图像批与掩码批就此错位,**且不报任何错**。静默的错误配对是本项目明确拒绝的失败模式,故一批 = 把 `sync` 的对齐连续跑 `capacity` 轮,**各口取数允许不同**(`input_count(i)` 本就按口计数,算子侧零改动)。不足一批只在**所有正向口都关闭**后才刷(否则是过早切批)。实现上就绪期快照时间戳前缀 + 算好每口取数,认领期照计划弹出 —— **每口仍只拿一次队列锁**,ADR #36 未破。见 §7.10 |
 | 42 | **类型契约做两级校验:静态可证的建图期拒绝,ANY 边保留运行期检查;算子输出也必须兑现契约** | producer output 与 consumer input 都声明具体类型且不同,无需等首包即可判错,故建图失败;任一侧为 ANY 时真实类型仍由包决定,继续逐包检查。输出契约不能只拿来推导下游:否则直接连 graph output 的错误包无人检查,故 process / end_run 等所有可能产出阶段的 staging 在 dispatch 前统一验证。Rust 自定义跨语言类型用 unsafe trait `InteropType` 把 ABI 承诺集中到实现处;任意 id 的 `new_interop` 降为 unsafe 且禁止伪装成内建类型 |
-| 43 | **自定义类型身份从裸 `type_id` 收紧为 `(稳定名,size,align)` 描述符** | 仅比较 64 位哈希无法发现碰撞,也无法发现两侧用同一稳定名却声明了不同布局。`lmflow_register_type_descriptor` 对完全相同的重复注册幂等,但同 id 异名、同名异 id、同名同 id 异布局都立即失败；三期进一步删除 name-only 注册，并强制 `id == lmflow_type_id(稳定名)`，不再允许名字与数值身份各自声明。C++ `Packet::Make<T>` / `Contract::InputSet<T>` / `OutputSet<T>` 自动注册,Rust `InteropType` 自动注册。已注册固定布局的 Foreign payload 会按 `size` 纳入字节水位;这是对象本体的浅尺寸,不包含 `std::vector` 等对象内部另行分配的堆内存 |
-| 44 | **外部 `LMFlowBuffer` 在解引用前做完整描述符校验，且本版本只接受 CPU 内存** | `device`/`flags`/`reserved` 若静默忽略，会把 GPU 指针或未来布局当 CPU 地址读；`ndim > 8` 会在切片时越界，任意 strides 的乘加也可能溢出。故 `lmflow_packet_from_buffer` 先统一验证维数、dtype、尾部零值、零 stride、数据指针和整个可寻址偏移范围，再进行连续快拷或 N 维逐元素拷贝。负 stride/非连续 CPU 视图继续支持；无法从裸指针证明真实分配大小，调用方仍须保证描述的地址范围确实可读 |
-| 45 | **外部 CPU buffer 可显式零拷贝移交所有权，释放回调绑定 owner 而非 data 指针** | 解码器、相机和张量运行时常已拥有分配，强制 `from_buffer` 再复制会造成隐性带宽成本。`lmflow_packet_adopt_buffer` 按值保存描述符，并在最后一个 Packet 引用释放时调用 `release_fn(user_data)`；单独的 `user_data` 能表达基址、池句柄或带引用计数的 owner，即使 `data` 指向负步长视图中部也可正确释放。非空描述符的基址与有效步长必须满足 dtype 自然对齐，失败不转移所有权；回调必须可在任意工作线程执行。可写且独占时 CoW 原地返回外部 strides，READONLY 或共享时复制为对齐的引擎连续缓冲 |
+| 43 | **自定义类型身份从裸 `type_id` 收紧为 `(稳定名,size,align)` 描述符** | 仅比较 64 位哈希无法发现碰撞,也无法发现两侧用同一稳定名却声明了不同布局。`lamflow_register_type_descriptor` 对完全相同的重复注册幂等,但同 id 异名、同名异 id、同名同 id 异布局都立即失败；三期进一步删除 name-only 注册，并强制 `id == lamflow_type_id(稳定名)`，不再允许名字与数值身份各自声明。C++ `Packet::Make<T>` / `Contract::InputSet<T>` / `OutputSet<T>` 自动注册,Rust `InteropType` 自动注册。已注册固定布局的 Foreign payload 会按 `size` 纳入字节水位;这是对象本体的浅尺寸,不包含 `std::vector` 等对象内部另行分配的堆内存 |
+| 44 | **外部 `LamFlowBuffer` 在解引用前做完整描述符校验，且本版本只接受 CPU 内存** | `device`/`flags`/`reserved` 若静默忽略，会把 GPU 指针或未来布局当 CPU 地址读；`ndim > 8` 会在切片时越界，任意 strides 的乘加也可能溢出。故 `lamflow_packet_from_buffer` 先统一验证维数、dtype、尾部零值、零 stride、数据指针和整个可寻址偏移范围，再进行连续快拷或 N 维逐元素拷贝。负 stride/非连续 CPU 视图继续支持；无法从裸指针证明真实分配大小，调用方仍须保证描述的地址范围确实可读 |
+| 45 | **外部 CPU buffer 可显式零拷贝移交所有权，释放回调绑定 owner 而非 data 指针** | 解码器、相机和张量运行时常已拥有分配，强制 `from_buffer` 再复制会造成隐性带宽成本。`lamflow_packet_adopt_buffer` 按值保存描述符，并在最后一个 Packet 引用释放时调用 `release_fn(user_data)`；单独的 `user_data` 能表达基址、池句柄或带引用计数的 owner，即使 `data` 指向负步长视图中部也可正确释放。非空描述符的基址与有效步长必须满足 dtype 自然对齐，失败不转移所有权；回调必须可在任意工作线程执行。可写且独占时 CoW 原地返回外部 strides，READONLY 或共享时复制为对齐的引擎连续缓冲 |
 | 46 | **正向输入触发策略（`input_policy`）与队列容量/溢出策略（`input_queues`）正交解耦，移除 `fixed_size`** | 取代 ADR #19 并细化 ADR #11，详见 [docs/adr-046-unified-forward-input-queue-semantics.md](adr-046-unified-forward-input-queue-semantics.md)。`input_policy` 仅保留 `sync`/`immediate`/`sync_set`/`batch`；`input_queues` 统一按节点默认 + 每端口独立继承配置 `packets` 与 `overflow`（`block` / `drop_oldest` / `drop_newest` / `latest`，其中 `latest` 强制 `packets == 1`、有损策略必须有界、图输入直连口拒绝有界 `block`）。保留 ADR #20/#30/#36/#41 与 Core ABI v6 / Plugin ABI v3 不变，提供按 `(node, port, cause)` 计数的丢包观测与指数限频告警 |
-| 22 | **`type_id` = FNV-1a(修饰名)**,而非 `typeid().hash_code()` | 后者实现定义、不保证跨动态库一致;而本项目 C++ 算子在 core、Python 绑定在另一 `.so`,天然跨产物。事后再改需全量重编,故一开始就用稳定方案 + `LMFLOW_DECLARE_TYPE_NAME` 逃生口。**注意修饰名跨编译器不保证相同**(GCC/Clang 走 Itanium ABI 一致,MSVC 不同),故跨工具链混用算子**必须**用逃生口显式声明稳定名。哈希算法在 C++ 与 Rust 各有一份独立实现,已用同一个字面量在两侧钉死(见 §13.5) |
+| 22 | **`type_id` = FNV-1a(修饰名)**,而非 `typeid().hash_code()` | 后者实现定义、不保证跨动态库一致;而本项目 C++ 算子在 core、Python 绑定在另一 `.so`,天然跨产物。事后再改需全量重编,故一开始就用稳定方案 + `LAMFLOW_DECLARE_TYPE_NAME` 逃生口。**注意修饰名跨编译器不保证相同**(GCC/Clang 走 Itanium ABI 一致,MSVC 不同),故跨工具链混用算子**必须**用逃生口显式声明稳定名。哈希算法在 C++ 与 Rust 各有一份独立实现,已用同一个字面量在两侧钉死(见 §13.5) |
 | 23 | **时间戳单调性:图输入口强制校验,内部边仅 debug 构建校验** | 外部数据进入的唯一门校验一次即可挡住绝大多数乱序;内部边逐包校验是热路径开销,且算子产出乱序属算子 bug,用 `debug_assertions` 捕获即可 |
 | 24 | **不做 stream header**,用 side packet 覆盖 | header 会引入「流上的第二种数据」及其生命周期问题;side packet 已能表达「整条流不变的属性」。少一个概念优于多一个 |
 | 25 | **不做程序化构图 API**,动态图由宿主生成 YAML | 保持单一真相源;builder API 是一大片表面积,应由真实需求驱动而非预先设计 |
-| 26 | **不启用 `LMFLOW_TYPE_HOST_OBJECT`**,且**明确拒绝**而非放任 | 见 ADR #9。原先「未启用」只靠「没有普通构造函数生产它」维持 —— 契约声明 7、C 侧手填 7 或 Rust unsafe `from_foreign` 仍可让数值相等检查放行。现契约、图输入、算子输出、side packet 四条入口都拒;报错给出 `BUFFER` / `STR`+JSON 替代方案。Rust 的 `new_interop` 也禁止使用内建保留区 0..15 |
+| 26 | **不启用 `LAMFLOW_TYPE_HOST_OBJECT`**,且**明确拒绝**而非放任 | 见 ADR #9。原先「未启用」只靠「没有普通构造函数生产它」维持 —— 契约声明 7、C 侧手填 7 或 Rust unsafe `from_foreign` 仍可让数值相等检查放行。现契约、图输入、算子输出、side packet 四条入口都拒;报错给出 `BUFFER` / `STR`+JSON 替代方案。Rust 的 `new_interop` 也禁止使用内建保留区 0..15 |
 | 27 | **子图(subgraph)= 纯建图期展开,不进 ABI** | node 的 `type:` 填子图名;`subgraphs:` 段内联定义、`include:` 引外部子图库。建图期展平成扁平图(命名空间 `parent/inner` + 边界按位置重映射),引擎不感知子图。见 §7.11 |
 | 28 | **`max_in_flight > 1` 用 context 池 + 按序重排**,而非单纯放开并发 | 并行处理多个时间戳时,完成顺序 ≠ 时间戳顺序;必须按序号重排刷新,否则下游时间戳非单调。序号在认领时按「取最小就绪时间戳」的顺序分配,故序号序 = 时间戳序 |
 | 29 | **`max_in_flight > 1` 要求所属执行器线程数 > 1** | 单线程池与委托执行器(0 线程)的并行度恒为 1;默认池按核数开,故默认节点配它是合法的。判据看解析出的执行器,不看 YAML 里有没有写 `executor` |
@@ -107,18 +107,18 @@
 │  宿主(驱动图):Rust / C++ / Python                                │
 │    new → init_from_yaml → add_poller → start                      │
 │    loop { input.send(pkt); poller.next() } → close → wait_done    │
-├─────────────────────── C ABI (include/lmflow/flow.h) ────────────────────┤ ← unsafe 边界①
-│  Rust 引擎 (lmflow crate, lib + staticlib + cdylib)               │
+├─────────────────────── C ABI (include/lamflow/flow.h) ────────────────────┤ ← unsafe 边界①
+│  Rust 引擎 (lamflow crate, lib + staticlib + cdylib)               │
 │    graph(索引 arena) · scheduler/executor · edge(FIFO)            │
 │    packet · timestamp · config(YAML) · registry · poller          │
 ├─────────────────────── C ABI (回调) ──────────────────────────────┤ ← unsafe 边界②
 │  算子:C++(flow.hpp 糖层)   |   Python(pybind11 蹦床)            │
-│        process 内调 lmflow_ctx_* 读输入 / 发输出                     │
+│        process 内调 lamflow_ctx_* 读输入 / 发输出                     │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
 - 边界①:宿主 → 引擎(Rust 提供 `extern "C"` 函数)。
-- 边界②:引擎 → 算子(算子侧提供 vtable),算子回读 → 引擎(`lmflow_ctx_*`)。
+- 边界②:引擎 → 算子(算子侧提供 vtable),算子回读 → 引擎(`lamflow_ctx_*`)。
 - **两个方向都在 C ABI 上,没有 C++ 模板过界。**
 
 ---
@@ -155,24 +155,24 @@ pub struct Packet {
 }
 ```
 
-跨界表示 `LMFlowPacket{payload, type_id, timestamp, owner, drop_fn}`(40 字节),
+跨界表示 `LamFlowPacket{payload, type_id, timestamp, owner, drop_fn}`(40 字节),
 **三种所有权语义由 `owner` 区分**:
 
 | 场景 | `owner` | 语义 |
 |---|---|---|
-| 宿主/算子新建 | NULL | 提交(`send`/`emit`)后引擎接管;不提交须 `lmflow_packet_drop` |
-| 引擎借出(`lmflow_ctx_input`、`lmflow_ctx_side_packet`、observer 回调) | 非空 | **借用**,不得 drop、不得跨回调留存;需要移交时先 `lmflow_packet_clone`,只移交克隆 |
-| 引擎移交(`poller_next_status`、`lmflow_kernel_runner_try_next`、内建构造、`clone`) | 非空 | **调用方持有一份引用**,须 `emit`/`send` 或 `lmflow_packet_drop` |
+| 宿主/算子新建 | NULL | 提交(`send`/`emit`)后引擎接管;不提交须 `lamflow_packet_drop` |
+| 引擎借出(`lamflow_ctx_input`、`lamflow_ctx_side_packet`、observer 回调) | 非空 | **借用**,不得 drop、不得跨回调留存;需要移交时先 `lamflow_packet_clone`,只移交克隆 |
+| 引擎移交(`poller_next_status`、`lamflow_kernel_runner_try_next`、内建构造、`clone`) | 非空 | **调用方持有一份引用**,须 `emit`/`send` 或 `lamflow_packet_drop` |
 
-借用包不得直接传给 `lmflow_input_send` / `lmflow_input_try_send` / `lmflow_graph_add_packet` /
-`lmflow_graph_set_side_packet` / `lmflow_kernel_runner_add_input` /
-`lmflow_kernel_runner_set_side_packet` / `lmflow_ctx_emit` 等消费所有权的接口:先调用
-`lmflow_packet_clone`,再移交克隆;原借用包只在文档规定的回调 / Context 生命周期内有效。
+借用包不得直接传给 `lamflow_input_send` / `lamflow_input_try_send` / `lamflow_graph_add_packet` /
+`lamflow_graph_set_side_packet` / `lamflow_kernel_runner_add_input` /
+`lamflow_kernel_runner_set_side_packet` / `lamflow_ctx_emit` 等消费所有权的接口:先调用
+`lamflow_packet_clone`,再移交克隆;原借用包只在文档规定的回调 / Context 生命周期内有效。
 C++ `flow.hpp` 的 `Packet::release` 会在移交前自动保留 Borrowed payload,原始 C 调用方必须显式 clone。
 
 `poller_next_status` / `poller_try_next_status` / `poller_next_timeout` 的输出槽必须为空
 (`payload` / `owner` 为 NULL 且 `drop_fn` 为空);非空时返回 `INVALID_ARG`,不修改或释放旧包。
-`lmflow_kernel_runner_try_next` 使用相同的空输出槽规则,并在拒绝时不消费排队的 packet。
+`lamflow_kernel_runner_try_next` 使用相同的空输出槽规则,并在拒绝时不消费排队的 packet。
 
 多路分发(`Forward`/扇出)= `Arc::clone`,**不拷贝数据**。
 
@@ -190,9 +190,9 @@ C++ `flow.hpp` 的 `Packet::release` 会在移交前自动保留 Borrowed payloa
 
 > `type_id` 的现实限制:`typeid(T).hash_code()` 跨编译器/跨动态库/`-fno-rtti` 不保证一致。
 > 算子与宿主分属不同编译产物时应改用稳定方案(对类型名做 FNV-1a)。糖层已把生成逻辑
-> 收敛到单一函数 `lmflow::TypeId<T>()`,改一处即可。
+> 收敛到单一函数 `lamflow::TypeId<T>()`,改一处即可。
 
-### 3.3 LMFlowBuffer:一个描述符统管所有大块数值数据
+### 3.3 LamFlowBuffer:一个描述符统管所有大块数值数据
 
 ```c
 typedef struct {
@@ -202,7 +202,7 @@ typedef struct {
   int32_t ndim, dtype;
   uint32_t flags; int32_t device;  /* READONLY 标记 / 内存空间 */
   int64_t reserved[2];             /* ABI 预留,置零 */
-} LMFlowBuffer;                      /* 168 字节,布局由 static_assert 钉死 */
+} LamFlowBuffer;                      /* 168 字节,布局由 static_assert 钉死 */
 ```
 
 | 用途 | 表示 |
@@ -213,17 +213,17 @@ typedef struct {
 | 音频 | `ndim=2, [帧数, 声道]` |
 
 语义与 numpy buffer protocol 一致(strides 以字节计,不要求连续)。引擎分配、`from_buffer`
-拷贝和 CoW 生成的 `BUFFER` 都至少满足 dtype 自然对齐(`lmflow_dtype_align`),因此 C++
+拷贝和 CoW 生成的 `BUFFER` 都至少满足 dtype 自然对齐(`lamflow_dtype_align`),因此 C++
 算子可安全把 `data` 强转为对应基本类型指针。零拷贝 `adopt_buffer` 的非空描述符也必须满足:
-基址按 dtype 对齐,且 `shape[i] > 1` 的轴步长是 `lmflow_dtype_align(dtype)` 的倍数;
+基址按 dtype 对齐,且 `shape[i] > 1` 的轴步长是 `lamflow_dtype_align(dtype)` 的倍数;
 不满足时 adopt 失败且不接管所有权。Python `from_numpy` 对不满足条件的视图先复制到对齐缓冲,
 对齐的 numpy / `cv::Mat` 仍可**零拷贝**包住同一块内存。
 
 Rust 原生 `Mat` 是这层描述符的类型化 API,不是新的 **Payload** 类型:它仍以
-`LMFLOW_TYPE_BUFFER` 进入 **Packet**,复用同一份存储、引用计数、时间戳和元数据。首版限定 CPU
+`LAMFLOW_TYPE_BUFFER` 进入 **Packet**,复用同一份存储、引用计数、时间戳和元数据。首版限定 CPU
 二维 `[H,W]` 与三维 HWC `[H,W,C]`,提供视图、正步长 ROI、克隆与写时复制;不引入 OpenCV、
-FFmpeg、libjpeg 等默认依赖。跨语言侧通过不透明 `LMFlowMat` 句柄和现有 `LMFlowBuffer`
-视图暴露数据,`<lmflow/mat.hpp>` 仅提供 C++ RAII 封装;图像解码器等可选组件可以直接写入
+FFmpeg、libjpeg 等默认依赖。跨语言侧通过不透明 `LamFlowMat` 句柄和现有 `LamFlowBuffer`
+视图暴露数据,`<lamflow/mat.hpp>` 仅提供 C++ RAII 封装;图像解码器等可选组件可以直接写入
 Rust 分配的 Mat 缓冲区。
 
 ### 3.4 引用与写时复制(省拷贝)
@@ -235,9 +235,9 @@ payload 默认**不可变共享**。需要就地改写时用 CoW —— 语义�
 必须先把包从输入槽**取走**:
 
 ```cpp
-lmflow::Packet p = cc.TakeInput(0);          // ← 关键:移出输入槽
-LMFlowBuffer buf{};
-if (LMFlowStatus st = p.MakeMutableBuffer(&buf)) return st;   // 独占 → 零拷贝
+lamflow::Packet p = cc.TakeInput(0);          // ← 关键:移出输入槽
+LamFlowBuffer buf{};
+if (LamFlowStatus st = p.MakeMutableBuffer(&buf)) return st;   // 独占 → 零拷贝
 // ...原地写 buf.data...
 cc.Emit(0, std::move(p));
 ```
@@ -257,8 +257,8 @@ cc.Emit(0, std::move(p));
 > (例如「为推进时间戳边界而缓存最后一个包」这类实现会静默破坏它。)
 
 限制:CoW 只支持**引擎持有的内建 payload**(`BUFFER`/`BYTES`/标量)。自定义 payload
-引擎只有 `drop_fn`、无从复制,返回 `LMFLOW_ERR_INVALID_ARG`(该情形自行拷贝)。
-要通用化需给 `LMFlowPacket` 增加 `clone_fn` 字段 —— 会改 ABI 布局,本版本不做。
+引擎只有 `drop_fn`、无从复制,返回 `LAMFLOW_ERR_INVALID_ARG`(该情形自行拷贝)。
+要通用化需给 `LamFlowPacket` 增加 `clone_fn` 字段 —— 会改 ABI 布局,本版本不做。
 
 ### 3.5 Timestamp
 
@@ -287,58 +287,58 @@ UNSET < UNSTARTED < PRE_STREAM < MIN … MAX < POST_STREAM < ONE_OVER_POST_STREA
 这是引入它的直接原因。
 
 ```c
-LMFlowStatus lmflow_graph_set_side_packet(LMFlowGraph*, const char* name, LMFlowPacket pkt);  /* start 之前 */
-LMFlowPacket lmflow_ctx_side_packet(const LMFlowContext*, const char* name);                /* 借用,勿 drop */
-bool       lmflow_ctx_has_side_packet(const LMFlowContext*, const char* name);
+LamFlowStatus lamflow_graph_set_side_packet(LamFlowGraph*, const char* name, LamFlowPacket pkt);  /* start 之前 */
+LamFlowPacket lamflow_ctx_side_packet(const LamFlowContext*, const char* name);                /* 借用,勿 drop */
+bool       lamflow_ctx_has_side_packet(const LamFlowContext*, const char* name);
 ```
 
-- 必须在 `start` 之前设置,之后返回 `LMFLOW_ERR_STATE`;传入即移交所有权,引擎持有到 graph 释放。
+- 必须在 `start` 之前设置,之后返回 `LAMFLOW_ERR_STATE`;传入即移交所有权,引擎持有到 graph 释放。
 - 算子侧读到的是**借用**,不得 `drop`。
 
 ---
 
 ## 4. 对外 C 接口
 
-> **权威定义见 `include/lmflow/flow.h`**(手写,已通过 `gcc -std=c11 -Wall -Wextra` 与
+> **权威定义见 `include/lamflow/flow.h`**(手写,已通过 `gcc -std=c11 -Wall -Wextra` 与
 > `g++ -std=c++17` 双向验证)。本节只列分组,避免文档与 header 双份漂移。
 
 | 分组 | 主要函数 |
 |---|---|
-| ABI / 诊断 | `lmflow_abi_version` `lmflow_last_error` `lmflow_set_log_callback` |
-| Packet 通用 | `lmflow_packet_drop` `lmflow_packet_clone` |
-| 内建类型 | `lmflow_packet_from_bytes/i64/f64/bool/str` + 对应 `as_*` |
-| 缓冲 | `lmflow_packet_new_buffer` `lmflow_packet_from_buffer` `lmflow_packet_adopt_buffer` `lmflow_packet_as_buffer` `lmflow_dtype_size` `lmflow_dtype_align` |
-| 写时复制 | `lmflow_packet_make_mutable_buffer` `lmflow_packet_make_mutable_bytes` |
-| Mat | `lmflow_mat_new` `…_from_packet` `…_clone` `…_free` `…_as_buffer` `…_make_mutable_buffer` `…_to_packet` |
-| 算子注册 | `lmflow_register_kernel` + `LMFlowKernelVTable`(48 字节) |
-| Contract | `lmflow_contract_num_inputs/outputs` `…_input_id(tag)` `…_set_any` `…_set_type` |
-| Context 数据 | `lmflow_ctx_input` `…_input_payload` `…_take_input` `…_emit` `…_forward` `…_set_next_ts_bound` |
-| Context 端口 | `lmflow_ctx_input_id(tag,idx)` `…_input_index(name)` `…_input_name` `…_num_inputs/outputs` |
-| Context 参数 | `lmflow_ctx_option_i64/f64/bool/str` + `lmflow_ctx_options_json` |
-| 图 | `lmflow_graph_new` `…_init_from_yaml` `…_start` `…_free` |
-| 输入 | `lmflow_graph_input` → `lmflow_input_send/try_send/close`;便捷 `lmflow_graph_add_packet` |
-| 输出 | `lmflow_graph_add_poller(_ex)` → `lmflow_poller_next_status/try_next_status/next_timeout`;`lmflow_graph_observe(_ex)` |
-| 终止 | `lmflow_graph_cancel` `…_close_input` `…_close_all_inputs` `…_wait_done` `…_wait_done_timeout` |
-| Side packet | `lmflow_graph_set_side_packet` `lmflow_ctx_side_packet` `lmflow_ctx_has_side_packet` |
-| 类型描述符 | `lmflow_type_id` `lmflow_register_type_descriptor` `lmflow_type_name` `lmflow_type_size` `lmflow_type_align` |
-| 空闲 / 暂停 | `lmflow_graph_wait_until_idle` `…_timeout` `lmflow_graph_pause` `lmflow_graph_resume` |
-| 算子自我信息 | `lmflow_ctx_node_name` `…_kernel_name` `lmflow_ctx_log` `lmflow_ctx_set_error` `lmflow_ctx_termination_kind` `lmflow_ctx_counter_add` |
-| 参数(增强) | 点号路径嵌套、`lmflow_ctx_require_option_*`(必需参数)、`lmflow_ctx_option_*_array`(数组) |
-| 全局水位 | `lmflow_graph_total_queued` `…_total_queued_bytes`;YAML `max_queued_packets/bytes` |
-| 统计 | `lmflow_graph_node_stats`(`LMFlowNodeStats`,**全原子无锁**采集)、`lmflow_graph_counter_value`;YAML `watchdog_ms` |
-| 状态 / 拓扑 | `lmflow_graph_state` `…_num_input_ports/output_ports/num_nodes` |
-| 内省 | `lmflow_graph_dump` `lmflow_graph_to_dot_view`(Graphviz DOT) `lmflow_graph_queue_depth` `lmflow_graph_dropped_count` `lmflow_graph_last_error` `lmflow_packet_debug_string` |
+| ABI / 诊断 | `lamflow_abi_version` `lamflow_last_error` `lamflow_set_log_callback` |
+| Packet 通用 | `lamflow_packet_drop` `lamflow_packet_clone` |
+| 内建类型 | `lamflow_packet_from_bytes/i64/f64/bool/str` + 对应 `as_*` |
+| 缓冲 | `lamflow_packet_new_buffer` `lamflow_packet_from_buffer` `lamflow_packet_adopt_buffer` `lamflow_packet_as_buffer` `lamflow_dtype_size` `lamflow_dtype_align` |
+| 写时复制 | `lamflow_packet_make_mutable_buffer` `lamflow_packet_make_mutable_bytes` |
+| Mat | `lamflow_mat_new` `…_from_packet` `…_clone` `…_free` `…_as_buffer` `…_make_mutable_buffer` `…_to_packet` |
+| 算子注册 | `lamflow_register_kernel` + `LamFlowKernelVTable`(48 字节) |
+| Contract | `lamflow_contract_num_inputs/outputs` `…_input_id(tag)` `…_set_any` `…_set_type` |
+| Context 数据 | `lamflow_ctx_input` `…_input_payload` `…_take_input` `…_emit` `…_forward` `…_set_next_ts_bound` |
+| Context 端口 | `lamflow_ctx_input_id(tag,idx)` `…_input_index(name)` `…_input_name` `…_num_inputs/outputs` |
+| Context 参数 | `lamflow_ctx_option_i64/f64/bool/str` + `lamflow_ctx_options_json` |
+| 图 | `lamflow_graph_new` `…_init_from_yaml` `…_start` `…_free` |
+| 输入 | `lamflow_graph_input` → `lamflow_input_send/try_send/close`;便捷 `lamflow_graph_add_packet` |
+| 输出 | `lamflow_graph_add_poller(_ex)` → `lamflow_poller_next_status/try_next_status/next_timeout`;`lamflow_graph_observe(_ex)` |
+| 终止 | `lamflow_graph_cancel` `…_close_input` `…_close_all_inputs` `…_wait_done` `…_wait_done_timeout` |
+| Side packet | `lamflow_graph_set_side_packet` `lamflow_ctx_side_packet` `lamflow_ctx_has_side_packet` |
+| 类型描述符 | `lamflow_type_id` `lamflow_register_type_descriptor` `lamflow_type_name` `lamflow_type_size` `lamflow_type_align` |
+| 空闲 / 暂停 | `lamflow_graph_wait_until_idle` `…_timeout` `lamflow_graph_pause` `lamflow_graph_resume` |
+| 算子自我信息 | `lamflow_ctx_node_name` `…_kernel_name` `lamflow_ctx_log` `lamflow_ctx_set_error` `lamflow_ctx_termination_kind` `lamflow_ctx_counter_add` |
+| 参数(增强) | 点号路径嵌套、`lamflow_ctx_require_option_*`(必需参数)、`lamflow_ctx_option_*_array`(数组) |
+| 全局水位 | `lamflow_graph_total_queued` `…_total_queued_bytes`;YAML `max_queued_packets/bytes` |
+| 统计 | `lamflow_graph_node_stats`(`LamFlowNodeStats`,**全原子无锁**采集)、`lamflow_graph_counter_value`;YAML `watchdog_ms` |
+| 状态 / 拓扑 | `lamflow_graph_state` `…_num_input_ports/output_ports/num_nodes` |
+| 内省 | `lamflow_graph_dump` `lamflow_graph_to_dot_view`(Graphviz DOT) `lamflow_graph_queue_depth` `lamflow_graph_dropped_count` `lamflow_graph_last_error` `lamflow_packet_debug_string` |
 
 **接口设计要点**
 
-- `lmflow_ctx_forward` 专为直通存在:算子不碰引用计数,引擎内部共享同一 `Arc`。
-- 输入口**句柄化**(`LMFlowInput*`),热路径免去按名字 hash+strcmp。
+- `lamflow_ctx_forward` 专为直通存在:算子不碰引用计数,引擎内部共享同一 `Arc`。
+- 输入口**句柄化**(`LamFlowInput*`),热路径免去按名字 hash+strcmp。
 - 阻塞接口一律有非阻塞/超时兄弟:`try_send` / `try_next` / `next_timeout` / `wait_done_timeout`。
   生产代码建议一律用带超时版本 —— 算子逻辑有误会让图静止而非结束,无超时等待就是永久挂起。
-- `lmflow_last_error()` 是**线程局部**的:算子在工作线程失败时,其文本不会出现在宿主线程。
-  要拿那条信息用 `lmflow_graph_last_error(graph)`。
-- `lmflow_graph_dump` 返回**线程局部**缓冲,多线程同时调用不会互相踩踏。
-- `lmflow_graph_to_dot_view(g, view)` 导出 Graphviz DOT(`dot -Tsvg` 可渲染),支持
+- `lamflow_last_error()` 是**线程局部**的:算子在工作线程失败时,其文本不会出现在宿主线程。
+  要拿那条信息用 `lamflow_graph_last_error(graph)`。
+- `lamflow_graph_dump` 返回**线程局部**缓冲,多线程同时调用不会互相踩踏。
+- `lamflow_graph_to_dot_view(g, view)` 导出 Graphviz DOT(`dot -Tsvg` 可渲染),支持
   `TOPOLOGY` / `COMPACT` / `DIAGNOSTICS` 三档。返回值同 dump(线程局部,不得 free)。
   统计视图可在图运行期间随时调用(读原子快照)。
 - 日志回调:引擎保证调用时**不持有任何内部锁**,故回调里可安全抢 GIL / 加锁。
@@ -356,42 +356,42 @@ bool       lmflow_ctx_has_side_packet(const LMFlowContext*, const char* name);
 **挡住 C++ 异常穿越 FFI**(异常穿 `extern "C"` 是 UB)。
 
 ```cpp
-class PassThroughKernel : public lmflow::Kernel {
+class PassThroughKernel : public lamflow::Kernel {
  public:
-  static void GetContract(lmflow::Contract& c) { c.InputSetAny(0); c.OutputSetAny(0); }
-  lmflow::Status Process(lmflow::Context& cc) override {
+  static void GetContract(lamflow::Contract& c) { c.InputSetAny(0); c.OutputSetAny(0); }
+  lamflow::Status Process(lamflow::Context& cc) override {
     cc.Forward(0, 0);                     // 零拷贝直通
-    return lmflow::Status::Ok();
+    return lamflow::Status::Ok();
   }
 };
 namespace {
-lmflow::KernelRegistration<PassThroughKernel> g_pass_through_registration("PassThroughKernel");
+lamflow::KernelRegistration<PassThroughKernel> g_pass_through_registration("PassThroughKernel");
 }  // namespace
 ```
 
 - 静态 `GetContract` 可选,有则经 SFINAE 自动接线。
 - `Packet::Get<T>()` 带 `type_id` 校验;`TryGet<T>()` 类型不符返回 `nullptr`(绝不 UB)。
 - `Context` 禁拷贝/移动,防止算子把只在回调期有效的句柄留存。
-- **写算子时的断言宏**:`LMFLOW_RET_CHECK(cc, cond)` / `LMFLOW_RET_CHECK_MSG(cc, cond, msg)` ——
+- **写算子时的断言宏**:`LAMFLOW_RET_CHECK(cc, cond)` / `LAMFLOW_RET_CHECK_MSG(cc, cond, msg)` ——
   不成立就带着**失败的表达式原文 + file:line** 返回算子失败。
   为什么需要它:C ABI 跨界只能过一个 `int32_t`(ADR #1),错误**文本**必须另经
-  `lmflow_ctx_set_error` 存进 Context。也就是说「返回失败」与「说明原因」在本框架里是
+  `lamflow_ctx_set_error` 存进 Context。也就是说「返回失败」与「说明原因」在本框架里是
   两件事,直接 `return Status::Error()` 会让引擎只拿到一个码、原因为空。这两个宏把它们
   绑成一个动作,让人**难以**漏掉文本。内置 `CastKernel` 是用法样板。
 - **异常路径也带原因**:`KernelAdapter` 的 `catch` 会把 `std::exception::what()` 写进 Context
   (非 std 异常则给出固定说明)。此前异常这条路只剩一个错误码、诊断信息为零。
-- 注册:内置 C++ 算子使用函数式 `lmflow::KernelRegistration<T>` + `RegisterKernel<T>()`,
-  不依赖算子注册宏；第三方算子仍可使用 `LMFLOW_REGISTER_KERNEL` / `LMFLOW_REGISTER_KERNEL_AS`。
+- 注册:内置 C++ 算子使用函数式 `lamflow::KernelRegistration<T>` + `RegisterKernel<T>()`,
+  不依赖算子注册宏；第三方算子仍可使用 `LAMFLOW_REGISTER_KERNEL` / `LAMFLOW_REGISTER_KERNEL_AS`。
   插件构建时描述符先进入隐藏队列,宿主校验 ABI 后再统一注册。静态库中的注册对象可能被链接器
-  裁剪，因此 `lmflow::lmflow` / `lmflow::kernels` 在各平台自动使用 whole-archive / force-load；
+  裁剪，因此 `lamflow::lamflow` / `lamflow::kernels` 在各平台自动使用 whole-archive / force-load；
   自定义静态算子库也必须采用等价链接方式。
 - **算子与引擎解耦**:注册表(`src/kernel.rs`)是唯一一张语言无关的 `name → vtable` 表,
   C++(`flow.hpp`)、Python(pybind11)、Rust(`trait Kernel`)三条路都汇入同一个
   `kernel::register`,引擎不知道算子是什么语言写的。内置的 26 个 C++ 算子因此只是**捆绑的
-  算子库**、不是引擎的一部分 —— 它们放在 crate 之外(`lmflow/cpp/`,见 §11),**不随发布的
-  crate 分发**；由 CMake 构建为独立 `lmflow::kernels` 组件。
+  算子库**、不是引擎的一部分 —— 它们放在 crate 之外(`lamflow/cpp/`,见 §11),**不随发布的
+  crate 分发**；由 CMake 构建为独立 `lamflow::kernels` 组件。
 - **引擎不隐式安装任何算子**。Rust 宿主显式调用 `register_kernel`；原生 SDK 与 Python
-  通过链接可选的 `lmflow::kernels` 获得 C++ 算子。注册来源只有“宿主代码”或“链接组件”，
+  通过链接可选的 `lamflow::kernels` 获得 C++ 算子。注册来源只有“宿主代码”或“链接组件”，
   不再存在建图时修改全局注册表的隐藏路径。
 - 内置算子清单见 `cpp/kernels/`，每个翻译单元通过函数式注册对象各自注册。其中**张量前处理组**(纯数值 BUFFER):
   `Cast`(dtype 转换)、`Affine`(`x*scale+shift`)、`Clamp`、`Reduce`(→F64 标量)——
@@ -409,7 +409,7 @@ lmflow::KernelRegistration<PassThroughKernel> g_pass_through_registration("PassT
 
 ### 5.3 F16(binary16)转换
 
-张量前处理组支持 `LMFLOW_DTYPE_F16`,转换由 `cpp/kernels/buffer_util.hpp` 里**自己实现的**
+张量前处理组支持 `LAMFLOW_DTYPE_F16`,转换由 `cpp/kernels/buffer_util.hpp` 里**自己实现的**
 `half_to_float` / `f64_to_half` 承担。**刻意不用 `_Float16`,也不用 F16C / NEON 内建**:
 
 - `_Float16` 不是所有目标编译器都有(MSVC 就没有可移植的 half 类型);
@@ -431,8 +431,8 @@ double→half,含全部相邻 half 中点),逐位一致 —— 但**该对照不
 ### 5.2 Python 算子(pybind11,已实现)
 
 ```python
-@lmflow.kernel("PyDouble")
-class PyDouble(lmflow.Kernel):
+@lamflow.kernel("PyDouble")
+class PyDouble(lamflow.Kernel):
     @staticmethod
     def get_contract(c):
         c.input_set_any(0); c.output_set_any(0)
@@ -445,20 +445,20 @@ class PyDouble(lmflow.Kernel):
 
 ### 5.2b Rust 算子(`trait Kernel`,已实现)
 
-Rust 也能一等公民地写算子:实现 `lmflow::Kernel`(`get_contract`/`initialize`/`begin_run`/`process`/`end_run`/`shutdown`)+
+Rust 也能一等公民地写算子:实现 `lamflow::Kernel`(`get_contract`/`initialize`/`begin_run`/`process`/`end_run`/`shutdown`)+
 运行期 `register_kernel::<T>("Name")`,YAML 用 `kernel: Name` 引用。安全的 `KernelCtx`/
 `KernelContract` 包装内部 `Context`/`Contract`(不裸调 C ABI);panic / `Err` 都被 `catch_unwind`
 兜成图错误、不穿越边界。这是**C ABI vtable 之上的糖**(和 `flow.hpp` 的 `KernelAdapter<T>` 对 C++
 做的一样),**不是**引擎绕过 vtable 的原生快路(见 ADR)。见 `core/src/kernel_api.rs`。
 
-> **外部 Rust 工程**:`cargo add lmflow` → `use lmflow::{Graph, Packet, Timestamp, Kernel, register_kernel}`。
-> 引擎就是这一个 crate `lmflow`(包名 = 库名 = `lmflow` → `liblmflow.a`,C ABI/CMake/Python 共用同一库)。
+> **外部 Rust 工程**:`cargo add lamflow` → `use lamflow::{Graph, Packet, Timestamp, Kernel, register_kernel}`。
+> 引擎就是这一个 crate `lamflow`(包名 = 库名 = `lamflow` → `liblamflow.a`,C ABI/CMake/Python 共用同一库)。
 
 ### 5.3 内置算子清单(`cpp/kernels/`,一文件一算子)
 
 既是可用算子,也是 API 覆盖用例。
 
-> **类型约定**:捆绑算子一律用**内建类型**(`LMFLOW_TYPE_I64` 等)声明契约,
+> **类型约定**:捆绑算子一律用**内建类型**(`LAMFLOW_TYPE_I64` 等)声明契约,
 > 而不是 `InputSet<int>`(C++ 的 typeid)。原因是后者 Python/Go 侧无从产生同样的
 > 标识 —— 若用它,Python 送来的整数会被类型校验拒绝。这条是「一套算子三语言可用」
 > 的前提,`flow.hpp` 为此提供了 `InputSetBuiltin`。
@@ -476,11 +476,11 @@ Rust 也能一等公民地写算子:实现 `lmflow::Kernel`(`get_contract`/`init
 | `Invert` | 原地改写 | `TakeInput` + CoW `MakeMutableBuffer` |
 | `Normalize` | 参数用法示范 | 必需参数 / 数组参数 / 点号路径 / side packet 声明 / 日志 / 关闭原因 |
 
-`Invert` 只接受 `U8` 且 `ndim >= 2`。连续输入保持零拷贝就地取反；带行/列填充、转置、广播或负步长的非连续视图先通过 `lmflow_packet_from_buffer` 物化为连续引擎缓冲，再按全部逻辑元素取反。这样不会忽略 `strides` 或三维以上维度，也不会对重叠视图重复写同一地址；非连续输入的原外部内存保持不变。
+`Invert` 只接受 `U8` 且 `ndim >= 2`。连续输入保持零拷贝就地取反；带行/列填充、转置、广播或负步长的非连续视图先通过 `lamflow_packet_from_buffer` 物化为连续引擎缓冲，再按全部逻辑元素取反。这样不会忽略 `strides` 或三维以上维度，也不会对重叠视图重复写同一地址；非连续输入的原外部内存保持不变。
 
-数值边界语义:BUFFER → 整型转换遇 `NaN` 写 `0`,遇 `+/-inf` 或越界有限值饱和到目标端点,其余按当前舍入模式就近取整;`INT64_MAX` 经 `double` 会舍入为 `2^63`,因此端点必须在转换前直接返回,不能先把 `double` clamp 到该值再 `static_cast`。`Scale`/`Zip`/`BatchSum`/`Sum`/`FeedbackAdd` 的 I64 加减乘使用可移植 checked 运算,溢出返回 `LMFLOW_ERR_KERNEL` 并在错误文本中带 `overflow`,不静默回绕。
+数值边界语义:BUFFER → 整型转换遇 `NaN` 写 `0`,遇 `+/-inf` 或越界有限值饱和到目标端点,其余按当前舍入模式就近取整;`INT64_MAX` 经 `double` 会舍入为 `2^63`,因此端点必须在转换前直接返回,不能先把 `double` clamp 到该值再 `static_cast`。`Scale`/`Zip`/`BatchSum`/`Sum`/`FeedbackAdd` 的 I64 加减乘使用可移植 checked 运算,溢出返回 `LAMFLOW_ERR_KERNEL` 并在错误文本中带 `overflow`,不静默回绕。
 
-`Cast`/`Affine`/`Clamp` 在输出 `BUFFER` 分配失败时立即返回 `LMFLOW_ERR_KERNEL`,错误文本带 `failed to allocate output buffer`;不会继续用空 `data` 指针做 typed 写入。该路径由 `cpp/tests/buffer_allocation_failure_test.cc` 通过编译期替换分配函数做确定性故障注入。
+`Cast`/`Affine`/`Clamp` 在输出 `BUFFER` 分配失败时立即返回 `LAMFLOW_ERR_KERNEL`,错误文本带 `failed to allocate output buffer`;不会继续用空 `data` 指针做 typed 写入。该路径由 `cpp/tests/buffer_allocation_failure_test.cc` 通过编译期替换分配函数做确定性故障注入。
 
 ---
 
@@ -528,7 +528,7 @@ pub struct Graph {
 
 ### 6.2 `init_from_yaml` 的校验清单
 
-任一不通过即返回错误,并可由 `lmflow_last_error()` 取原因:
+任一不通过即返回错误,并可由 `lamflow_last_error()` 取原因:
 
 1. 端口名引用不到上游生产者;
 2. 同一端口名有多个生产者;
@@ -564,11 +564,11 @@ pub struct Graph {
 | `Created` | `init_from_yaml`、`free` |
 | `Initialized` | `set_side_packet`、`add_poller`、`observe`、`input`(取句柄)、`start`、`free` |
 | `Running` | `send`/`try_send`、`poller_next_status*`、`close_input`、`close_all_inputs`、`cancel`、`wait_done*`、`dump`、`queue_depth` |
-| `Draining` | 同 `Running`,但 `send` 返回 `LMFLOW_ERR_CLOSED` |
+| `Draining` | 同 `Running`,但 `send` 返回 `LAMFLOW_ERR_CLOSED` |
 | `Terminated` | `wait_done*`(立即返回)、`last_error`、`dump`、`reset`、`free` |
 
-- 其它组合返回 **`LMFLOW_ERR_STATE`**(如 `start` 两次、未 `start` 就 `send`)。
-- `start` / `reset` 在**整个操作期间**(包括 `initialize` / `begin_run` 等用户回调)持有图级生命周期互斥令牌。并发或重入的 `start` / `reset`,以及在 `start` 进行期间调用 `set_side_packet` / `add_poller` / `observe`,都立即返回 `LMFLOW_ERR_STATE`,不会阻塞等待。生命周期令牌独立于状态锁与调度锁,只负责生命周期互斥,不改变各 API内部的锁顺序。
+- 其它组合返回 **`LAMFLOW_ERR_STATE`**(如 `start` 两次、未 `start` 就 `send`)。
+- `start` / `reset` 在**整个操作期间**(包括 `initialize` / `begin_run` 等用户回调)持有图级生命周期互斥令牌。并发或重入的 `start` / `reset`,以及在 `start` 进行期间调用 `set_side_packet` / `add_poller` / `observe`,都立即返回 `LAMFLOW_ERR_STATE`,不会阻塞等待。生命周期令牌独立于状态锁与调度锁,只负责生命周期互斥,不改变各 API内部的锁顺序。
 - 生命周期状态锁、终止状态锁与错误锁的统一顺序为 `state -> termination -> error`。`cancel()` 在持有 `state` 时认领终止;正常完成也在持有 `state` 时认领 `Normal` 并发布 `Terminated`。二者共用同一临界区,既避免反向获取,也避免 `Normal` 已认领但 `Terminated` 尚未发布时取消把图标记为 cancelled。`cancel()`、`shutdown()` 与 owner teardown 都通过同一个取消入口先持有 `state` 再认领 `Cancelled`,因此零节点图的终止发布与 shutdown 取消也遵循同一同步协议。
 - **`add_poller` / `observe` 必须在 `start` 之前**,否则可能丢失已产出的包。
 - **重跑已支持**(§7.13):`Terminated` 后可 `reset` 复位重跑(保留算子实例);或 `free` 释放。
@@ -616,7 +616,7 @@ cc.Input(0)               //        直接序号,最省事但依赖声明顺序
 ### 7.0 三条硬规则(整套并发设计的地基)
 
 > **R1 —— 调用算子期间不持任何引擎锁。**
-> 回调前必须放掉所有锁,否则算子内部回调 `lmflow_ctx_*`(或算子自身阻塞)会死锁。
+> 回调前必须放掉所有锁,否则算子内部回调 `lamflow_ctx_*`(或算子自身阻塞)会死锁。
 > 这条决定了 §7.3 的 staging 设计。
 >
 > **R2 —— 锁序恒为 `node.sched` → {`edge.queue`, `blocked_flush_nodes`},禁止反向。**
@@ -732,7 +732,7 @@ B 规则:**每个输入口都有 ≥1 包** → 取各口队首组成一次 `Pro
 | 机制 | 性质 | 满了怎样 |
 |---|---|---|
 | `max_queue_size`(默认 100) | **只是软水位,对所有边一视同仁** | 仅告警(指数退避)+ 可用 `queue_depth` 观测。**不阻塞任何人** |
-| `max_queued_packets`(全局水位,**默认 0 = 不限**) | 全图在途包数硬预算,只在图输入口施压 | `send` 等排水,`try_send` 返回 `LMFLOW_ERR_WOULD_BLOCK` |
+| `max_queued_packets`(全局水位,**默认 0 = 不限**) | 全图在途包数硬预算,只在图输入口施压 | `send` 等排水,`try_send` 返回 `LAMFLOW_ERR_WOULD_BLOCK` |
 | `input_queues`(**按节点/端口**,`packets` + `overflow`) | 正向输入口统一队列容量与溢出语义 | `block`(默认,仅内部边支持有界)协作式暂停生产者并释放 worker;`drop_oldest` / `drop_newest` / `latest`(容量恒 1)有损不阻塞、按端口原因计数并限频 WARN |
 | 有界 Poller(`capacity` + overflow policy) | 图输出订阅队列的局部上界 | `block` 无损但**要求宿主并发排水**、带等待上界(默认 5s,到点响亮失败);`drop_oldest` / `drop_newest` / `latest` 有损并计数告警 |
 
@@ -795,7 +795,7 @@ Poller overflow/reset 清空、以及 reset 清理输入队列,都先在队列�
 确定性锁序回归见 `src/graph/scheduler.rs` 的 `dispatch_tests`。
 
 **Rust observer panic 是致命错误,但在回调边界被捕获。** 普通包与时间戳边界 observer 的
-Rust 闭包若 unwind,引擎记录 `LMFLOW_ERR_KERNEL` 并停止后续通知;该错误不受节点
+Rust 闭包若 unwind,引擎记录 `LAMFLOW_ERR_KERNEL` 并停止后续通知;该错误不受节点
 `on_error` 影响。捕获点让 `dispatch` 正常返回,因此内部容量预留、invocation slot/seq 与全局
 `in_flight` 仍由常规调度清理路径释放,`wait_done` 返回错误而不是永久阻塞,终止后允许
 `reset`。确定性回归见 `tests/observer_panic.rs`。
@@ -806,7 +806,7 @@ Rust 闭包若 unwind,引擎记录 `LMFLOW_ERR_KERNEL` 并停止后续通知;该
 回退数据仍会被已发布边界拒绝。数据可以等于已发布边界,但不能落后于它。推进边界时不得早于该边
 最近一次数据时间戳(可以相等,因为边界只排除更早的数据);已被更高边界覆盖的重复/回退边界仍按
 既有语义忽略。没有边界订阅者时,debug 构建同样记录边界历史,release 构建保持无订阅零额外锁的快路径。
-校验失败不会在 worker 中 panic,而是记录 `LMFLOW_ERR_KERNEL`、丢弃违规输出并唤醒等待方;随后
+校验失败不会在 worker 中 panic,而是记录 `LAMFLOW_ERR_KERNEL`、丢弃违规输出并唤醒等待方;随后
 `flush_staging` 正常释放容量预留、invocation slot/seq 与全局 `in_flight`,因此 `wait_done` 返回错误而不是
 永久阻塞,终止后允许 `reset`。`reset` 清空这两份历史。回归见 `src/graph/subscription.rs` 的 debug-only
 单元测试及 `tests/output_timestamps.rs` 的端到端用例。
@@ -873,7 +873,7 @@ emit 的批量若自身大于有效包数容量会明确报错,避免永远无�
 `graph.dump()` 会输出 `watermark` 与 `poller` 行。Poller 有损策略的 WARN 统一包含输出口、
 策略、容量、当前积压和累计丢包数。reset 会把这些运行期统计全部清零。
 `graph.to_dot_with_stats()` /
-`lmflow_graph_to_dot_view(g, LMFLOW_DOT_DIAGNOSTICS)` 会把相同信息直接画进拓扑:
+`lamflow_graph_to_dot_view(g, LAMFLOW_DOT_DIAGNOSTICS)` 会把相同信息直接画进拓扑:
 图标题显示唯一的全局 queued/limit;图输入口只显示该句柄的等待次数/时长,避免把全局
 水位误读成每端口容量。消费者输入边显示 queue/capacity/reservation,输出端用
 Poller 虚拟节点显示策略、容量、积压与丢包。当前阻塞用红色粗线,历史阻塞或丢包用橙色。
@@ -943,14 +943,14 @@ Graphviz 生成 SVG 的完整循环。
 - 算子返回非 0 → `record_error` 在同一个 first-writer-wins 临界区发布 `Error(primary)` 终止声明、`has_error` 与首个错误文本;日志在锁外写入。
 - **失败时丢弃该次的 staging**,不传播半成品输出。
 - 此后 `try_claim` 一律返回 false(停止调度)、`send` 返回错误、所有 poller 被唤醒返回 false、
-  `wait_done` 返回该错误码,`lmflow_graph_last_error` 可取文本。
+  `wait_done` 返回该错误码,`lamflow_graph_last_error` 可取文本。
 
 **`skip`(长跑实时管线用)**
 - 丢掉**出错的那一个包**,不置 `has_error`,其余包照常流过,图能正常终止。
 - **必须推进下游时间戳边界**,否则下游会永远等这一刻 —— 那等于把「一帧出错」升级成
   「整图卡死」,比 abort 还糟。实现上不新写机制:清空 staging 后**照常走刷新路径**,
   于是落到「无产出」分支自动 `propagate_bound(input_ts + 1)`,与 `Filter` 丢包时同一条路。
-- 有损行为**绝不静默**:计入 `LMFlowNodeStats.errors`,并打 WARN(指数退避,避免每帧都错
+- 有损行为**绝不静默**:计入 `LamFlowNodeStats.errors`,并打 WARN(指数退避,避免每帧都错
   时刷爆日志 —— 与边的 `note_dropped` 同法)。
 
 **`on_error` 到底管哪些失败**(容易误解,写清)。它只作用于 **Process 路径**,两个触发点:
@@ -1089,15 +1089,15 @@ nodes:
 因此挂在 `DelegatingExecutor` 上的节点,其任务在宿主调用下列**阻塞接口**期间被抽取执行:
 
 ```
-lmflow_graph_wait_done / _timeout
-lmflow_graph_wait_until_idle / _timeout
-lmflow_poller_next_status / _timeout
-lmflow_input_send(阻塞等待空位时)
+lamflow_graph_wait_done / _timeout
+lamflow_graph_wait_until_idle / _timeout
+lamflow_poller_next_status / _timeout
+lamflow_input_send(阻塞等待空位时)
 ```
 
 - 若宿主只 `send` 而从不调用上述任一接口,**委托执行器上的节点不会推进**。
   自己掌握事件循环、不愿长阻塞的宿主可安装 `Graph::set_wakeup_callback` /
-  `lmflow_graph_set_wakeup_callback`:回调从任意引擎线程发出,只负责向 Qt/libuv/自研 loop
+  `lamflow_graph_set_wakeup_callback`:回调从任意引擎线程发出,只负责向 Qt/libuv/自研 loop
   投递事件；事件循环线程收到后反复 `pump_step()` 到 false。通知按边沿合并,不会每个
   委托任务都跨线程唤醒一次。Python 直接用 `await graph.run_async()`。
   **每张图只有一个回调槽,再装是替换而非追加**;通知也是全图的(只说"某处有进展",
@@ -1193,7 +1193,7 @@ input_policy: { type: sync_set, sets: [["left", "right"], ["imu"]] }
 实现上,就绪判定期已把各口时间戳前缀快照出来并算好每口取数,认领期照计划批量弹出 ——
 **每口仍只拿一次队列锁**,保住 ADR #36。
 
-**丢包绝不静默**:除 `lmflow_graph_dropped_count(port)` 累计计数外,首次丢弃还会打一条
+**丢包绝不静默**:除 `lamflow_graph_dropped_count(port)` 累计计数外,首次丢弃还会打一条
 WARN 日志。任何有损行为都必须可观测,否则「跑通了」和「悄悄丢了一半」无法区分。
 
 ---
@@ -1237,9 +1237,9 @@ nodes:
 
 - 只并入被引文件的 `subgraphs`(它是子图库);其 `nodes` / `executors` / ports 忽略。子图内部节点按名引用**主图**的 executor。
 - 子图重名(跨不同文件)报错;同一文件被引多次(菱形)去重、不报错。
-- 相对路径需要基准目录,故 `include` **仅 `from_yaml_file` 支持**;`from_yaml`(文本入口)遇 `include` 明确报错。C ABI 的 `lmflow_graph_init_from_yaml_file` 自动受益。
+- 相对路径需要基准目录,故 `include` **仅 `from_yaml_file` 支持**;`from_yaml`(文本入口)遇 `include` 明确报错。C ABI 的 `lamflow_graph_init_from_yaml_file` 自动受益。
 
-未知子图名 / 边界数不齐 / 环 / `kernel`+`type` 冲突,都在 `init` 时报错(`LMFLOW_ERR_INVALID_ARG`),不静默。
+未知子图名 / 边界数不齐 / 环 / `kernel`+`type` 冲突,都在 `init` 时报错(`LAMFLOW_ERR_INVALID_ARG`),不静默。
 
 ---
 
@@ -1299,7 +1299,7 @@ output_ports: [out]
 4. 启动失败会执行 best-effort EndRun/Shutdown 并保持 sticky 主错误;清理失败单独进入 `CleanupReport`,不覆盖主错误。
 5. 最终销毁时,所有尝试过 Initialize 的节点按逆尝试顺序调用 Shutdown(包括 Initialize 失败的节点),且不影响其余节点的清理。
 
-C ABI:`lmflow_graph_reset` / `lmflow_graph_shutdown` / `lmflow_graph_cleanup_report_json`;Python:`Graph.reset()` 与同等清理/报告接口。Graph、KernelRunner 和三种语言绑定共享同一契约。
+C ABI:`lamflow_graph_reset` / `lamflow_graph_shutdown` / `lamflow_graph_cleanup_report_json`;Python:`Graph.reset()` 与同等清理/报告接口。Graph、KernelRunner 和三种语言绑定共享同一契约。
 
 ---
 
@@ -1307,28 +1307,28 @@ C ABI:`lmflow_graph_reset` / `lmflow_graph_shutdown` / `lmflow_graph_cleanup_rep
 
 ### 8.1 形态
 
-pybind11 模块 `lmflow._lmflow`(`python/src/bindings.cc`)链接 `liblmflow`,
-只调用 `include/lmflow/flow.h` 这一层 C ABI —— 和 C++ 算子走同一条路。
-Python 包 `lmflow`(`python/lmflow/__init__.py`)在其上提供 `@kernel` 装饰器、
+pybind11 模块 `lamflow._lamflow`(`python/src/bindings.cc`)链接 `liblamflow`,
+只调用 `include/lamflow/flow.h` 这一层 C ABI —— 和 C++ 算子走同一条路。
+Python 包 `lamflow`(`python/lamflow/__init__.py`)在其上提供 `@kernel` 装饰器、
 `Kernel` 基类、`Graph` 上下文管理器与类型常量。
 Python 既可**注册算子**,也可**驱动图**。
 
 构建:`pip install .`(scikit-build-core 驱动仓库根 CMake:cargo 编引擎 + pybind11 扩展;
-pybind11 由 `third_party/pybind11` 子模块提供)。或直接走 CMake:`cmake -B build -DLMFLOW_BUILD_PYTHON=ON`。
+pybind11 由 `third_party/pybind11` 子模块提供)。或直接走 CMake:`cmake -B build -DLAMFLOW_BUILD_PYTHON=ON`。
 
 ```python
-@lmflow.kernel("PyOffsetKernel")
-class PyOffsetKernel(lmflow.Kernel):
+@lamflow.kernel("PyOffsetKernel")
+class PyOffsetKernel(lamflow.Kernel):
     @staticmethod
     def get_contract(c): c.input_set_any(0); c.output_set_any(0)
     def initialize(self, cc): self.offset = cc.option_int("offset", 0)
-    def process(self, cc): cc.emit(0, lmflow.Packet.from_int(cc.input(0).as_int() + self.offset))
+    def process(self, cc): cc.emit(0, lamflow.Packet.from_int(cc.input(0).as_int() + self.offset))
 
-with lmflow.Graph.from_yaml(CONFIG) as graph:        # with 是硬要求,见 8.3
+with lamflow.Graph.from_yaml(CONFIG) as graph:        # with 是硬要求,见 8.3
     poller = graph.add_poller("out"); graph.start()
     source = graph.input("in")
     for i in range(10):
-        source.send(lmflow.Packet.from_int(i), ts=i)
+        source.send(lamflow.Packet.from_int(i), ts=i)
         print(poller.next(timeout=5.0).as_int())
     graph.close_all_inputs(); graph.wait_done(timeout=5.0)
 ```
@@ -1354,7 +1354,7 @@ with lmflow.Graph.from_yaml(CONFIG) as graph:        # with 是硬要求,见 8.3
 GIL 获取、Python/C++/非标准异常的隔离与上报、解释器停机检查,以及回归测试用的 fault
 injection。`bindings.cc` 里的 kernel、observer、wakeup、log、NumPy release trampoline
 只保留各接口自己的 callable 快照/保活与策略选择:kernel 状态回调转
-`LMFLOW_ERR_KERNEL` 并写 context,contract 回调写 `LMFlowContract`,宿主 void 回调通过
+`LAMFLOW_ERR_KERNEL` 并写 context,contract 回调写 `LamFlowContract`,宿主 void 回调通过
 `discard_as_unraisable` 上报。销毁与 NumPy release 的资源清理先于注入异常,确保故障
 不会泄漏实例或破坏 ndarray writeable 状态;多引用 NumPy owner 只在最终释放时消费 fault。
 
@@ -1375,16 +1375,16 @@ injection。`bindings.cc` 里的 kernel、observer、wakeup、log、NumPy releas
 
 ### 8.4 数据类型限制
 
-**Python 算子只能收发内建类型**(整数/浮点/布尔/字符串/bytes/`LMFlowBuffer`)。
+**Python 算子只能收发内建类型**(整数/浮点/布尔/字符串/bytes/`LamFlowBuffer`)。
 理由见 ADR #9:保持 payload 的**语言中立性**。表达结构化数据:
 
 | 想传 | 用什么 |
 |---|---|
-| 检测框、关键点等数值集合 | N×K 的 `LMFlowBuffer`(零拷贝,C++ 侧可直读) |
-| 任意元数据 | JSON 字符串(`LMFLOW_TYPE_STR`) |
+| 检测框、关键点等数值集合 | N×K 的 `LamFlowBuffer`(零拷贝,C++ 侧可直读) |
+| 任意元数据 | JSON 字符串(`LAMFLOW_TYPE_STR`) |
 | 配置参数 | node `options`,本不该进数据流 |
 
-`LMFLOW_TYPE_HOST_OBJECT`(7 号)已预留但**未启用**。若将来开放,应利用「引擎在 init
+`LAMFLOW_TYPE_HOST_OBJECT`(7 号)已预留但**未启用**。若将来开放,应利用「引擎在 init
 阶段已知每个节点算子语言」这一点,直接拒绝「原生对象端口接到异语言算子」的拓扑。
 
 ### 8.5 零拷贝的正确写法
@@ -1423,7 +1423,7 @@ cc.emit(0, packet)
 
 - **Ctrl-C**:阻塞调用释放 GIL 后停在 Rust 里,Python 信号处理不会运行 ⇒ Ctrl-C 无响应。
   实现上须按短超时轮询,周期性回 Python 检查信号。
-- **异常**:Python 异常不得穿越 FFI;蹦床里捕获并转 `LMFLOW_ERR_KERNEL`,原文本走日志。
+- **异常**:Python 异常不得穿越 FFI;蹦床里捕获并转 `LAMFLOW_ERR_KERNEL`,原文本走日志。
 - **fork**:引擎线程启动后 fork 会得到残缺状态;文档禁止(含 `multiprocessing` 默认 fork 启动法)。
 - **静态库双份注册表**:见 §8.5 标题下 —— Python 模块必须链**动态库**,否则算子注册表
   会有两份互不可见的副本。同时对 `cdylib` 做符号可见性控制,只导出 `flow_*`。
@@ -1433,15 +1433,15 @@ cc.emit(0, packet)
 ## 9. FFI 边界与安全
 
 - Rust 内部用 `Result<T, Error>`;`?` 取代错误码宏。
-- **每个 `extern "C"` 导出函数**用 `catch_unwind` 包裹,panic → `LMFLOW_ERR_PANIC`
+- **每个 `extern "C"` 导出函数**用 `catch_unwind` 包裹,panic → `LAMFLOW_ERR_PANIC`
   (Rust panic 穿越 FFI 是 UB)。
 - **算子回调方向**:C++ 异常 / Python 异常同样不得逃出,由糖层 / pybind11 蹃床转错误码。
-- **ABI 版本**:`LMFLOW_ABI_VERSION` + `lmflow_abi_version()`;`lmflow_graph_new` 内部校验,
+- **ABI 版本**:`LAMFLOW_ABI_VERSION` + `lamflow_abi_version()`;`lamflow_graph_new` 内部校验,
   不匹配返回 NULL 并置错误。动态链接时 header 与 `.so` 不一致会导致布局错乱。
 - **布局一致性**:`cpp/abi_assert.cc` 的 `static_assert` 与 `core/tests/abi_layout.rs`
   钉在同一组常量上,任一侧改字段而忘同步 → **构建失败**(已实测能拦住)。
-- **ABI 演进**:`LMFlowBuffer` 留了 `reserved` 供未来加字段(最可能是 GPU 内存空间);
-  一旦改变既有布局或删除/改变既有导出符号,必须提升 `LMFLOW_ABI_VERSION`,所有既有
+- **ABI 演进**:`LamFlowBuffer` 留了 `reserved` 供未来加字段(最可能是 GPU 内存空间);
+  一旦改变既有布局或删除/改变既有导出符号,必须提升 `LAMFLOW_ABI_VERSION`,所有既有
   二进制都要重编。
 
 ---
@@ -1450,23 +1450,23 @@ cc.emit(0, packet)
 
 **Rust core 与 C++ kernels 分离构建**
 
-- `lmflow`(`lmflow/core/`):`crate-type = ["lib", "staticlib"]`。
+- `lamflow`(`lamflow/core/`):`crate-type = ["lib", "staticlib"]`。
   `lib` 给 Rust host/测试；`staticlib` 是 CMake 合成纯 core/完整动态库的唯一原料。
-- `lmflow/core` 没有 `build.rs`、没有 C++ build dependency，也没有 kernels feature。
-- CMake 构建纯 Rust `lmflow::core_static`、可选 `lmflow::kernels`，并按
-  `LMFLOW_BUILD_SHARED_LIBS` 组合 `lmflow::core` 与统一消费目标 `lmflow::lmflow`，
+- `lamflow/core` 没有 `build.rs`、没有 C++ build dependency，也没有 kernels feature。
+- CMake 构建纯 Rust `lamflow::core_static`、可选 `lamflow::kernels`，并按
+  `LAMFLOW_BUILD_SHARED_LIBS` 组合 `lamflow::core` 与统一消费目标 `lamflow::lamflow`，
   并避免污染宿主工程的全局共享库设置。
 - 引擎语义、C ABI、内存、策略和并发测试全部使用 Rust 测试 kernels，留在
-  `lmflow/core/tests`；官方 C++ kernels 由 CMake/C++ 与 Python 端到端测试覆盖。
-- 示例宿主:`cargo run --manifest-path lmflow/examples/rust/hello_world/Cargo.toml`。
+  `lamflow/core/tests`；官方 C++ kernels 由 CMake/C++ 与 Python 端到端测试覆盖。
+- 示例宿主:`cargo run --manifest-path lamflow/examples/rust/hello_world/Cargo.toml`。
 - C ABI 的验证:Rust 集成测试直接 `unsafe` 调 `extern "C"` 函数,无需 C 语言 `main`。
 
 **Python 部分由同一 CMake 编排**(ADR #4)
 
 - `pyproject.toml`(scikit-build-core)→ CMake 编 pybind11 模块 → 静态链接
-  `lmflow::core_static` 与 `lmflow::kernels`。
+  `lamflow::core_static` 与 `lamflow::kernels`。
 - 两步:`cargo build` 出库 → `pip install -e .` 编扩展。
-- 外部 C++ 宿主:自带构建系统,链 `liblmflow` + `include/`,不进本仓库构建。
+- 外部 C++ 宿主:自带构建系统,链 `liblamflow` + `include/`,不进本仓库构建。
 
 **依赖**:`serde`/`serde_yaml`/`serde_json`;构建期 `cc`;Python 侧 `pybind11`。
 `crossbeam-channel`、`parking_lot` 在 M3 引入。
@@ -1476,29 +1476,29 @@ cc.emit(0, packet)
 ## 11. 目录结构
 
 ```text
-lm-flow/                          仓库根
-├── lmflow/                       第一方源码
-│   ├── core/                     引擎 crate `lmflow`(包名=库名=lmflow → liblmflow.a)
+lamflow/                          仓库根
+├── lamflow/                       第一方源码
+│   ├── core/                     引擎 crate `lamflow`(包名=库名=lamflow → liblamflow.a)
 │   │   │                         **默认纯 Rust**:不编译也不捆绑任何 C++
 │   │   ├── Cargo.toml · Cargo.lock
 │   │   ├── src/                  timestamp / packet / edge / node / graph / scheduler / ffi /
 │   │   │                         kernel_api(Rust 算子糖)/ builtin(自带默认 Rust 算子)…
 │   │   ├── tests/                纯 Rust 单元/集成测试
 │   │   └── benches/              dispatch.rs(纯 Rust Criterion)
-│   ├── include/                  公共头(消费者 #include "lmflow/xxx.h")
-│   │   └── lmflow/
+│   ├── include/                  公共头(消费者 #include "lamflow/xxx.h")
+│   │   └── lamflow/
 │   │       ├── flow.h            C ABI —— 唯一稳定接口(权威定义)
 │   │       ├── flow.hpp          C++ 算子糖层(header-only,非 ABI)
 │   │       └── flow_platform_log.hpp  可选:引擎日志接平台日志(logcat/os_log/HiLog)
 │   ├── adapters/
-│   │   └── opencv/               可选 OpenCV adapter(CMake target `lmflow::opencv`)
-│   │       ├── include/lmflow/opencv.hpp
+│   │   └── opencv/               可选 OpenCV adapter(CMake target `lamflow::opencv`)
+│   │       ├── include/lamflow/opencv.hpp
 │   │       └── tests/opencv_test.cc
 │   ├── cpp/                      C++ 侧(**非引擎**,且在 crate 之外 → 不随发布的 crate 分发)
 │   │   ├── kernels/              26 个内置 C++ 算子(共享实现、自注册)
 │   │   ├── abi_assert.cc         跨界结构体布局的编译期校验
 │   │   └── tests/                flow_hpp_test.cc / buffer_util_test.cc + kernels/(测试样板)
-│   ├── python/                   src/bindings.cc(pybind11)+ lmflow 包 + CMakeLists
+│   ├── python/                   src/bindings.cc(pybind11)+ lamflow 包 + CMakeLists
 │   └── examples/                 examples/<lang>/<name>/:cpp · python · rust · android · ios · harmonyos
 ├── third_party/pybind11/         vendored 子模块(仅构建 Python wheel 用)
 ├── cmake/                        engine.cmake · install-sdk.cmake · find_package 配置
@@ -1511,7 +1511,7 @@ lm-flow/                          仓库根
 
 ### 11.1 文档站
 
-`https://lmflow-ai.github.io/lmflow/`,由 `.github/workflows/docs.yml` 在每次推 main 时构建部署。
+`https://lamflow.github.io/lamflow/`,由 `.github/workflows/docs.yml` 在每次推 main 时构建部署。
 一个站点覆盖三端,**三端平等**:
 
 | 路径 | 内容 | 生成方式 |
@@ -1526,7 +1526,7 @@ lm-flow/                          仓库根
 
 1. **C/C++ 端手写,不上 Doxygen。** `flow.h` 的 131 个函数声明**没有一个**前置 Doxygen 可识别
    注释(全是普通 `/* */`),且大量说明是「章节横幅」而非贴着符号(一条注释同时说明 5 个
-   `lmflow_packet_as_*`)—— 换标记也绑不到符号上,Doxygen 只会产出空壳签名索引。手写指南是
+   `lamflow_packet_as_*`)—— 换标记也绑不到符号上,Doxygen 只会产出空壳签名索引。手写指南是
    唯一能真正解释 ABI 契约(所有权三态、指针生命周期、锁规则)的形式。
 2. **doc 注释语言按「谁会读」划分**,而非按语言划分:面向用户的入口(crate 首页、`Graph` /
    `Packet` / `Kernel` / `KernelCtx` / `KernelContract` / `register_kernel` / `Timestamp` /
@@ -1537,7 +1537,7 @@ lm-flow/                          仓库根
    为两个手写页面搭一套静态站生成器,还要让它接管整个 `site/`(把 rustdoc / pdoc 产出当
    "静态资源"塞进去),是纯粹的摩擦。
 
-`cargo doc` 的产出根目录**没有 `index.html`**(真入口是 `lmflow/index.html`),故 `build.py`
+`cargo doc` 的产出根目录**没有 `index.html`**(真入口是 `lamflow/index.html`),故 `build.py`
 额外写一个 `site/rust/index.html` 重定向壳,rustdoc 拷贝步骤用 `cp -R .../doc/. site/rust/`
 只合并内容、不覆盖它。workflow 末尾有一步产物齐全校验 —— 宁可构建失败,也不发半成品站点。
 
@@ -1578,7 +1578,7 @@ lm-flow/                          仓库根
 | `tests/type_contracts.rs` | 5 | 类型契约两级校验:具体类型静态拒绝、ANY 两向兼容、运行期动态检查、算子输出兑现契约 |
 | `tests/memory.rs` | 7 | 所有权守恒记账(正常/积压/失败/取消路径)、**CoW 零拷贝不变量**(三级管线)、扇出复制不污染兄弟分支 |
 | `tests/buffer_ops.rs` | 11 | 张量前处理组端到端:Cast / Affine / Clamp / Reduce、真实前处理链、**F16 输入与输出**(含 u8→f32→归一化→f16 的移动端链路)、非连续缓冲与未知 dtype 被拒 |
-| C++ / adapters tests | 3 | `flow_hpp_test`(异常不穿越 FFI + 构造失败安全)· `buffer_util_test`(**F16 软件转换**:65536 个位模式往返 + 平局取偶 + 上下溢临界,`-O0`/`-O2` 双档)· `lmflow_opencv_test`(仅显式启用 adapter 时编) |
+| C++ / adapters tests | 3 | `flow_hpp_test`(异常不穿越 FFI + 构造失败安全)· `buffer_util_test`(**F16 软件转换**:65536 个位模式往返 + 平局取偶 + 上下溢临界,`-O0`/`-O2` 双档)· `lamflow_opencv_test`(仅显式启用 adapter 时编) |
 
 ### 13.1 原始策略与补充
 
@@ -1622,9 +1622,9 @@ lm-flow/                          仓库根
 | 必需 side packet 借用计数器承载,会把内部键暴露到用户可见的 counter 列表 | 自我审查 | |
 | **丢唤醒** —— `wait_for_activity` 在判空闲之后才捕获活动代数,任务恰在此间隙全部完成就白等到轮询上限(`max_in_flight` 真并行测试里表现为 55ms 假慢) | 并行测试的耗时断言 | 等待前必须先捕获代数,再 `wait_activity_since`;这是「捕获-判定-等待」三步的经典次序 |
 | **阻塞 `send` 在线程池图上误报 `WOULD_BLOCK`** —— 它只 `pump_step()`,而那只跑主线程任务;池图上恒为 false,一撞水位就报错而非背压 | 自我发掘 + `blocking_send_applies_backpressure_on_pool…` 回归测试 | 背压等待要区分「本线程能不能推」与「别的执行器还在不在跑」:池仍在跑就等排水,全图空转才算真卡死 |
-| **句柄悬空(use-after-free)** —— `LMFlowInput*/LMFlowPoller*` 原本由图槽持有、随 `lmflow_graph_free` 一起释放;Python/C++ 宿主先销毁图、后用句柄(如 `del g` 后 `inp.send`)就读已释放内存(实测挂死) | 自我发掘 + Python `del g` 复现 + `handles_stay_safe_after_graph_free` 回归 | 改为**调用方拥有**句柄:各自持一份 `Arc<GraphInner>`,`lmflow_input_free/lmflow_poller_free` 释放;图先 free 也不失效,再用只得「已结束」错误。原先的 `alive_` shared_ptr 兜底是坏的(no-op deleter,且 Python GC 看不见 C++ 引用) |
+| **句柄悬空(use-after-free)** —— `LamFlowInput*/LamFlowPoller*` 原本由图槽持有、随 `lamflow_graph_free` 一起释放;Python/C++ 宿主先销毁图、后用句柄(如 `del g` 后 `inp.send`)就读已释放内存(实测挂死) | 自我发掘 + Python `del g` 复现 + `handles_stay_safe_after_graph_free` 回归 | 改为**调用方拥有**句柄:各自持一份 `Arc<GraphInner>`,`lamflow_input_free/lamflow_poller_free` 释放;图先 free 也不失效,再用只得「已结束」错误。原先的 `alive_` shared_ptr 兜底是坏的(no-op deleter,且 Python GC 看不见 C++ 引用) |
 | **C++ 算子构造抛异常穿越 FFI** —— `flow.hpp` 的 `KernelAdapter::create` 直接 `new T()`,若 T 构造函数抛异常(如打开设备失败),C++ 异常会穿越 `extern "C"` 回到 Rust(UB;catch_unwind 接不住);且引擎把 create 返回的 null 当「无状态算子」,后续 `process` 会对 null self 解引用 | 自我发掘 + `cpp/flow_hpp_test.cc`(有 bug 版实测 abort/段错误) | create 包 try/catch 失败返回 null;initialize/begin_run/process/end_run/shutdown 加 self 空判返回错误 —— 与 Python 端 `py_create`/`py_invoke` 的处理对齐 |
-| **非连续 numpy 数组静默损坏** —— `lmflow_packet_from_buffer` 号称「逐行拷贝(源可能不连续)」,实则只认倒数第二维的 stride、假定最后一维连续,于是转置 / 步长切片 / 负步长 / 3D 非连续视图全拷错 | 自我发掘 + `a.T`/`a[:,::2]` 端到端实测输出错乱 | 改为按**完整 strides** 的 N 维里程表拷贝:最后一维连续则整行拷、否则逐元素;负步长用 `.offset()` 处理。回归:`c_abi.rs from_buffer_handles_non_contiguous_strides` + Python `test_non_contiguous_ndarray_roundtrip` |
+| **非连续 numpy 数组静默损坏** —— `lamflow_packet_from_buffer` 号称「逐行拷贝(源可能不连续)」,实则只认倒数第二维的 stride、假定最后一维连续,于是转置 / 步长切片 / 负步长 / 3D 非连续视图全拷错 | 自我发掘 + `a.T`/`a[:,::2]` 端到端实测输出错乱 | 改为按**完整 strides** 的 N 维里程表拷贝:最后一维连续则整行拷、否则逐元素;负步长用 `.offset()` 处理。回归:`c_abi.rs from_buffer_handles_non_contiguous_strides` + Python `test_non_contiguous_ndarray_roundtrip` |
 
 ### 13.3 原策略清单
 
@@ -1633,7 +1633,7 @@ lm-flow/                          仓库根
 ### 13.4 长跑内存曲线压测(soak)
 
 `tests/soak.rs` —— 默认 `#[ignore]`(不拖慢常规套件),CI 的 `rust` job 里以约 1 GiB
-规模显式跑一遍;本地可用 `LMFLOW_SOAK_PACKETS` 放大。
+规模显式跑一遍;本地可用 `LAMFLOW_SOAK_PACKETS` 放大。
 
 **为什么需要它,以及它证明了什么水位读数证明不了的事。** 此前全局水位只有功能测试
 (「撞到水位会转成背压」),而「功能对、内存仍在涨」是完全可能的。做负对照实测过:
@@ -1692,7 +1692,7 @@ lm-flow/                          仓库根
 1. **哈希算法在两侧各有一份手写实现** —— C++ 在 `flow.hpp` 的 `Fnv1a` + `NormalizeTypeId`,
    Rust 在 `packet::fnv1a_type_id`。任何一侧动了 offset basis、乘子、或那个 `< 16` 的
    内建区规避分支,同一个类型在两边就会算出不同 id,契约校验形同虚设 —— **不报任何错**。
-2. **`LMFLOW_DECLARE_TYPE_NAME` 是跨工具链的唯一逃生口**,却只在一个示例里用过。
+2. **`LAMFLOW_DECLARE_TYPE_NAME` 是跨工具链的唯一逃生口**,却只在一个示例里用过。
    若它哪天悄悄退化成 no-op,type_id 就会静默退回修饰名 —— 而修饰名 MSVC 与
    GCC/Clang 不同,于是跨编译器混用算子时类型校验静默失配。
 
@@ -1700,8 +1700,8 @@ lm-flow/                          仓库根
 
 | 位置 | 形式 | 钉住什么 |
 |---|---|---|
-| `cpp/abi_assert.cc` | 编译期 `static_assert` | FNV offset basis;`Fnv1a("lmflow.test.Stable")` 的确切值;`NormalizeTypeId` 在 0/15/16/17 的边界 |
-| `core/tests/abi_layout.rs` | 运行期 `assert_eq!` | **同一个字面量** `0xBFB531B283179309`,加 `"i"`/`"d"` 两个修饰名样例,加 2000 个取样都 ≥ 16 |
+| `cpp/abi_assert.cc` | 编译期 `static_assert` | FNV offset basis;`Fnv1a("lamflow.test.Stable")` 的确切值;`NormalizeTypeId` 在 0/15/16/17 的边界 |
+| `core/tests/abi_layout.rs` | 运行期 `assert_eq!` | **同一个字面量** `0x46C4802D7FF51D1A`,加 `"i"`/`"d"` 两个修饰名样例,加 2000 个取样都 ≥ 16 |
 | `cpp/tests/flow_hpp_test.cc` | 运行期 `assert` | 声明稳定名后 id 由该字符串决定;**id 与修饰名算出的值不同**(证明宏真生效,不是 no-op);未声明的类型 id 就是修饰名哈希;两个不同类型声明同名 → 同 id |
 
 两处期望值都由**第三方实现(Python)独立算出**,不是从任一侧抄来的 —— 否则就是拿实现验证
@@ -1713,10 +1713,10 @@ lm-flow/                          仓库根
 ```cpp
 #ifdef _MSC_VER
 assert(std::strcmp(typeid(int).name(), "int") == 0);
-assert(lmflow::TypeId<int>() == 3143511548502526014ULL);
+assert(lamflow::TypeId<int>() == 3143511548502526014ULL);
 #else
 assert(std::strcmp(typeid(int).name(), "i") == 0);
-assert(lmflow::TypeId<int>() == 12638195996648667684ULL);
+assert(lamflow::TypeId<int>() == 12638195996648667684ULL);
 #endif
 ```
 
@@ -1724,9 +1724,9 @@ assert(lmflow::TypeId<int>() == 12638195996648667684ULL);
 `type_info::name()` 返回未修饰的可读名** —— `"int"`、`"struct Foo"`(修饰形式在
 `raw_name()`)。故 `FNV("i")` 与 `FNV("int")` 毫不相干。两套断言保证各自 ABI 内不会
 静默漂移,但不宣称默认 id 能跨 ABI 对齐;跨工具链传自定义类型仍必须改用
-`LMFLOW_DECLARE_TYPE_NAME`。
+`LAMFLOW_DECLARE_TYPE_NAME`。
 
-「证明宏真生效」那条做过负对照:把 `LMFLOW_DECLARE_TYPE_NAME` 改成 no-op,测试立即断言失败。
+「证明宏真生效」那条做过负对照:把 `LAMFLOW_DECLARE_TYPE_NAME` 改成 no-op,测试立即断言失败。
 只断言「id == 某常量」是不够的 —— 那条单独看,一个 no-op 宏也可能巧合通过。
 
 ---
@@ -1768,7 +1768,7 @@ Debug 三个配置做 `ninja -n` 干跑,断言 profile 与 `--config` 一致,并
 | panic / 异常穿越 FFI | 双向 UB | 双向 `catch_unwind` / `try-catch` 转错误码 |
 | 静态注册被链接器裁剪 | 注册对象无引用被 strip | 官方 CMake targets 自动 whole-archive；自定义静态算子库采用等价选项 |
 | 静态库链两份 → 双注册表 | 算子在一份里注册、另一份看不见 | Python 侧强制用动态库;符号可见性只导出 `flow_*` |
-| ABI 布局不一致 | 内存错乱 | `#[repr(C)]` + 双向 `static_assert`;`LMFLOW_ABI_VERSION` 运行期校验 |
+| ABI 布局不一致 | 内存错乱 | `#[repr(C)]` + 双向 `static_assert`;`LAMFLOW_ABI_VERSION` 运行期校验 |
 | CoW 静默失效 | 引擎多留一份引用 → 恒复制、不报错只变慢 | 写成显式不变量(§3.4)+ 加断言/测试 |
 | GIL 拖累吞吐 | Python 算子无法真并行 | 文档明示;重活写 C++;考虑 executor 隔离 |
 | 跨平台回归 | 平台工具链、库名、系统依赖与 CRT 容易随构建脚本改动而静默失效 | Windows/MSVC、Android 在 PR CI;macOS/iOS 在主分支后、每日定时与手动 `macos-ci.yml`;release workflow 覆盖各平台 SDK/wheel 打包与冒烟 |
@@ -1784,28 +1784,28 @@ Debug 三个配置做 `ninja -n` 干跑,断言 profile 与 `--config` 一致,并
 |---|---|
 | 时间戳单调性校验放在哪层 | 图输入口强制校验;内部边仅 `debug_assertions` 下校验(ADR #23) |
 | 内部边软水位的默认值与告警形式 | 软水位默认取顶层 `max_queue_size`(默认 100);每条边**首次**超限打 WARN,之后按 1/2/4/8… 指数退避,避免日志洪水;深度与丢弃数经 `queue_depth` / `dropped_count` 可查 |
-| `type_id` 是否改稳定方案 | **现在就改**为 FNV-1a(修饰名)+ `LMFLOW_DECLARE_TYPE_NAME` 逃生口(ADR #22) |
-| 生产可观测性 | 已落地:`LMFlowNodeStats`、逐输入口 `LMFlowInputQueueStats`(当前/峰值包数与字节、reservation、阻塞次数/时长/生产者)、DOT 热力图与背压聚合、`watchdog_ms`、算子自报计数器 |
-| 是否启用 `LMFLOW_TYPE_HOST_OBJECT` | **不启用**(ADR #26) |
+| `type_id` 是否改稳定方案 | **现在就改**为 FNV-1a(修饰名)+ `LAMFLOW_DECLARE_TYPE_NAME` 逃生口(ADR #22) |
+| 生产可观测性 | 已落地:`LamFlowNodeStats`、逐输入口 `LamFlowInputQueueStats`(当前/峰值包数与字节、reservation、阻塞次数/时长/生产者)、DOT 热力图与背压聚合、`watchdog_ms`、算子自报计数器 |
+| 是否启用 `LAMFLOW_TYPE_HOST_OBJECT` | **不启用**(ADR #26) |
 | stream header | **不做**,用 side packet 覆盖(ADR #24) |
 | subgraph 组合 | **已支持**:建图期展开 + `include:` 引外部库(ADR #27,§7.11) |
 
 另外明确**不做**的:程序化构图 API(ADR #25)、observer 注册后的移除(登记于 header)。
 
 observer 的生命周期契约:注册跨 reset 保留,后续轮次可能再次回调;没有注销接口,因此
-C 回调代码(含所在动态模块)与 `user` 存储必须保持有效到图最终释放。`lmflow_graph_free`
+C 回调代码(含所在动态模块)与 `user` 存储必须保持有效到图最终释放。`lamflow_graph_free`
 返回前先关闭回调接纳、等待在途 observer 返回,再销毁注册;只有它返回后才允许卸载回调模块
-或释放/复用 `user`。`lmflow_graph_shutdown` 只做最终 kernel shutdown,不会移除 observer
-注册;若要在 shutdown 后回收 cb/`user`,仍需 `lmflow_graph_free`。Input/Poller 句柄可以比图
+或释放/复用 `user`。`lamflow_graph_shutdown` 只做最终 kernel shutdown,不会移除 observer
+注册;若要在 shutdown 后回收 cb/`user`,仍需 `lamflow_graph_free`。Input/Poller 句柄可以比图
 所有者活得更久,但不会延长 observer 有效期,也不会在最终释放后再次触发 observer。
 
 ### 15.1 结构体前向兼容的两种做法(有意的不一致)
 
 | 结构体 | 做法 | 为什么 |
 |---|---|---|
-| `LMFlowBuffer` | 固定 `reserved` 字段 | 在**热路径**上、形状稳定(对齐 numpy buffer protocol),固定布局便于零开销传递 |
-| `LMFlowNodeStats` | 入参 `struct_size` | **诊断用**、字段天然会持续增加;调用方填 `sizeof`。引擎写出完整结构体,故 `struct_size` 偏小时**明确失败**(溢出护栏)—— 字段增加后老宿主重编即可,拿到的是干净报错而非内存损坏 |
-| `LMFlowInputQueueStats` | 入参 `struct_size` | 同属诊断快照,独立于节点统计扩展,避免每增加端口级指标就膨胀 `LMFlowNodeStats` |
+| `LamFlowBuffer` | 固定 `reserved` 字段 | 在**热路径**上、形状稳定(对齐 numpy buffer protocol),固定布局便于零开销传递 |
+| `LamFlowNodeStats` | 入参 `struct_size` | **诊断用**、字段天然会持续增加;调用方填 `sizeof`。引擎写出完整结构体,故 `struct_size` 偏小时**明确失败**(溢出护栏)—— 字段增加后老宿主重编即可,拿到的是干净报错而非内存损坏 |
+| `LamFlowInputQueueStats` | 入参 `struct_size` | 同属诊断快照,独立于节点统计扩展,避免每增加端口级指标就膨胀 `LamFlowNodeStats` |
 
 ### 15.2 实现阶段的验证结果
 
@@ -1826,7 +1826,7 @@ C 回调代码(含所在动态模块)与 `user` 存储必须保持有效到图�
 - **无通用节点 timer**:执行器已有 Source 专用延迟唤醒(`source_yield` / `rate`)，
   但非源节点仍不能请求“每 N 毫秒给我一次 tick”。**未**设 `rate`、未调用
   `source_yield` 且持续产出的源仍会尽快运行，可能持续向下游施压。
-- **`LMFLOW_TYPE_HOST_OBJECT` 未启用**(ADR #26):跨语言算子只收发内建类型。
+- **`LAMFLOW_TYPE_HOST_OBJECT` 未启用**(ADR #26):跨语言算子只收发内建类型。
   它现在是**主动拒绝**,不再是「没人生产它」的默认状态 —— 契约声明它在建图期报错;
   图输入、算子输出和 side packet 带它都在各自进入数据流的边界报错,且不会先派给
   poller / observer。所有报错都给出替代方案(数值集合用 `BUFFER`,任意元数据用 `STR` 装 JSON)。
@@ -1839,7 +1839,7 @@ C 回调代码(含所在动态模块)与 `user` 存储必须保持有效到图�
   `from_builtin`(它们带正确 `type_id`,也正是跨语言算子该交换的东西,见 ADR #9);
   自定义类型优先实现 unsafe `InteropType` 后用 `Packet::from_interop`;底层逃生口
   `Packet::new_interop` 是 unsafe,要求调用方自行证明 Rust/C++ ABI 布局一致,且拒绝
-  0..15 内建保留 id。双方通常以 C++ 侧 `LMFLOW_DECLARE_TYPE_NAME` 的稳定名字对齐。
+  0..15 内建保留 id。双方通常以 C++ 侧 `LAMFLOW_DECLARE_TYPE_NAME` 的稳定名字对齐。
   仍留在本节是因为**用户确实会撞上**:`Packet::new` 是最自然的名字,却是唯一过不了类型
   契约的构造函数,且失败在运行期第一个包而非建图期。缓解是把出路写进错误本身 ——
   `got == NONE` 时错误会点名 `Packet::new` 并列出该改用哪几个构造函数(有配对测试钉住:
@@ -1850,8 +1850,8 @@ C 回调代码(含所在动态模块)与 `user` 存储必须保持有效到图�
 - **Windows/MSVC 已进入原生 CI**,不再只是交叉 `cargo check`:同一 job 运行纯 Rust 与
   纯 Rust core 测试，并用 `cl.exe` 独立编译 C11/C++17 公共头、26 个算子、ABI
   断言和纯头测试;再用 Visual Studio 生成器分别构建/测试 Debug 与 Release、安装 SDK,
-  通过临时最小外部工程验证 `find_package(lmflow)`、静态链接与 ABI 版本,最后构建并运行
-  Python 扩展。为此 CMake 按 MSVC 产物名选择 `lmflow.lib`,传播 rustc 实测给出的
+  通过临时最小外部工程验证 `find_package(lamflow)`、静态链接与 ABI 版本,最后构建并运行
+  Python 扩展。为此 CMake 按 MSVC 产物名选择 `lamflow.lib`,传播 rustc 实测给出的
   `kernel32/ntdll/userenv/ws2_32/dbghelp`,并用 CMP0091 把所有配置的 CRT 固定为 `/MD`,
   避免 Rust 的 `/defaultlib:msvcrt` 与 CMake Debug 默认 `/MDd` 混用。
 - **TSan 在 windows-msvc 上不可用**(仅 Linux/macOS)。并发安全仍由 Linux TSan 硬门禁

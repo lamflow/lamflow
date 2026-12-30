@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Build LMFlow Apple XCFramework (CLmFlow.xcframework) covering:
+# Build LamFlow Apple XCFramework (CLamFlow.xcframework) covering:
 #   - ios-arm64           (iPhoneOS 15.0+)
 #   - ios-arm64-simulator (iPhoneSimulator 15.0+)
 #   - macos-arm64         (macOS 13.0+)
 #
-# Each slice is a dynamic CLmFlow.framework force-loading liblmflow_core.a and
-# liblmflow_kernels.a while exporting ONLY the pure C ABI (_lmflow_*). That
+# Each slice is a dynamic CLamFlow.framework force-loading liblamflow_core.a and
+# liblamflow_kernels.a while exporting ONLY the pure C ABI (_lamflow_*). That
 # preserves every built-in C++ kernel static constructor, keeps a single shared
 # process-wide kernel/type registry across Swift and custom C++ kernels, and
 # prevents C++ symbol collisions with companion SDKs.
@@ -21,7 +21,7 @@
 #   --ios-sdk-dir <dir>            Reuse prebuilt static ios-arm64 SDK prefix
 #   --ios-sim-sdk-dir <dir>        Reuse prebuilt static ios-arm64-simulator SDK prefix
 #   --macos-sdk-dir <dir>          Reuse prebuilt static macos-arm64 SDK prefix
-#   --install-package-xcframework  Copy CLmFlow.xcframework into lmflow/apple/CLmFlow.xcframework
+#   --install-package-xcframework  Copy CLamFlow.xcframework into lamflow/apple/CLamFlow.xcframework
 #   --skip-swift-test              Do not run swift test even if --install-package-xcframework is set
 set -euo pipefail
 
@@ -63,7 +63,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-CMAKE_VERSION="$(sed -nE 's/^project\(lmflow VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n1)"
+CMAKE_VERSION="$(sed -nE 's/^project\(lamflow VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n1)"
 CMAKE_VERSION="${CMAKE_VERSION:-0.11.0}"
 if [[ -z "$VERSION" ]]; then
   VERSION="$CMAKE_VERSION"
@@ -79,7 +79,7 @@ mkdir -p "$OUT_DIR" "$BUILD_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 BUILD_DIR="$(cd "$BUILD_DIR" && pwd)"
 
-echo "==> Building LMFlow Apple XCFramework (${ASSET_VERSION}, bundle ${BUNDLE_VERSION})"
+echo "==> Building LamFlow Apple XCFramework (${ASSET_VERSION}, bundle ${BUNDLE_VERSION})"
 echo "    slices: ${SLICES}"
 
 RESOLVED_SDK_DIR=""
@@ -103,11 +103,11 @@ build_static_slice() {
     -S "${ROOT_DIR}"
     -B "$bdir"
     -DCMAKE_BUILD_TYPE=Release
-    -DLMFLOW_BUILD_SHARED_LIBS=OFF
-    -DLMFLOW_BUILD_TESTS=OFF
-    -DLMFLOW_BUILD_CLI=OFF
-    -DLMFLOW_BUILD_PYTHON=OFF
-    -DLMFLOW_BUILD_FFMPEG_PLUGINS=OFF
+    -DLAMFLOW_BUILD_SHARED_LIBS=OFF
+    -DLAMFLOW_BUILD_TESTS=OFF
+    -DLAMFLOW_BUILD_CLI=OFF
+    -DLAMFLOW_BUILD_PYTHON=OFF
+    -DLAMFLOW_BUILD_FFMPEG_PLUGINS=OFF
   )
 
   case "$slice" in
@@ -119,7 +119,7 @@ build_static_slice() {
         -DCMAKE_OSX_SYSROOT=iphoneos
         -DCMAKE_OSX_ARCHITECTURES=arm64
         -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
-        -DLMFLOW_RUST_TARGET="$rust_target"
+        -DLAMFLOW_RUST_TARGET="$rust_target"
       )
       ;;
     ios-arm64-simulator)
@@ -130,7 +130,7 @@ build_static_slice() {
         -DCMAKE_OSX_SYSROOT=iphonesimulator
         -DCMAKE_OSX_ARCHITECTURES=arm64
         -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
-        -DLMFLOW_RUST_TARGET="$rust_target"
+        -DLAMFLOW_RUST_TARGET="$rust_target"
       )
       ;;
     macos-arm64)
@@ -139,7 +139,7 @@ build_static_slice() {
       cmake_args+=(
         -DCMAKE_OSX_ARCHITECTURES=arm64
         -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
-        -DLMFLOW_RUST_TARGET="$rust_target"
+        -DLAMFLOW_RUST_TARGET="$rust_target"
       )
       ;;
     *)
@@ -175,13 +175,13 @@ write_info_plist() {
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>CLmFlow</string>
+	<string>CLamFlow</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.lmflow-ai.CLmFlow</string>
+	<string>io.github.lamflow.CLamFlow</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>CLmFlow</string>
+	<string>CLamFlow</string>
 	<key>CFBundlePackageType</key>
 	<string>FMWK</string>
 	<key>CFBundleShortVersionString</key>
@@ -205,22 +205,22 @@ write_headers_and_modulemap() {
   local sdk_dir="$3"
 
   mkdir -p "$headers_dir" "$modules_dir"
-  cp "${sdk_dir}/include/lmflow/"*.h "${headers_dir}/"
-  cp "${sdk_dir}/include/lmflow/"*.hpp "${headers_dir}/"
+  cp "${sdk_dir}/include/lamflow/"*.h "${headers_dir}/"
+  cp "${sdk_dir}/include/lamflow/"*.hpp "${headers_dir}/"
 
-  cat > "${headers_dir}/CLmFlow.h" <<'EOF'
-#ifndef CLMFLOW_UMBRELLA_H
-#define CLMFLOW_UMBRELLA_H
+  cat > "${headers_dir}/CLamFlow.h" <<'EOF'
+#ifndef CLAMFLOW_UMBRELLA_H
+#define CLAMFLOW_UMBRELLA_H
 
 #include "flow.h"
 #include "gpu_buffer.h"
 
-#endif /* CLMFLOW_UMBRELLA_H */
+#endif /* CLAMFLOW_UMBRELLA_H */
 EOF
 
   cat > "${modules_dir}/module.modulemap" <<'EOF'
-framework module CLmFlow {
-  header "CLmFlow.h"
+framework module CLamFlow {
+  header "CLamFlow.h"
   export *
 }
 EOF
@@ -229,13 +229,13 @@ EOF
 assemble_framework_slice() {
   local slice="$1"
   local sdk_dir="$2"
-  local fw_root="${BUILD_DIR}/frameworks/${slice}/CLmFlow.framework"
+  local fw_root="${BUILD_DIR}/frameworks/${slice}/CLamFlow.framework"
   rm -rf "$fw_root"
 
-  local core_a="${sdk_dir}/lib/liblmflow_core.a"
-  local kernels_a="${sdk_dir}/lib/liblmflow_kernels.a"
+  local core_a="${sdk_dir}/lib/liblamflow_core.a"
+  local kernels_a="${sdk_dir}/lib/liblamflow_kernels.a"
   if [[ ! -f "$core_a" || ! -f "$kernels_a" ]]; then
-    echo "ERROR: Missing liblmflow_core.a or liblmflow_kernels.a in ${sdk_dir}/lib" >&2
+    echo "ERROR: Missing liblamflow_core.a or liblamflow_kernels.a in ${sdk_dir}/lib" >&2
     exit 1
   fi
 
@@ -247,8 +247,8 @@ assemble_framework_slice() {
     ios-arm64)
       xc_sdk="iphoneos"
       clang_target="arm64-apple-ios15.0"
-      install_name="@rpath/CLmFlow.framework/CLmFlow"
-      bin_path="${fw_root}/CLmFlow"
+      install_name="@rpath/CLamFlow.framework/CLamFlow"
+      bin_path="${fw_root}/CLamFlow"
       headers_dir="${fw_root}/Headers"
       modules_dir="${fw_root}/Modules"
       plist_path="${fw_root}/Info.plist"
@@ -261,8 +261,8 @@ assemble_framework_slice() {
     ios-arm64-simulator)
       xc_sdk="iphonesimulator"
       clang_target="arm64-apple-ios15.0-simulator"
-      install_name="@rpath/CLmFlow.framework/CLmFlow"
-      bin_path="${fw_root}/CLmFlow"
+      install_name="@rpath/CLamFlow.framework/CLamFlow"
+      bin_path="${fw_root}/CLamFlow"
       headers_dir="${fw_root}/Headers"
       modules_dir="${fw_root}/Modules"
       plist_path="${fw_root}/Info.plist"
@@ -275,8 +275,8 @@ assemble_framework_slice() {
     macos-arm64)
       xc_sdk="macosx"
       clang_target="arm64-apple-macos13.0"
-      install_name="@rpath/CLmFlow.framework/Versions/A/CLmFlow"
-      bin_path="${fw_root}/Versions/A/CLmFlow"
+      install_name="@rpath/CLamFlow.framework/Versions/A/CLamFlow"
+      bin_path="${fw_root}/Versions/A/CLamFlow"
       headers_dir="${fw_root}/Versions/A/Headers"
       modules_dir="${fw_root}/Versions/A/Modules"
       plist_path="${fw_root}/Versions/A/Resources/Info.plist"
@@ -286,7 +286,7 @@ assemble_framework_slice() {
       min_ver="13.0"
       mkdir -p "${fw_root}/Versions/A/Resources"
       ln -sfn "A" "${fw_root}/Versions/Current"
-      ln -sfn "Versions/Current/CLmFlow" "${fw_root}/CLmFlow"
+      ln -sfn "Versions/Current/CLamFlow" "${fw_root}/CLamFlow"
       ln -sfn "Versions/Current/Headers" "${fw_root}/Headers"
       ln -sfn "Versions/Current/Modules" "${fw_root}/Modules"
       ln -sfn "Versions/Current/Resources" "${fw_root}/Resources"
@@ -296,10 +296,10 @@ assemble_framework_slice() {
   local sysroot
   sysroot="$(xcrun --sdk "$xc_sdk" --show-sdk-path)"
 
-  local exports_file="${BUILD_DIR}/lmflow_exports.txt"
-  printf '_lmflow_*\n' > "$exports_file"
+  local exports_file="${BUILD_DIR}/lamflow_exports.txt"
+  printf '_lamflow_*\n' > "$exports_file"
 
-  echo "==> Linking dynamic CLmFlow.framework for ${slice} (${clang_target})..."
+  echo "==> Linking dynamic CLamFlow.framework for ${slice} (${clang_target})..."
   xcrun --sdk "$xc_sdk" clang++ \
     -dynamiclib \
     -target "$clang_target" \
@@ -316,19 +316,19 @@ assemble_framework_slice() {
 
   local exported
   exported="$(nm -gU "$bin_path" | awk 'NF >= 3 {print $3}')"
-  for required_sym in     _lmflow_abi_version     _lmflow_graph_init_from_yaml     _lmflow_graph_update_node_options     _lmflow_graph_update_node_options_ex     _lmflow_graph_node_options_json     _lmflow_load_plugin     _lmflow_load_plugin_ex     _lmflow_verify_plugin; do
+  for required_sym in     _lamflow_abi_version     _lamflow_graph_init_from_yaml     _lamflow_graph_update_node_options     _lamflow_graph_update_node_options_ex     _lamflow_graph_node_options_json     _lamflow_load_plugin     _lamflow_load_plugin_ex     _lamflow_verify_plugin; do
     echo "$exported" | grep -q "^${required_sym}$" || { echo "ERROR: ${required_sym} missing in ${slice}" >&2; exit 1; }
   done
-  if echo "$exported" | grep -qv '^_lmflow_'; then
-    echo "ERROR: Unexpected non-lmflow exported symbols in ${slice}:" >&2
-    echo "$exported" | grep -v '^_lmflow_' | head -n 20 >&2
+  if echo "$exported" | grep -qv '^_lamflow_'; then
+    echo "ERROR: Unexpected non-lamflow exported symbols in ${slice}:" >&2
+    echo "$exported" | grep -v '^_lamflow_' | head -n 20 >&2
     exit 1
   fi
   echo "    [${slice}] exported C ABI symbols: $(echo "$exported" | wc -l | tr -d ' ')"
 
   local deps
   deps="$(otool -L "$bin_path" | tail -n +2 | awk '{print $1}')"
-  if echo "$deps" | grep -qvE '^(@rpath/CLmFlow\.framework/|/usr/lib/|/System/Library/)'; then
+  if echo "$deps" | grep -qvE '^(@rpath/CLamFlow\.framework/|/usr/lib/|/System/Library/)'; then
     echo "ERROR: Unexpected non-system dependency in ${slice}:" >&2
     echo "$deps" >&2
     exit 1
@@ -336,7 +336,7 @@ assemble_framework_slice() {
 
   write_headers_and_modulemap "$headers_dir" "$modules_dir" "$sdk_dir"
   write_info_plist "$plist_path" "$platform_name" "$min_key" "$min_ver"
-  cp "${ROOT_DIR}/lmflow/apple/PrivacyInfo.xcprivacy" "$privacy_path"
+  cp "${ROOT_DIR}/lamflow/apple/PrivacyInfo.xcprivacy" "$privacy_path"
   codesign --force --sign - --timestamp=none "$fw_root"
 }
 
@@ -351,102 +351,102 @@ for slice in "${SLICE_LIST[@]}"; do
   esac
   build_static_slice "$slice" "$existing"
   assemble_framework_slice "$slice" "$RESOLVED_SDK_DIR"
-  XCFW_ARGS+=(-framework "${BUILD_DIR}/frameworks/${slice}/CLmFlow.framework")
+  XCFW_ARGS+=(-framework "${BUILD_DIR}/frameworks/${slice}/CLamFlow.framework")
 done
 
-XCFW_PATH="${OUT_DIR}/CLmFlow.xcframework"
+XCFW_PATH="${OUT_DIR}/CLamFlow.xcframework"
 rm -rf "$XCFW_PATH"
 echo "==> Assembling ${XCFW_PATH}..."
 xcodebuild -create-xcframework "${XCFW_ARGS[@]}" -output "$XCFW_PATH"
 
-ZIP_NAME="CLmFlow-${ASSET_VERSION}.xcframework.zip"
+ZIP_NAME="CLamFlow-${ASSET_VERSION}.xcframework.zip"
 ZIP_PATH="${OUT_DIR}/${ZIP_NAME}"
 rm -f "$ZIP_PATH" "${ZIP_PATH}.sha256"
 echo "==> Archiving ${ZIP_PATH} (preserving macOS framework symlinks)..."
 ditto -c -k --sequesterRsrc --keepParent "$XCFW_PATH" "$ZIP_PATH"
 
 if command -v swift >/dev/null 2>&1; then
-  CHECKSUM="$(cd "${ROOT_DIR}/lmflow/apple" && swift package compute-checksum "$ZIP_PATH")"
+  CHECKSUM="$(cd "${ROOT_DIR}/lamflow/apple" && swift package compute-checksum "$ZIP_PATH")"
 else
   CHECKSUM="$(shasum -a 256 "$ZIP_PATH" | awk '{print $1}')"
 fi
 echo "${CHECKSUM}  ${ZIP_NAME}" > "${ZIP_PATH}.sha256"
 echo "==> SwiftPM checksum: ${CHECKSUM}"
 
-SPM_STAGE="${BUILD_DIR}/lmflow-${ASSET_VERSION}-apple-swiftpm"
+SPM_STAGE="${BUILD_DIR}/lamflow-${ASSET_VERSION}-apple-swiftpm"
 rm -rf "$SPM_STAGE"
 mkdir -p "$SPM_STAGE"
-cp -R "${ROOT_DIR}/lmflow/apple/Sources" "$SPM_STAGE/Sources"
-cp -R "${ROOT_DIR}/lmflow/apple/Tests" "$SPM_STAGE/Tests"
-cp "${ROOT_DIR}/lmflow/apple/README.md" "$SPM_STAGE/README.md"
+cp -R "${ROOT_DIR}/lamflow/apple/Sources" "$SPM_STAGE/Sources"
+cp -R "${ROOT_DIR}/lamflow/apple/Tests" "$SPM_STAGE/Tests"
+cp "${ROOT_DIR}/lamflow/apple/README.md" "$SPM_STAGE/README.md"
 cp "${ROOT_DIR}/LICENSE" "$SPM_STAGE/LICENSE"
 cat > "${SPM_STAGE}/Package.swift" <<EOF
 // swift-tools-version: 5.9
 import PackageDescription
 
 let package = Package(
-    name: "LmFlow",
+    name: "LamFlow",
     platforms: [
         .iOS(.v15),
         .macOS(.v13),
     ],
     products: [
         .library(
-            name: "LmFlow",
-            targets: ["LmFlow"]
+            name: "LamFlow",
+            targets: ["LamFlow"]
         ),
     ],
     targets: [
         .binaryTarget(
-            name: "CLmFlow",
-            url: "https://github.com/lmflow-ai/lmflow/releases/download/${ASSET_VERSION}/${ZIP_NAME}",
+            name: "CLamFlow",
+            url: "https://github.com/lamflow/lamflow/releases/download/${ASSET_VERSION}/${ZIP_NAME}",
             checksum: "${CHECKSUM}"
         ),
         .target(
-            name: "LmFlow",
-            dependencies: ["CLmFlow"],
-            path: "Sources/LmFlow"
+            name: "LamFlow",
+            dependencies: ["CLamFlow"],
+            path: "Sources/LamFlow"
         ),
         .testTarget(
-            name: "LmFlowTests",
-            dependencies: ["LmFlow"],
-            path: "Tests/LmFlowTests"
+            name: "LamFlowTests",
+            dependencies: ["LamFlow"],
+            path: "Tests/LamFlowTests"
         ),
     ]
 )
 EOF
-SPM_ZIP="${OUT_DIR}/lmflow-${ASSET_VERSION}-apple-swiftpm.zip"
+SPM_ZIP="${OUT_DIR}/lamflow-${ASSET_VERSION}-apple-swiftpm.zip"
 rm -f "$SPM_ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$SPM_STAGE" "$SPM_ZIP"
 
 if [[ "$INSTALL_PACKAGE_XCFW" -eq 1 ]]; then
-  rm -rf "${ROOT_DIR}/lmflow/apple/CLmFlow.xcframework"
-  cp -R "$XCFW_PATH" "${ROOT_DIR}/lmflow/apple/CLmFlow.xcframework"
-  echo "==> Installed ${ROOT_DIR}/lmflow/apple/CLmFlow.xcframework"
+  rm -rf "${ROOT_DIR}/lamflow/apple/CLamFlow.xcframework"
+  cp -R "$XCFW_PATH" "${ROOT_DIR}/lamflow/apple/CLamFlow.xcframework"
+  echo "==> Installed ${ROOT_DIR}/lamflow/apple/CLamFlow.xcframework"
   if [[ "$SKIP_SWIFT_TEST" -eq 0 ]]; then
-    echo "==> Running swift test --package-path lmflow/apple..."
-    swift test --package-path "${ROOT_DIR}/lmflow/apple"
-    SIM_SLICE="$(find "${ROOT_DIR}/lmflow/apple/CLmFlow.xcframework" -maxdepth 1 -type d -name 'ios-*simulator' | head -n1)"
+    echo "==> Running swift test --package-path lamflow/apple..."
+    swift test --package-path "${ROOT_DIR}/lamflow/apple"
+    SIM_SLICE="$(find "${ROOT_DIR}/lamflow/apple/CLamFlow.xcframework" -maxdepth 1 -type d -name 'ios-*simulator' | head -n1)"
     if [[ -n "$SIM_SLICE" ]]; then
       echo "==> Verifying Swift module compilation against $(basename "$SIM_SLICE") slice..."
       xcrun --sdk iphonesimulator swiftc \
         -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
         -target arm64-apple-ios15.0-simulator \
         -F "$SIM_SLICE" \
-        -parse-as-library -emit-module -module-name LmFlow \
-        "${ROOT_DIR}/lmflow/apple/Sources/LmFlow/"*.swift \
-        -o "${BUILD_DIR}/LmFlow-iossim.swiftmodule"
+        -parse-as-library -emit-module -module-name LamFlow \
+        "${ROOT_DIR}/lamflow/apple/Sources/LamFlow/"*.swift \
+        -o "${BUILD_DIR}/LamFlow-iossim.swiftmodule"
     fi
-    IOS_SLICE="${ROOT_DIR}/lmflow/apple/CLmFlow.xcframework/ios-arm64"
+    IOS_SLICE="${ROOT_DIR}/lamflow/apple/CLamFlow.xcframework/ios-arm64"
     if [[ -d "$IOS_SLICE" ]]; then
       echo "==> Verifying Swift module compilation against ios-arm64 slice..."
       xcrun --sdk iphoneos swiftc \
         -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
         -target arm64-apple-ios15.0 \
         -F "$IOS_SLICE" \
-        -parse-as-library -emit-module -module-name LmFlow \
-        "${ROOT_DIR}/lmflow/apple/Sources/LmFlow/"*.swift \
-        -o "${BUILD_DIR}/LmFlow-ios.swiftmodule"
+        -parse-as-library -emit-module -module-name LamFlow \
+        "${ROOT_DIR}/lamflow/apple/Sources/LamFlow/"*.swift \
+        -o "${BUILD_DIR}/LamFlow-ios.swiftmodule"
     fi
   fi
 fi

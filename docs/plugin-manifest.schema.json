@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://lmflow-ai.github.io/lmflow/schemas/plugin-manifest.schema.json",
-  "title": "LMFlow Out-of-Tree Kernel Plugin Manifest (plugin.yaml)",
-  "description": "Canonical machine-readable compatibility, metadata, and provenance manifest for out-of-tree LMFlow plugins (schema_version: 1). Fields under `abi` (except `optional_features`) are ENFORCED by `lmflow plugin install` / `lmflow plugin verify`; `optional_features`, `platforms`, `sdk_provenance`, `dependencies`, `upstream`, and `kernels` are INFORMATIONAL.",
+  "$id": "https://lamflow.github.io/lamflow/schemas/plugin-manifest.schema.json",
+  "title": "LamFlow Out-of-Tree Kernel Plugin Manifest (plugin.yaml)",
+  "description": "Canonical machine-readable compatibility, metadata, and provenance manifest for out-of-tree LamFlow plugins (schema_version: 1). Fields under `abi` (except `optional_features`) are ENFORCED by `lamflow plugin install` / `lamflow plugin verify`; `optional_features`, `platforms`, `sdk_provenance`, `dependencies`, `upstream`, and `kernels` are INFORMATIONAL.",
   "type": "object",
   "required": [
     "schema_version",
@@ -49,22 +49,22 @@
         "core_abi_version": {
           "type": "integer",
           "minimum": 1,
-          "description": "ENFORCED. Required LMFlow Core C ABI version (currently 6)."
+          "description": "ENFORCED. Required LamFlow Core C ABI version (currently 6)."
         },
         "plugin_abi_version": {
           "type": "integer",
           "minimum": 1,
-          "description": "ENFORCED. Required LMFlow Plugin C ABI version (currently 3)."
+          "description": "ENFORCED. Required LamFlow Plugin C ABI version (currently 3)."
         },
-        "min_lmflow_version": {
+        "min_lamflow_version": {
           "type": "string",
           "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
-          "description": "ENFORCED. Lowest LMFlow Runtime strict SemVer 2.0.0 string (no leading v, e.g. \"0.8.0\"). Omitting this field triggers an explicit legacy-migration warning rather than claiming verified compatibility."
+          "description": "ENFORCED. Lowest LamFlow Runtime strict SemVer 2.0.0 string (no leading v, e.g. \"0.8.0\"). Omitting this field triggers an explicit legacy-migration warning rather than claiming verified compatibility."
         },
         "min_runtime_version": {
           "type": "string",
           "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
-          "description": "ENFORCED alias for min_lmflow_version (strict SemVer 2.0.0, no leading v). If both are present they must resolve to equal SemVer values."
+          "description": "ENFORCED alias for min_lamflow_version (strict SemVer 2.0.0, no leading v). If both are present they must resolve to equal SemVer values."
         },
         "required_features": {
           "type": "array",

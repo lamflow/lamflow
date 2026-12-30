@@ -5,10 +5,10 @@ nodes:
     kernel: FileSource
     output_ports: [values]
     options:
-      path: /var/lib/lmflow/input.txt
+      path: /var/lib/lamflow/input.txt
 
   - name: sink
     kernel: FileSink
     input_ports: [values]
     options:
-      path: /var/lib/lmflow/output.txt
+      path: /var/lib/lamflow/output.txt

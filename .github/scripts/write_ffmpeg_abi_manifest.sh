@@ -38,8 +38,8 @@ command -v "$READER" >/dev/null 2>&1 || {
 }
 
 shopt -s nullglob
-AUDIO_PLUGINS=("$PLUGIN_DIR/liblmflow_audio_plugin."*)
-VIDEO_PLUGINS=("$PLUGIN_DIR/liblmflow_video_plugin."*)
+AUDIO_PLUGINS=("$PLUGIN_DIR/liblamflow_audio_plugin."*)
+VIDEO_PLUGINS=("$PLUGIN_DIR/liblamflow_video_plugin."*)
 if [[ ${#AUDIO_PLUGINS[@]} -eq 0 || ${#VIDEO_PLUGINS[@]} -eq 0 ]]; then
   echo "expected both audio and video FFmpeg plugins in $PLUGIN_DIR" >&2
   exit 1
@@ -48,7 +48,7 @@ PLUGINS=("${AUDIO_PLUGINS[@]}" "${VIDEO_PLUGINS[@]}")
 
 MANIFEST="$SDK_DIR/FFMPEG-ABI.txt"
 {
-  echo "LMFlow native FFmpeg plugin ABI manifest"
+  echo "LamFlow native FFmpeg plugin ABI manifest"
   echo "platform: $OS $(uname -m)"
   echo
   echo "Build-time pkg-config versions:"

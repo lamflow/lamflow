@@ -1,0 +1,4 @@
+module LamFlowVisionCore {
+    header "vision_bridge.h"
+    export *
+}

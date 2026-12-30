@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate and upload a signed LMFlow Android Maven Central Portal bundle zip.
+# Validate and upload a signed LamFlow Android Maven Central Portal bundle zip.
 #
 # Prerequisites:
 #   1. Build with PGP signing enabled:
@@ -10,7 +10,7 @@
 #      export MAVEN_CENTRAL_USERNAME="..."
 #      export MAVEN_CENTRAL_PASSWORD="..."
 #   3. Run:
-#      ./scripts/publish_maven_central.sh dist/android/lmflow-android-v0.11.0-maven.zip
+#      ./scripts/publish_maven_central.sh dist/android/lamflow-android-v0.11.0-maven.zip
 #      (add --dry-run to validate bundle layout and signatures without uploading)
 set -euo pipefail
 

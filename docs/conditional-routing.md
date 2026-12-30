@@ -82,7 +82,7 @@ let packet = Packet::from_i64(42)
 C++:
 
 ```cpp
-auto packet = lmflow::Packet::FromI64(42);
+auto packet = lamflow::Packet::FromI64(42);
 packet.SetMetadata("confidence", 0.92);
 packet.SetMetadata("category", "person");
 ```
@@ -90,7 +90,7 @@ packet.SetMetadata("category", "person");
 Python:
 
 ```python
-packet = lmflow.Packet.from_int(42)
+packet = lamflow.Packet.from_int(42)
 packet.set_metadata("confidence", 0.92)
 packet.set_metadata("category", "person")
 ```
@@ -100,7 +100,7 @@ packet does not copy the payload.
 
 ## Diagnostics
 
-`lmflow check-config graph.yaml --dot` and `--json` include the route mode, rule order, condition
+`lamflow check-config graph.yaml --dot` and `--json` include the route mode, rule order, condition
 summary, destinations, and static warnings for shadowed or duplicate rules.
 
 Runtime diagnostic DOT additionally shows per-rule evaluated/matched/emitted counts, default and
@@ -109,7 +109,7 @@ unmatched counts, drops, errors, missing metadata observations, and predicate ev
 ```rust
 std::fs::write(
     "runtime.dot",
-    graph.to_dot_with_view(lmflow::DotView::Diagnostics),
+    graph.to_dot_with_view(lamflow::DotView::Diagnostics),
 )?;
 ```
 

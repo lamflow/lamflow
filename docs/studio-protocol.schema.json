@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://lmflow-ai.github.io/schemas/studio-protocol-v1.schema.json",
-  "title": "LMFlow Studio Companion Protocol v1.2 Payloads",
-  "description": "Formal JSON Schema for HTTP responses emitted by `lmflow studio` under protocol major v1 (current semver 1.2.0).",
+  "$id": "https://lamflow.github.io/schemas/studio-protocol-v1.schema.json",
+  "title": "LamFlow Studio Companion Protocol v1.2 Payloads",
+  "description": "Formal JSON Schema for HTTP responses emitted by `lamflow studio` under protocol major v1 (current semver 1.2.0).",
   "$defs": {
     "protocolFeature": {
       "type": "string",
@@ -161,7 +161,7 @@
           "type": "integer",
           "minimum": 1
         },
-        "min_lmflow_version": {
+        "min_lamflow_version": {
           "type": [
             "string",
             "null"
@@ -219,7 +219,7 @@
           "const": true
         },
         "service": {
-          "const": "lmflow-studio"
+          "const": "lamflow-studio"
         },
         "protocol_version": {
           "type": "integer",
