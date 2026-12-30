@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://lmflow-ai.github.io/lmflow/schemas/release-compat-matrix.schema.json",
-  "title": "LMFlow Cross-Repository Release Compatibility Matrix",
-  "description": "Machine-readable evidence report recording cross-repository compatibility between an LMFlow Runtime release candidate, its published SDK artifacts, official out-of-tree plugins, lmflow-apple, and homebrew-tap.",
+  "$id": "https://lamflow.github.io/lamflow/schemas/release-compat-matrix.schema.json",
+  "title": "LamFlow Cross-Repository Release Compatibility Matrix",
+  "description": "Machine-readable evidence report recording cross-repository compatibility between an LamFlow Runtime release candidate, its published SDK artifacts, official out-of-tree plugins, lamflow-apple, and homebrew-tap.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -40,7 +40,7 @@
         "repository": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
-          "description": "Canonical GitHub repository slug (e.g. lmflow-ai/lmflow)."
+          "description": "Canonical GitHub repository slug (e.g. lamflow/lamflow)."
         },
         "tag": {
           "type": "string",
@@ -60,12 +60,12 @@
         "core_abi": {
           "type": "integer",
           "minimum": 1,
-          "description": "LMFlow Core ABI version (currently 6)."
+          "description": "LamFlow Core ABI version (currently 6)."
         },
         "plugin_abi": {
           "type": "integer",
           "minimum": 1,
-          "description": "LMFlow Kernel Plugin ABI version (currently 3)."
+          "description": "LamFlow Kernel Plugin ABI version (currently 3)."
         },
         "is_prerelease": {
           "type": "boolean",
@@ -220,7 +220,7 @@
         "sdk_artifact_sha256",
         "component_ref",
         "component_commit",
-        "declared_min_lmflow_version",
+        "declared_min_lamflow_version",
         "declared_required_features",
         "platform",
         "support_status",
@@ -296,7 +296,7 @@
           "type": "string",
           "pattern": "^[0-9a-f]{40}$"
         },
-        "declared_min_lmflow_version": {
+        "declared_min_lamflow_version": {
           "type": [
             "string",
             "null"

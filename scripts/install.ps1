@@ -1,25 +1,25 @@
 <#
 .SYNOPSIS
-  Official one-line installer for the LMFlow native CLI and C/C++ SDK on Windows x64.
+  Official one-line installer for the LamFlow native CLI and C/C++ SDK on Windows x64.
 
 .EXAMPLE
-  irm https://lmflow-ai.github.io/lmflow/install.ps1 | iex
+  irm https://lamflow.github.io/lamflow/install.ps1 | iex
 
 .EXAMPLE
-  & ([scriptblock]::Create((irm https://lmflow-ai.github.io/lmflow/install.ps1))) -Version v0.11.0 -WithFfmpeg -AddToPath
+  & ([scriptblock]::Create((irm https://lamflow.github.io/lamflow/install.ps1))) -Version v0.11.0 -WithFfmpeg -AddToPath
 #>
 [CmdletBinding()]
 param(
-  [string]$Version = $(if ($env:LMFLOW_VERSION) { $env:LMFLOW_VERSION } else { "latest" }),
-  [switch]$WithFfmpeg = ($env:LMFLOW_WITH_FFMPEG -eq "1"),
-  [string]$Prefix = $(if ($env:LMFLOW_PREFIX) { $env:LMFLOW_PREFIX } else { Join-Path $env:LOCALAPPDATA "lmflow" }),
-  [string]$BaseUrl = $env:LMFLOW_DOWNLOAD_BASE_URL,
-  [switch]$SkipVerify = ($env:LMFLOW_SKIP_VERIFY -eq "1"),
-  [switch]$AddToPath = ($env:LMFLOW_ADD_TO_PATH -eq "1")
+  [string]$Version = $(if ($env:LAMFLOW_VERSION) { $env:LAMFLOW_VERSION } else { "latest" }),
+  [switch]$WithFfmpeg = ($env:LAMFLOW_WITH_FFMPEG -eq "1"),
+  [string]$Prefix = $(if ($env:LAMFLOW_PREFIX) { $env:LAMFLOW_PREFIX } else { Join-Path $env:LOCALAPPDATA "lamflow" }),
+  [string]$BaseUrl = $env:LAMFLOW_DOWNLOAD_BASE_URL,
+  [switch]$SkipVerify = ($env:LAMFLOW_SKIP_VERIFY -eq "1"),
+  [switch]$AddToPath = ($env:LAMFLOW_ADD_TO_PATH -eq "1")
 )
 
 $ErrorActionPreference = 'Stop'
-$Repo = "lmflow-ai/lmflow"
+$Repo = "lamflow/lamflow"
 
 $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
 if ($arch -ne "X64") {
@@ -32,8 +32,8 @@ if ($Version -eq "latest") {
   if ($BaseUrl) {
     throw "-Version <tag> is required when -BaseUrl is set."
   }
-  Write-Host "==> Resolving latest LMFlow release..."
-  $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "lmflow-installer" }
+  Write-Host "==> Resolving latest LamFlow release..."
+  $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "lamflow-installer" }
   $Version = $release.tag_name
   if (-not $Version) {
     throw "Could not determine latest release tag from GitHub API."
@@ -44,7 +44,7 @@ if (-not $Version.StartsWith("v")) {
   $Version = "v$Version"
 }
 
-$archive = "lmflow-$Version-$target.zip"
+$archive = "lamflow-$Version-$target.zip"
 if ($BaseUrl) {
   $cleanBase = $BaseUrl.TrimEnd('/')
   $archiveUrl = "$cleanBase/$archive"
@@ -54,7 +54,7 @@ if ($BaseUrl) {
   $sumsUrl = "https://github.com/$Repo/releases/download/$Version/SHA256SUMS.txt"
 }
 
-$tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("lmflow-install-" + [System.Guid]::NewGuid().ToString("N"))
+$tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("lamflow-install-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
 
 try {
@@ -87,24 +87,24 @@ try {
 
   $stageDir = Join-Path $tmpDir "extract"
   Expand-Archive -Path $archivePath -DestinationPath $stageDir -Force
-  $extractedRoot = Join-Path $stageDir "lmflow-$Version-$target"
+  $extractedRoot = Join-Path $stageDir "lamflow-$Version-$target"
   if (-not (Test-Path $extractedRoot)) {
     $extractedRoot = (Get-ChildItem -Path $stageDir -Directory | Select-Object -First 1).FullName
   }
-  if (-not $extractedRoot -or -not (Test-Path (Join-Path $extractedRoot "bin\lmflow.exe"))) {
-    throw "Downloaded archive did not contain bin\lmflow.exe"
+  if (-not $extractedRoot -or -not (Test-Path (Join-Path $extractedRoot "bin\lamflow.exe"))) {
+    throw "Downloaded archive did not contain bin\lamflow.exe"
   }
 
-  Write-Host "==> Installing LMFlow $Version ($target) into $Prefix..."
+  Write-Host "==> Installing LamFlow $Version ($target) into $Prefix..."
   New-Item -ItemType Directory -Path $Prefix -Force | Out-Null
-  foreach ($stale in @("bin\kernels", "include\lmflow", "lib\cmake\lmflow")) {
+  foreach ($stale in @("bin\kernels", "include\lamflow", "lib\cmake\lamflow")) {
     $p = Join-Path $Prefix $stale
     if (Test-Path $p) { Remove-Item -Path $p -Recurse -Force }
   }
   Copy-Item -Path (Join-Path $extractedRoot "*") -Destination $Prefix -Recurse -Force
 
   $binDir = Join-Path $Prefix "bin"
-  $exe = Join-Path $binDir "lmflow.exe"
+  $exe = Join-Path $binDir "lamflow.exe"
   $verOut = & $exe --version
   Write-Host "==> Installed: $verOut"
   Write-Host "    Binary:  $exe"
@@ -121,7 +121,7 @@ try {
     }
   } else {
     Write-Host ""
-    Write-Host "Add LMFlow to your PATH for this session:"
+    Write-Host "Add LamFlow to your PATH for this session:"
     Write-Host "  `$env:Path = `"$binDir;`$env:Path`""
   }
 

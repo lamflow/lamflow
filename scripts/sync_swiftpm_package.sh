@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Generate a standalone SwiftPM package repository layout pinned to a GitHub Release
-# CLmFlow-<tag>.xcframework.zip + SHA-256 checksum (suitable for lmflow-ai/lmflow-apple).
+# CLamFlow-<tag>.xcframework.zip + SHA-256 checksum (suitable for lamflow/lamflow-apple).
 #
 # Usage:
-#   ./scripts/sync_swiftpm_package.sh --version v0.11.0 --checksum <sha256> --out-dir /path/to/lmflow-apple
-#   ./scripts/sync_swiftpm_package.sh --version v0.11.0 --checksums-file SHA256SUMS.txt --out-dir /path/to/lmflow-apple
+#   ./scripts/sync_swiftpm_package.sh --version v0.11.0 --checksum <sha256> --out-dir /path/to/lamflow-apple
+#   ./scripts/sync_swiftpm_package.sh --version v0.11.0 --checksums-file SHA256SUMS.txt --out-dir /path/to/lamflow-apple
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,7 +32,7 @@ if [[ -z "$VERSION" || -z "$OUT_DIR" ]]; then
 fi
 
 [[ "$VERSION" == v* ]] || VERSION="v${VERSION}"
-ZIP_NAME="CLmFlow-${VERSION}.xcframework.zip"
+ZIP_NAME="CLamFlow-${VERSION}.xcframework.zip"
 
 if [[ -z "$CHECKSUM" && -n "$CHECKSUMS_FILE" ]]; then
   CHECKSUM="$(awk -v f="$ZIP_NAME" '$2 == f || $2 == ("*" f) { print $1; exit }' "$CHECKSUMS_FILE")"
@@ -45,9 +45,9 @@ CHECKSUM="$(printf '%s' "$CHECKSUM" | tr '[:upper:]' '[:lower:]')"
 
 mkdir -p "$OUT_DIR"
 rm -rf "$OUT_DIR/Sources" "$OUT_DIR/Tests"
-cp -R "$REPO_ROOT/lmflow/apple/Sources" "$OUT_DIR/Sources"
-cp -R "$REPO_ROOT/lmflow/apple/Tests" "$OUT_DIR/Tests"
-cp "$REPO_ROOT/lmflow/apple/README.md" "$OUT_DIR/README.md"
+cp -R "$REPO_ROOT/lamflow/apple/Sources" "$OUT_DIR/Sources"
+cp -R "$REPO_ROOT/lamflow/apple/Tests" "$OUT_DIR/Tests"
+cp "$REPO_ROOT/lamflow/apple/README.md" "$OUT_DIR/README.md"
 cp "$REPO_ROOT/LICENSE" "$OUT_DIR/LICENSE"
 
 cat > "$OUT_DIR/Package.swift" <<EOF
@@ -55,32 +55,32 @@ cat > "$OUT_DIR/Package.swift" <<EOF
 import PackageDescription
 
 let package = Package(
-    name: "LmFlow",
+    name: "LamFlow",
     platforms: [
         .iOS(.v15),
         .macOS(.v13),
     ],
     products: [
         .library(
-            name: "LmFlow",
-            targets: ["LmFlow"]
+            name: "LamFlow",
+            targets: ["LamFlow"]
         ),
     ],
     targets: [
         .binaryTarget(
-            name: "CLmFlow",
-            url: "https://github.com/lmflow-ai/lmflow/releases/download/${VERSION}/${ZIP_NAME}",
+            name: "CLamFlow",
+            url: "https://github.com/lamflow/lamflow/releases/download/${VERSION}/${ZIP_NAME}",
             checksum: "${CHECKSUM}"
         ),
         .target(
-            name: "LmFlow",
-            dependencies: ["CLmFlow"],
-            path: "Sources/LmFlow"
+            name: "LamFlow",
+            dependencies: ["CLamFlow"],
+            path: "Sources/LamFlow"
         ),
         .testTarget(
-            name: "LmFlowTests",
-            dependencies: ["LmFlow"],
-            path: "Tests/LmFlowTests"
+            name: "LamFlowTests",
+            dependencies: ["LamFlow"],
+            path: "Tests/LamFlowTests"
         ),
     ]
 )

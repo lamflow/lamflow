@@ -8,13 +8,13 @@ set -euo pipefail
 trap 'echo "FFmpeg dependency build failed at: $BASH_COMMAND" >&2' ERR
 
 if [[ "$(uname -s)" == Darwin ]]; then
-  DEFAULT_PREFIX="$HOME/.lmflow-ffmpeg"
+  DEFAULT_PREFIX="$HOME/.lamflow-ffmpeg"
 else
-  DEFAULT_PREFIX="/opt/lmflow-ffmpeg"
+  DEFAULT_PREFIX="/opt/lamflow-ffmpeg"
 fi
-PREFIX="${LMFLOW_FFMPEG_PREFIX:-$DEFAULT_PREFIX}"
-WORK_DIR="${LMFLOW_FFMPEG_BUILD_DIR:-/tmp/lmflow-ffmpeg-build}"
-PREFIX_TARBALL="${LMFLOW_FFMPEG_PREFIX_TARBALL:-}"
+PREFIX="${LAMFLOW_FFMPEG_PREFIX:-$DEFAULT_PREFIX}"
+WORK_DIR="${LAMFLOW_FFMPEG_BUILD_DIR:-/tmp/lamflow-ffmpeg-build}"
+PREFIX_TARBALL="${LAMFLOW_FFMPEG_PREFIX_TARBALL:-}"
 
 verify_prefix() {
   local dir="$1"
@@ -28,7 +28,7 @@ verify_prefix() {
   fi
 }
 
-if [[ "${LMFLOW_FFMPEG_FORCE_REBUILD:-0}" != "1" ]]; then
+if [[ "${LAMFLOW_FFMPEG_FORCE_REBUILD:-0}" != "1" ]]; then
   if verify_prefix "$PREFIX"; then
     echo "Using cached FFmpeg wheel build dependencies in $PREFIX"
     exit 0
@@ -61,7 +61,7 @@ export CXXFLAGS="${CXXFLAGS:-}"
 export LDFLAGS="${LDFLAGS:-}"
 case "$OS" in
   Linux)
-    JOBS="${LMFLOW_FFMPEG_JOBS:-$(nproc)}"
+    JOBS="${LAMFLOW_FFMPEG_JOBS:-$(nproc)}"
     if command -v dnf >/dev/null 2>&1; then
       DNF_PKGS=(alsa-lib-devel gcc gcc-c++ make patch perl pkgconf-pkg-config tar xz)
       if [[ "$ARCH" == x86_64 || "$ARCH" == i?86 ]]; then
@@ -80,7 +80,7 @@ case "$OS" in
     fi
     ;;
   Darwin)
-    JOBS="${LMFLOW_FFMPEG_JOBS:-$(sysctl -n hw.ncpu)}"
+    JOBS="${LAMFLOW_FFMPEG_JOBS:-$(sysctl -n hw.ncpu)}"
     command -v cmake >/dev/null 2>&1 || brew install cmake
     command -v pkg-config >/dev/null 2>&1 || brew install pkg-config
     command -v nasm >/dev/null 2>&1 || brew install nasm

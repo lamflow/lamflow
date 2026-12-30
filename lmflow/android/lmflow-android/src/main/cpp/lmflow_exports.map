@@ -1,6 +1,0 @@
-{
-  global:
-    lmflow_*;
-  local:
-    *;
-};

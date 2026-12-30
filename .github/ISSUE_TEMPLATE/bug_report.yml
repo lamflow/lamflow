@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a defect in the LMFlow core engine, C/C++ SDK, CLI, Python bindings, or adapters.
+description: Report a defect in the LamFlow core engine, C/C++ SDK, CLI, Python bindings, or adapters.
 labels: ["bug"]
 body:
   - type: markdown
@@ -11,10 +11,10 @@ body:
     attributes:
       label: Affected surface
       options:
-        - Rust core (lmflow crate)
+        - Rust core (lamflow crate)
         - C ABI / C++ SDK (flow.h / flow.hpp / plugin.h)
-        - CLI (lmflow)
-        - Python bindings (pylmflow)
+        - CLI (lamflow)
+        - Python bindings (lamflow)
         - Bundled base/image kernels
         - FFmpeg media plugins
         - OpenCV / Vulkan / OpenCL adapter
@@ -47,4 +47,4 @@ body:
     id: diagnostics
     attributes:
       label: Logs / CLI JSON / DOT diagnostics (optional)
-      description: Attach error output, `lmflow check-config --json`, or diagnostic DOT if relevant.
+      description: Attach error output, `lamflow check-config --json`, or diagnostic DOT if relevant.

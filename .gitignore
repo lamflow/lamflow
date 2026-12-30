@@ -1,12 +1,12 @@
-# Rust(引擎与 CLI 是独立 crate,target 各自落在 lmflow/core 与 lmflow/cli 下;
+# Rust(引擎与 CLI 是独立 crate,target 各自落在 lamflow/core 与 lamflow/cli 下;
 # Cargo.lock 提交以复现构建)
-/lmflow/core/target/
-/lmflow/cli/target/
-/lmflow/web/target/
-/lmflow/web/dist/
-/lmflow/web/node_modules/
-/lmflow/examples/rust/*/target/
-/lmflow/examples/cli/output.txt
+/lamflow/core/target/
+/lamflow/cli/target/
+/lamflow/web/target/
+/lamflow/web/dist/
+/lamflow/web/node_modules/
+/lamflow/examples/rust/*/target/
+/lamflow/examples/cli/output.txt
 **/*.rs.bk
 
 # C/C++
@@ -17,8 +17,8 @@
 *.dll
 
 # Python
-lmflow/python/lmflow/*.so
-lmflow/python/lmflow/*.pyd
+lamflow/python/lamflow/*.so
+lamflow/python/lamflow/*.pyd
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -37,21 +37,21 @@ buildpy/
 /site/
 
 # Mobile SDK builds (Android Gradle/Prefab & Apple SwiftPM/XCFramework)
-/lmflow/android/.gradle/
-/lmflow/android/build/
-/lmflow/android/*/build/
-/lmflow/android/*/.cxx/
-/lmflow/android/.sdk/
-/lmflow/android/smoke-app/*/.cxx/
+/lamflow/android/.gradle/
+/lamflow/android/build/
+/lamflow/android/*/build/
+/lamflow/android/*/.cxx/
+/lamflow/android/.sdk/
+/lamflow/android/smoke-app/*/.cxx/
 /dist/
-/lmflow/android/local.properties
-/lmflow/android/smoke-app/.gradle/
-/lmflow/android/smoke-app/build/
-/lmflow/android/smoke-app/*/build/
-/lmflow/android/smoke-app/local.properties
-/lmflow/apple/.build/
-/lmflow/apple/.swiftpm/
-/lmflow/apple/CLmFlow.xcframework/
+/lamflow/android/local.properties
+/lamflow/android/smoke-app/.gradle/
+/lamflow/android/smoke-app/build/
+/lamflow/android/smoke-app/*/build/
+/lamflow/android/smoke-app/local.properties
+/lamflow/apple/.build/
+/lamflow/apple/.swiftpm/
+/lamflow/apple/CLamFlow.xcframework/
 /build-android-aar-sdk/
 
 # 编辑器 / 工具

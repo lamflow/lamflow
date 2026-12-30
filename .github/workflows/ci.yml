@@ -20,7 +20,7 @@ concurrency:
 # scarce Apple-runner capacity never blocks PR merges.
 #   integration    — optional OpenCV adapter + Python→C++ CV-kernel proof
 #
-# 布局:源码在 lmflow/(引擎 lmflow/core 与 CLI lmflow/cli 是独立 crate),构建文件 + third_party 在仓库根。
+# 布局:源码在 lamflow/(引擎 lamflow/core 与 CLI lamflow/cli 是独立 crate),构建文件 + third_party 在仓库根。
 # 各 job 用 working-directory 或显式路径落到对应目录。
 
 jobs:
@@ -30,12 +30,12 @@ jobs:
   headers:
     name: build · headers (C/C++ includable + kernels)
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: lmflow } }
+    defaults: { run: { working-directory: lamflow } }
     steps:
       - uses: actions/checkout@v7
       - name: flow.h 作为纯 C11
         run: |
-          printf '#include "lmflow/flow.h"\nint main(void){return 0;}\n' > /tmp/c.c
+          printf '#include "lamflow/flow.h"\nint main(void){return 0;}\n' > /tmp/c.c
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude -c /tmp/c.c -o /tmp/c.o
       - name: C++ 算子 + ABI 布局断言
         run: |
@@ -57,7 +57,7 @@ jobs:
           done
       - name: flow_platform_log.hpp 可编译(桌面 stderr 分支)
         run: |
-          printf '#include "lmflow/flow_platform_log.hpp"\nint main(){ lmflow::InstallPlatformLogSink(); }\n' > /tmp/plog.cc
+          printf '#include "lamflow/flow_platform_log.hpp"\nint main(){ lamflow::InstallPlatformLogSink(); }\n' > /tmp/plog.cc
           g++ -std=c++17 -Wall -Wextra -Werror -Iinclude -c /tmp/plog.cc -o /tmp/plog.o
       - name: Release compatibility matrix tooling unit tests
         working-directory: .
@@ -66,7 +66,7 @@ jobs:
   rust:
     name: build · rust (fmt/clippy/test)
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: lmflow/core } }
+    defaults: { run: { working-directory: lamflow/core } }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -76,12 +76,12 @@ jobs:
         uses: ./.github/actions/cache-apt-pkgs
         with: { packages: graphviz, key: graphviz }
       - run: cargo fmt --all -- --check
-      # 默认构建 = **纯 Rust 引擎**(不编任何 C++)。这就是 `cargo add lmflow` 拿到的东西,
+      # 默认构建 = **纯 Rust 引擎**(不编任何 C++)。这就是 `cargo add lamflow` 拿到的东西,
       # 所以它是第一等公民、先跑。跑得到的测试:单元测试 + abi_layout + rust_kernel(纯 Rust 算子)。
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo build --all-targets
       - name: Rust 测试(含 Graphviz SVG 渲染)
-        env: { LMFLOW_REQUIRE_GRAPHVIZ: '1' }
+        env: { LAMFLOW_REQUIRE_GRAPHVIZ: '1' }
         run: timeout 300 cargo test
       - name: Benchmark 冒烟(实际执行,捕获运行期算子注册错误)
         run: |
@@ -90,12 +90,12 @@ jobs:
           timeout 300 cargo bench --bench packet -- --test
           timeout 300 cargo bench --bench route_metadata -- --test
       - name: Benchmark report tooling tests
-        working-directory: lmflow
+        working-directory: lamflow
         run: |
           python3 benchmarks/test_compare_reports.py
           python3 benchmarks/test_repeat_benchmark.py
       - name: CLI fmt/clippy/build/test(独立 crate)
-        working-directory: lmflow/cli
+        working-directory: lamflow/cli
         run: |
           cargo fmt --all -- --check
           cargo clippy --all-targets -- -D warnings
@@ -103,7 +103,7 @@ jobs:
           timeout 300 cargo test
       - name: 默认构建必须真的零 C++
         run: |
-          A=target/debug/liblmflow.a
+          A=target/debug/liblamflow.a
           cpp=$(ar t "$A" | grep -cE 'passthrough|abi_assert|register\.o' || true)
           [ "$cpp" = 0 ] || { echo "默认构建里仍打进了 C++ 目标文件($cpp 个)"; exit 1; }
           eh=$(nm -u "$A" | grep -cE '__gxx_personality|__cxa_begin_catch|__cxa_throw' || true)
@@ -122,7 +122,7 @@ jobs:
       # 断言的是「RSS 增长受水位约束,而非受总吞吐约束」,故与规模无关(实测 250 MiB
       # 与 2.5 GiB 吞吐下增长同为 ~4.3 MiB);CI 用约 1 GiB 规模,几秒即可。
       - name: 全局水位内存曲线(soak)
-        env: { LMFLOW_SOAK_PACKETS: '8000' }
+        env: { LAMFLOW_SOAK_PACKETS: '8000' }
         # --test-threads=1:RSS 是**进程级**读数,两条测量型测试并行会互相污染
         # (实测同进程并行时增长从 4364 KiB 虚高到 8720 KiB —— 那是对方的常驻footprint,
         # 不是泄漏)。串行后每条各自取基线、各自量增长,信号才干净。
@@ -132,31 +132,31 @@ jobs:
   external-host:
     name: build · external C++ host + symbol alignment
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: lmflow } }
+    defaults: { run: { working-directory: lamflow } }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: ./.github/actions/rust-cache
-      - run: cmake -S .. -B /tmp/lmflow-external -DCMAKE_BUILD_TYPE=Release -DLMFLOW_BUILD_SHARED_LIBS=OFF
-        working-directory: lmflow
-      - run: cmake --build /tmp/lmflow-external --target flow_engine lmflow_kernels_archive
-        working-directory: lmflow
+      - run: cmake -S .. -B /tmp/lamflow-external -DCMAKE_BUILD_TYPE=Release -DLAMFLOW_BUILD_SHARED_LIBS=OFF
+        working-directory: lamflow
+      - run: cmake --build /tmp/lamflow-external --target flow_engine lamflow_kernels_archive
+        working-directory: lamflow
       - name: header 声明与库导出符号对齐
         run: |
-          decl=$(grep -oE "^[A-Za-z_][A-Za-z0-9_ *]*\blmflow_[a-z_0-9]+\(" include/lmflow/flow.h \
-                 | grep -oE "lmflow_[a-z_0-9]+" | sort -u)
-          syms=$(nm -g --defined-only core/target/release/liblmflow.a \
-                    /tmp/lmflow-external/liblmflow_kernels.a \
-                 | grep -oE " T lmflow_[a-z_0-9]+" | grep -oE "lmflow_[a-z_0-9]+" | sort -u)
+          decl=$(grep -oE "^[A-Za-z_][A-Za-z0-9_ *]*\blamflow_[a-z_0-9]+\(" include/lamflow/flow.h \
+                 | grep -oE "lamflow_[a-z_0-9]+" | sort -u)
+          syms=$(nm -g --defined-only core/target/release/liblamflow.a \
+                    /tmp/lamflow-external/liblamflow_kernels.a \
+                 | grep -oE " T lamflow_[a-z_0-9]+" | grep -oE "lamflow_[a-z_0-9]+" | sort -u)
           missing=$(comm -23 <(echo "$decl") <(echo "$syms"))
           [ -z "$missing" ] || { echo "header 声明了但库里没有:"; echo "$missing"; exit 1; }
       - name: 编译并运行最小外部 C++ ABI consumer
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Iinclude \
               cpp/tests/external_c_abi_host.cc -Wl,--whole-archive \
-              /tmp/lmflow-external/liblmflow_kernels.a \
+              /tmp/lamflow-external/liblamflow_kernels.a \
               -Wl,--no-whole-archive \
-              core/target/release/liblmflow.a \
+              core/target/release/liblamflow.a \
               -lpthread -ldl -lm -o /tmp/external_c_abi_host
           /tmp/external_c_abi_host
 
@@ -172,62 +172,62 @@ jobs:
       - name: configure + build + ctest
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF \
-            -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_BENCHMARKS=ON
+            -DLAMFLOW_BUILD_SHARED_LIBS=OFF \
+            -DLAMFLOW_BUILD_CLI=ON -DLAMFLOW_BUILD_BENCHMARKS=ON
           cmake --build build -j
           ctest --test-dir build --output-on-failure
-          test ! -e build/lmflow/adapters/opencv \
+          test ! -e build/lamflow/adapters/opencv \
             || { echo "default build unexpectedly configured OpenCV adapter"; exit 1; }
       - name: install SDK + 最小外部工程消费(find_package)
         run: |
           cmake --install build --prefix /tmp/sdk
-          test ! -e /tmp/sdk/include/lmflow/opencv.hpp \
+          test ! -e /tmp/sdk/include/lamflow/opencv.hpp \
             || { echo "default SDK unexpectedly installed OpenCV adapter"; exit 1; }
-          test -x /tmp/sdk/bin/lmflow
-          test -e /tmp/sdk/bin/kernels/liblmflow_cpp_plugin.so
-          /tmp/sdk/bin/lmflow kernels --json \
+          test -x /tmp/sdk/bin/lamflow
+          test -e /tmp/sdk/bin/kernels/liblamflow_cpp_plugin.so
+          /tmp/sdk/bin/lamflow kernels --json \
             | jq -e '.schema_version == 1 and any(.kernels[]; .name == "ScaleKernel" and .language == "C++") and any(.kernels[]; .name == "FileSource" and .language == "Rust") and any(.kernels[]; .name == "FileSink" and .language == "Rust")' > /dev/null
-          mkdir -p /tmp/lmflow-cli-only
-          cp /tmp/sdk/bin/lmflow /tmp/lmflow-cli-only/lmflow
-          /tmp/lmflow-cli-only/lmflow kernels --json \
+          mkdir -p /tmp/lamflow-cli-only
+          cp /tmp/sdk/bin/lamflow /tmp/lamflow-cli-only/lamflow
+          /tmp/lamflow-cli-only/lamflow kernels --json \
             | jq -e '[.kernels[].name] | sort == ["FileSink", "FileSource"]' > /dev/null
-          if /tmp/sdk/bin/lmflow run /tmp/lmflow-no-such-task.yaml --json \
-              > /tmp/lmflow-cli-failure.json 2> /tmp/lmflow-cli-failure.log; then
-            echo "lmflow run unexpectedly accepted a missing task"; exit 1
+          if /tmp/sdk/bin/lamflow run /tmp/lamflow-no-such-task.yaml --json \
+              > /tmp/lamflow-cli-failure.json 2> /tmp/lamflow-cli-failure.log; then
+            echo "lamflow run unexpectedly accepted a missing task"; exit 1
           fi
           jq -e '.ok == false and (.diagnostics | length > 0)' \
-            /tmp/lmflow-cli-failure.json > /dev/null
-          test -s /tmp/lmflow-cli-failure.log
-          cmake -S lmflow/cpp/tests/sdk_consumer -B /tmp/ex \
-            -Dlmflow_DIR=/tmp/sdk/lib/cmake/lmflow
+            /tmp/lamflow-cli-failure.json > /dev/null
+          test -s /tmp/lamflow-cli-failure.log
+          cmake -S lamflow/cpp/tests/sdk_consumer -B /tmp/ex \
+            -Dlamflow_DIR=/tmp/sdk/lib/cmake/lamflow
           cmake --build /tmp/ex
           /tmp/ex/sdk_raii_smoke
-          LMFLOW_KERNEL_PATH=/tmp/ex/plugins /tmp/sdk/bin/lmflow kernels --json --contracts \
+          LAMFLOW_KERNEL_PATH=/tmp/ex/plugins /tmp/sdk/bin/lamflow kernels --json --contracts \
             | jq -e 'any(.kernels[]; .name == "SdkSmokeScale" and .contract.status == "declared")' > /dev/null
-          LMFLOW_BIN=/tmp/sdk/bin/lmflow sh deploy/single-host/scripts/validate.sh
-          cmake -S lmflow/examples/android/camerax_vision/app/src/main/cpp -B /tmp/ex-camerax \
+          LAMFLOW_BIN=/tmp/sdk/bin/lamflow sh deploy/single-host/scripts/validate.sh
+          cmake -S lamflow/examples/android/camerax_vision/app/src/main/cpp -B /tmp/ex-camerax \
             -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_SDK_DIR=/tmp/sdk \
-            -DLMFLOW_BUILD_NATIVE_BENCH=ON
+            -DLAMFLOW_SDK_DIR=/tmp/sdk \
+            -DLAMFLOW_BUILD_NATIVE_BENCH=ON
           cmake --build /tmp/ex-camerax --parallel
-          /tmp/ex-camerax/lmflow_camerax_bench \
-            --yaml lmflow/examples/android/camerax_vision/app/src/main/assets/vision_pipeline.yaml \
+          /tmp/ex-camerax/lamflow_camerax_bench \
+            --yaml lamflow/examples/android/camerax_vision/app/src/main/assets/vision_pipeline.yaml \
             --test
-          cmake -S lmflow/examples/harmonyos/camerax_vision/entry/src/main/cpp -B /tmp/ex-harmonyos-camerax \
+          cmake -S lamflow/examples/harmonyos/camerax_vision/entry/src/main/cpp -B /tmp/ex-harmonyos-camerax \
             -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_SDK_DIR=/tmp/sdk \
-            -DLMFLOW_BUILD_NATIVE_BENCH=ON
+            -DLAMFLOW_SDK_DIR=/tmp/sdk \
+            -DLAMFLOW_BUILD_NATIVE_BENCH=ON
           cmake --build /tmp/ex-harmonyos-camerax --parallel
-          /tmp/ex-harmonyos-camerax/lmflow_harmonyos_vision_bench \
-            --yaml lmflow/examples/harmonyos/camerax_vision/entry/src/main/resources/rawfile/vision_pipeline.yaml \
+          /tmp/ex-harmonyos-camerax/lamflow_harmonyos_vision_bench \
+            --yaml lamflow/examples/harmonyos/camerax_vision/entry/src/main/resources/rawfile/vision_pipeline.yaml \
             --test
-          cmake -S lmflow/examples/ios/avfoundation_vision/Core -B /tmp/ex-ios-vision \
+          cmake -S lamflow/examples/ios/avfoundation_vision/Core -B /tmp/ex-ios-vision \
             -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_SDK_DIR=/tmp/sdk \
-            -DLMFLOW_BUILD_NATIVE_BENCH=ON
+            -DLAMFLOW_SDK_DIR=/tmp/sdk \
+            -DLAMFLOW_BUILD_NATIVE_BENCH=ON
           cmake --build /tmp/ex-ios-vision --parallel
-          /tmp/ex-ios-vision/lmflow_ios_vision_bench \
-            --yaml lmflow/examples/ios/avfoundation_vision/Resources/vision_pipeline.yaml \
+          /tmp/ex-ios-vision/lamflow_ios_vision_bench \
+            --yaml lamflow/examples/ios/avfoundation_vision/Resources/vision_pipeline.yaml \
             --test
       - name: 构建并验证仓内插件(plugins/*)
         run: |
@@ -249,19 +249,19 @@ jobs:
       - name: 验证 RTSP 与语音助手开箱示例 (check-config + --smoke)
         run: |
           set -euo pipefail
-          PLUGIN_PATH="/tmp/ex-plugin-lmflow-rtsp:/tmp/ex-plugin-lmflow-realtime-sinks:/tmp/ex-plugin-lmflow-record"
-          LMFLOW_KERNEL_PATH="$PLUGIN_PATH" /tmp/sdk/bin/lmflow check-config             lmflow/examples/voice_assistant/voice_assistant.yaml --             rtsp_url=rtsp://127.0.0.1:8554/cam mjpeg_port=8081 mic_backend=native mic_wav="" audio_backend=auto             whisper_model=m/w.bin vlm_model=m/v.gguf vlm_mmproj=m/mm.gguf             tts_backend=sherpa_onnx tts_model=m/t.onnx tts_tokens=m/tok.txt tts_data_dir=m/data
-          python3 lmflow/examples/rtsp/run_demo.py             --lmflow /tmp/sdk/bin/lmflow --plugin-dir /tmp/ex-plugin-lmflow-rtsp --mode ingest --smoke
-          python3 lmflow/examples/voice_assistant/run_demo.py             --lmflow /tmp/sdk/bin/lmflow --plugin-dir /tmp/ex-plugin-lmflow-realtime-sinks --mode quickstart --smoke
+          PLUGIN_PATH="/tmp/ex-plugin-lamflow-rtsp:/tmp/ex-plugin-lamflow-realtime-sinks:/tmp/ex-plugin-lamflow-record"
+          LAMFLOW_KERNEL_PATH="$PLUGIN_PATH" /tmp/sdk/bin/lamflow check-config             lamflow/examples/voice_assistant/voice_assistant.yaml --             rtsp_url=rtsp://127.0.0.1:8554/cam mjpeg_port=8081 mic_backend=native mic_wav="" audio_backend=auto             whisper_model=m/w.bin vlm_model=m/v.gguf vlm_mmproj=m/mm.gguf             tts_backend=sherpa_onnx tts_model=m/t.onnx tts_tokens=m/tok.txt tts_data_dir=m/data
+          python3 lamflow/examples/rtsp/run_demo.py             --lamflow /tmp/sdk/bin/lamflow --plugin-dir /tmp/ex-plugin-lamflow-rtsp --mode ingest --smoke
+          python3 lamflow/examples/voice_assistant/run_demo.py             --lamflow /tmp/sdk/bin/lamflow --plugin-dir /tmp/ex-plugin-lamflow-realtime-sinks --mode quickstart --smoke
       - name: 动态完整库(core-only)
         run: |
           cmake -B build-shared -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_TESTS=OFF
+            -DLAMFLOW_BUILD_SHARED_LIBS=ON -DLAMFLOW_BUILD_TESTS=OFF
           cmake --build build-shared -j
-          test -f build-shared/liblmflow.so
-          test -f build-shared/liblmflow_core.so
-          g++ -std=c++17 -Ilmflow/include lmflow/cpp/tests/shared_c_abi_smoke.cc \
-            -Lbuild-shared -Wl,-rpath,"$PWD/build-shared" -llmflow -o /tmp/shared_host
+          test -f build-shared/liblamflow.so
+          test -f build-shared/liblamflow_core.so
+          g++ -std=c++17 -Ilamflow/include lamflow/cpp/tests/shared_c_abi_smoke.cc \
+            -Lbuild-shared -Wl,-rpath,"$PWD/build-shared" -llamflow -o /tmp/shared_host
           /tmp/shared_host
       - uses: ./.github/actions/cache-apt-pkgs
         with: { packages: ninja-build, key: ninja }
@@ -292,7 +292,7 @@ jobs:
   tsan:
     name: safety · tsan (concurrency, required)
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: lmflow/core } }
+    defaults: { run: { working-directory: lamflow/core } }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
@@ -308,7 +308,7 @@ jobs:
   asan:
     name: safety · asan (memory)
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: lmflow/core } }
+    defaults: { run: { working-directory: lamflow/core } }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
@@ -321,7 +321,7 @@ jobs:
   miri:
     name: safety · miri (unsafe/FFI)
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: lmflow/core } }
+    defaults: { run: { working-directory: lamflow/core } }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
@@ -378,26 +378,26 @@ jobs:
         with:
           packages: pkg-config libavformat-dev libavcodec-dev libavutil-dev libavdevice-dev libswresample-dev libswscale-dev
           key: python-ffmpeg-dev
-      - name: Prepare /opt/lmflow-ffmpeg cache directory
+      - name: Prepare /opt/lamflow-ffmpeg cache directory
         run: |
-          sudo mkdir -p /opt/lmflow-ffmpeg
-          sudo chown -R "$(id -u):$(id -g)" /opt/lmflow-ffmpeg
+          sudo mkdir -p /opt/lamflow-ffmpeg
+          sudo chown -R "$(id -u):$(id -g)" /opt/lamflow-ffmpeg
       - name: Cache FFmpeg 7.x runtime prefix
         id: cache-linux-ffmpeg
         uses: actions/cache@v4
         with:
-          path: /opt/lmflow-ffmpeg
+          path: /opt/lamflow-ffmpeg
           key: ffmpeg-7.1.1-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('.github/scripts/build_ffmpeg_for_wheels.sh') }}
       - name: Build FFmpeg 7.x for runtime plugin tests
         run: |
           bash .github/scripts/build_ffmpeg_for_wheels.sh
-          echo "PKG_CONFIG_PATH=/opt/lmflow-ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
-          echo "LMFLOW_FFMPEG_LIBRARY_DIR=/opt/lmflow-ffmpeg/lib" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=/opt/lamflow-ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "LAMFLOW_FFMPEG_LIBRARY_DIR=/opt/lamflow-ffmpeg/lib" >> "$GITHUB_ENV"
       - name: pip install(scikit-build-core → CMake → 引擎 + pybind11 扩展)
         run: >-
           python -m pip install -v .
           --config-settings=build-dir=build/python-ci
-          --config-settings=cmake.define.LMFLOW_BUILD_TESTS=ON
+          --config-settings=cmake.define.LAMFLOW_BUILD_TESTS=ON
       - name: Embedded Python reinitialization regression
         run: |
           cmake --build build/python-ci --target python_embedded_reinitialize_test -j
@@ -413,21 +413,21 @@ jobs:
             --output-on-failure
       - name: FFmpeg loader-cache integration regression
         run: |
-          sudo bash lmflow/python/tests/ffmpeg_runtime_loader_cache_integration_test.sh \
-            /opt/lmflow-ffmpeg/lib \
-            "$PWD/build/python-ci/lmflow/python/ffmpeg_runtime_allocator_test" \
-            "$PWD/build/python-ci/lmflow/python/liblmflow_ffmpeg_runtime_allocator.so"
+          sudo bash lamflow/python/tests/ffmpeg_runtime_loader_cache_integration_test.sh \
+            /opt/lamflow-ffmpeg/lib \
+            "$PWD/build/python-ci/lamflow/python/ffmpeg_runtime_allocator_test" \
+            "$PWD/build/python-ci/lamflow/python/liblamflow_ffmpeg_runtime_allocator.so"
       - name: Verify optional FFmpeg plugin loading
         run: |
           python - <<'PY'
-          import lmflow
-          assert lmflow.has_ffmpeg_kernels(), lmflow.ffmpeg_kernel_load_error()
-          assert not lmflow.ffmpeg_kernel_load_error()
+          import lamflow
+          assert lamflow.has_ffmpeg_kernels(), lamflow.ffmpeg_kernel_load_error()
+          assert not lamflow.ffmpeg_kernel_load_error()
           PY
       - name: Python 测试套件
         timeout-minutes: 5
-        run: python -m unittest discover -s lmflow/python/tests -v
-      - run: python -m compileall -q lmflow/python
+        run: python -m unittest discover -s lamflow/python/tests -v
+      - run: python -m compileall -q lamflow/python
 
   # ================================ cross-platform / mobile ================================
   # 引擎是可移植 Rust + cc 编的 C++,必须真能交叉编到各目标;这能抓住平台相关代码
@@ -452,7 +452,7 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - name: 纯 Rust core
-        working-directory: lmflow/core
+        working-directory: lamflow/core
         run: |
           cargo clippy --all-targets -- -D warnings
           cargo test
@@ -462,24 +462,24 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           Set-Content -Path "$env:RUNNER_TEMP\flow_header.c" -Value @'
-          #include "lmflow/flow.h"
+          #include "lamflow/flow.h"
           int main(void) { return 0; }
           '@
-          cl /nologo /TC /std:c11 /W4 /WX /Ilmflow/include /c `
+          cl /nologo /TC /std:c11 /W4 /WX /Ilamflow/include /c `
             "$env:RUNNER_TEMP\flow_header.c" /Fo"$env:RUNNER_TEMP\flow_header.obj"
 
           $kernelObjDir = "$env:RUNNER_TEMP\msvc-kernels"
           New-Item -ItemType Directory -Force -Path $kernelObjDir | Out-Null
           $kernelObjDirArg = ($kernelObjDir -replace '\\', '/') + '/'
-          $kernelSources = @(Get-ChildItem lmflow/cpp/kernels/*.cc | ForEach-Object { $_.FullName })
-          $kernelSources += (Resolve-Path lmflow/cpp/abi_assert.cc).Path
-          cl /nologo /MP /TP /std:c++17 /EHsc /W4 /WX /Ilmflow/include /c `
+          $kernelSources = @(Get-ChildItem lamflow/cpp/kernels/*.cc | ForEach-Object { $_.FullName })
+          $kernelSources += (Resolve-Path lamflow/cpp/abi_assert.cc).Path
+          cl /nologo /MP /TP /std:c++17 /EHsc /W4 /WX /Ilamflow/include /c `
             $kernelSources "/Fo$kernelObjDirArg"
-          cl /nologo /TP /std:c++17 /EHsc /W4 /WX /Ilmflow/include `
-            lmflow/cpp/tests/flow_hpp_test.cc /Fe:"$env:RUNNER_TEMP\flow_hpp_test.exe"
+          cl /nologo /TP /std:c++17 /EHsc /W4 /WX /Ilamflow/include `
+            lamflow/cpp/tests/flow_hpp_test.cc /Fe:"$env:RUNNER_TEMP\flow_hpp_test.exe"
           & "$env:RUNNER_TEMP\flow_hpp_test.exe"
-          cl /nologo /TP /std:c++17 /EHsc /O2 /W4 /WX /Ilmflow/include /Ilmflow/cpp/kernels `
-            lmflow/cpp/tests/buffer_util_test.cc /Fe:"$env:RUNNER_TEMP\buffer_util_test.exe"
+          cl /nologo /TP /std:c++17 /EHsc /O2 /W4 /WX /Ilamflow/include /Ilamflow/cpp/kernels `
+            lamflow/cpp/tests/buffer_util_test.cc /Fe:"$env:RUNNER_TEMP\buffer_util_test.exe"
           & "$env:RUNNER_TEMP\buffer_util_test.exe"
 
       - name: Visual Studio CMake 构建、测试、安装 SDK
@@ -487,40 +487,40 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cmake -S . -B build-windows -A x64 `
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_CLI=ON
+            -DLAMFLOW_BUILD_SHARED_LIBS=OFF -DLAMFLOW_BUILD_CLI=ON
           cmake --build build-windows --config Debug --parallel
           ctest --test-dir build-windows -C Debug --output-on-failure
           cmake --build build-windows --config Release --parallel
           ctest --test-dir build-windows -C Release --output-on-failure
-          cmake --install build-windows --config Release --prefix "$env:RUNNER_TEMP\lmflow-sdk"
-          if (-not (Test-Path "$env:RUNNER_TEMP\lmflow-sdk\lib\lmflow_core_static.lib")) {
-            throw "installed SDK is missing lib/lmflow_core_static.lib"
+          cmake --install build-windows --config Release --prefix "$env:RUNNER_TEMP\lamflow-sdk"
+          if (-not (Test-Path "$env:RUNNER_TEMP\lamflow-sdk\lib\lamflow_core_static.lib")) {
+            throw "installed SDK is missing lib/lamflow_core_static.lib"
           }
-          if (-not (Test-Path "$env:RUNNER_TEMP\lmflow-sdk\lib\lmflow_kernels.lib")) {
-            throw "installed SDK is missing lib/lmflow_kernels.lib"
+          if (-not (Test-Path "$env:RUNNER_TEMP\lamflow-sdk\lib\lamflow_kernels.lib")) {
+            throw "installed SDK is missing lib/lamflow_kernels.lib"
           }
-          if (-not (Test-Path "$env:RUNNER_TEMP\lmflow-sdk\include\lmflow\plugin.h")) {
-            throw "installed SDK is missing include/lmflow/plugin.h"
+          if (-not (Test-Path "$env:RUNNER_TEMP\lamflow-sdk\include\lamflow\plugin.h")) {
+            throw "installed SDK is missing include/lamflow/plugin.h"
           }
-          if (-not (Test-Path "$env:RUNNER_TEMP\lmflow-sdk\include\lmflow\plugin.hpp")) {
-            throw "installed SDK is missing include/lmflow/plugin.hpp"
+          if (-not (Test-Path "$env:RUNNER_TEMP\lamflow-sdk\include\lamflow\plugin.hpp")) {
+            throw "installed SDK is missing include/lamflow/plugin.hpp"
           }
-          if (-not (Test-Path "$env:RUNNER_TEMP\lmflow-sdk\lib\lmflow_cli.lib")) {
-            throw "installed SDK is missing lib/lmflow_cli.lib"
+          if (-not (Test-Path "$env:RUNNER_TEMP\lamflow-sdk\lib\lamflow_cli.lib")) {
+            throw "installed SDK is missing lib/lamflow_cli.lib"
           }
 
       - name: Windows 动态完整库
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $prefix = "$env:RUNNER_TEMP\lmflow-shared-sdk"
+          $prefix = "$env:RUNNER_TEMP\lamflow-shared-sdk"
           cmake -S . -B build-windows-shared -A x64 `
-            -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_TESTS=OFF
+            -DLAMFLOW_BUILD_SHARED_LIBS=ON -DLAMFLOW_BUILD_TESTS=OFF
           cmake --build build-windows-shared --config Release --parallel
           cmake --install build-windows-shared --config Release --prefix $prefix
-          cmake -S lmflow/cpp/tests/sdk_consumer `
+          cmake -S lamflow/cpp/tests/sdk_consumer `
             -B "$env:RUNNER_TEMP\sdk-shared-consumer-build" -A x64 `
-            "-Dlmflow_DIR=$prefix\lib\cmake\lmflow"
+            "-Dlamflow_DIR=$prefix\lib\cmake\lamflow"
           cmake --build "$env:RUNNER_TEMP\sdk-shared-consumer-build" `
             --config Release --parallel
           $env:PATH = "$prefix\bin;$env:PATH"
@@ -530,16 +530,16 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $sdk = "$env:RUNNER_TEMP\lmflow-sdk\lib\cmake\lmflow"
-          cmake -S lmflow/cpp/tests/sdk_consumer `
+          $sdk = "$env:RUNNER_TEMP\lamflow-sdk\lib\cmake\lamflow"
+          cmake -S lamflow/cpp/tests/sdk_consumer `
             -B "$env:RUNNER_TEMP\sdk-consumer-build" `
-            -A x64 "-Dlmflow_DIR=$sdk"
+            -A x64 "-Dlamflow_DIR=$sdk"
           cmake --build "$env:RUNNER_TEMP\sdk-consumer-build" --config Debug --parallel
           & "$env:RUNNER_TEMP\sdk-consumer-build\Debug\sdk_raii_smoke.exe"
           cmake --build "$env:RUNNER_TEMP\sdk-consumer-build" --config Release --parallel
           & "$env:RUNNER_TEMP\sdk-consumer-build\Release\sdk_raii_smoke.exe"
-          $env:LMFLOW_KERNEL_PATH = "$env:RUNNER_TEMP\sdk-consumer-build\plugins\Release"
-          $kernelsJson = & "$env:RUNNER_TEMP\lmflow-sdk\bin\lmflow.exe" kernels --json --contracts | ConvertFrom-Json
+          $env:LAMFLOW_KERNEL_PATH = "$env:RUNNER_TEMP\sdk-consumer-build\plugins\Release"
+          $kernelsJson = & "$env:RUNNER_TEMP\lamflow-sdk\bin\lamflow.exe" kernels --json --contracts | ConvertFrom-Json
           $sdkKernel = $kernelsJson.kernels | Where-Object { $_.name -eq "SdkSmokeScale" -and $_.contract.status -eq "declared" }
           if (-not $sdkKernel) {
             throw "installed CLI failed to discover/probe SdkSmokeScale from out-of-tree SDK plugin"
@@ -580,12 +580,12 @@ jobs:
           }
           cmake -S . -B build-windows-ffmpeg -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF `
-            -DLMFLOW_BUILD_CLI=ON `
-            -DLMFLOW_BUILD_FFMPEG_PLUGINS=ON `
-            "-DLMFLOW_FFMPEG_ROOT=$ffmpegRoot"
+            -DLAMFLOW_BUILD_SHARED_LIBS=OFF `
+            -DLAMFLOW_BUILD_CLI=ON `
+            -DLAMFLOW_BUILD_FFMPEG_PLUGINS=ON `
+            "-DLAMFLOW_FFMPEG_ROOT=$ffmpegRoot"
           cmake --build build-windows-ffmpeg --parallel `
-            --target lmflow_cli lmflow_audio_plugin lmflow_video_plugin ffmpeg_graph_test ffmpeg_fuzz_corpus_test
+            --target lamflow_cli lamflow_audio_plugin lamflow_video_plugin ffmpeg_graph_test ffmpeg_fuzz_corpus_test
           ctest --test-dir build-windows-ffmpeg `
             -R "ffmpeg_(graph_test|fuzz_corpus_test|plugin_fixture|plugin_video_fixture|plugin_cli)" `
             --output-on-failure
@@ -607,26 +607,26 @@ jobs:
             throw "FFmpeg 7.x avutil-59.dll not found under $ffmpegBin"
           }
 
-          $env:LMFLOW_FFMPEG_ROOT = $ffmpegRoot
+          $env:LAMFLOW_FFMPEG_ROOT = $ffmpegRoot
           $env:CMAKE_BUILD_PARALLEL_LEVEL = "$env:NUMBER_OF_PROCESSORS"
           python -m pip install -v .
-          Remove-Item Env:LMFLOW_FFMPEG_ROOT -ErrorAction SilentlyContinue
+          Remove-Item Env:LAMFLOW_FFMPEG_ROOT -ErrorAction SilentlyContinue
           Remove-Item Env:CMAKE_BUILD_PARALLEL_LEVEL -ErrorAction SilentlyContinue
-          python -m compileall -q lmflow/python
+          python -m compileall -q lamflow/python
 
           # Verify Windows source builds still configure cleanly without FFmpeg
           # headers (gracefully disabling optional Python FFmpeg plugins).
           cmake -S . -B "$env:RUNNER_TEMP\win-py-no-ffmpeg-cfg" -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
-            -DLMFLOW_BUILD_PYTHON=ON `
-            -DLMFLOW_BUILD_TESTS=OFF `
-            -DLMFLOW_BUILD_FFMPEG_PLUGINS=ON
-          if (Select-String -Path "$env:RUNNER_TEMP\win-py-no-ffmpeg-cfg\build.ninja" -Pattern 'lmflow_ffmpeg_(audio|video)_plugin' -Quiet) {
+            -DLAMFLOW_BUILD_PYTHON=ON `
+            -DLAMFLOW_BUILD_TESTS=OFF `
+            -DLAMFLOW_BUILD_FFMPEG_PLUGINS=ON
+          if (Select-String -Path "$env:RUNNER_TEMP\win-py-no-ffmpeg-cfg\build.ninja" -Pattern 'lamflow_ffmpeg_(audio|video)_plugin' -Quiet) {
             throw "Absent-FFmpeg Windows Python configure unexpectedly scheduled FFmpeg plugin targets"
           }
 
-          $pkgDir = python -c "import os, lmflow; print(os.path.dirname(os.path.abspath(lmflow.__file__)))"
-          foreach ($dll in @("lmflow_ffmpeg_audio_plugin.dll", "lmflow_ffmpeg_video_plugin.dll")) {
+          $pkgDir = python -c "import os, lamflow; print(os.path.dirname(os.path.abspath(lamflow.__file__)))"
+          foreach ($dll in @("lamflow_ffmpeg_audio_plugin.dll", "lamflow_ffmpeg_video_plugin.dll")) {
             $dllPath = Join-Path $pkgDir "kernels\$dll"
             if (-not (Test-Path $dllPath)) {
               throw "Missing installed Windows FFmpeg plugin: $dllPath"
@@ -647,25 +647,25 @@ jobs:
             $env:PATH = $cleanPath
 
             # Case A: FFmpeg absent — import succeeds cleanly and base suite passes.
-            Remove-Item Env:LMFLOW_FFMPEG_LIBRARY_DIR -ErrorAction SilentlyContinue
-            Remove-Item Env:LMFLOW_DISABLE_FFMPEG_KERNELS -ErrorAction SilentlyContinue
-            python -c "import lmflow; assert not lmflow.has_ffmpeg_kernels(), 'expected absent'; err = lmflow.ffmpeg_kernel_load_error(); assert 'avutil-59.dll' in err, err; print('absent-ok:', err)"
-            python -m unittest discover -s lmflow/python/tests -v
+            Remove-Item Env:LAMFLOW_FFMPEG_LIBRARY_DIR -ErrorAction SilentlyContinue
+            Remove-Item Env:LAMFLOW_DISABLE_FFMPEG_KERNELS -ErrorAction SilentlyContinue
+            python -c "import lamflow; assert not lamflow.has_ffmpeg_kernels(), 'expected absent'; err = lamflow.ffmpeg_kernel_load_error(); assert 'avutil-59.dll' in err, err; print('absent-ok:', err)"
+            python -m unittest discover -s lamflow/python/tests -v
 
-            # Case B: FFmpeg discovered via LMFLOW_FFMPEG_LIBRARY_DIR (not on PATH).
-            $env:LMFLOW_FFMPEG_LIBRARY_DIR = $ffmpegBin
-            python -c "import lmflow; assert lmflow.has_ffmpeg_kernels(), lmflow.ffmpeg_kernel_load_error(); assert lmflow.ffmpeg_kernel_load_error() == ''"
-            python -m unittest discover -s lmflow/python/tests -p test_ffmpeg_kernels.py -v
-            Remove-Item Env:LMFLOW_FFMPEG_LIBRARY_DIR -ErrorAction SilentlyContinue
+            # Case B: FFmpeg discovered via LAMFLOW_FFMPEG_LIBRARY_DIR (not on PATH).
+            $env:LAMFLOW_FFMPEG_LIBRARY_DIR = $ffmpegBin
+            python -c "import lamflow; assert lamflow.has_ffmpeg_kernels(), lamflow.ffmpeg_kernel_load_error(); assert lamflow.ffmpeg_kernel_load_error() == ''"
+            python -m unittest discover -s lamflow/python/tests -p test_ffmpeg_kernels.py -v
+            Remove-Item Env:LAMFLOW_FFMPEG_LIBRARY_DIR -ErrorAction SilentlyContinue
 
             # Case C: FFmpeg discovered via PATH.
             $env:PATH = "$ffmpegBin;$cleanPath"
-            python -c "import lmflow; assert lmflow.has_ffmpeg_kernels(), lmflow.ffmpeg_kernel_load_error(); assert lmflow.ffmpeg_kernel_load_error() == ''"
-            python -m unittest discover -s lmflow/python/tests -p test_ffmpeg_kernels.py -v
+            python -c "import lamflow; assert lamflow.has_ffmpeg_kernels(), lamflow.ffmpeg_kernel_load_error(); assert lamflow.ffmpeg_kernel_load_error() == ''"
+            python -m unittest discover -s lamflow/python/tests -p test_ffmpeg_kernels.py -v
             $env:PATH = $cleanPath
 
             # Case D: FFmpeg discovered via os.add_dll_directory() (keep handle alive across import).
-            python -c "import os; cookie = os.add_dll_directory(r'$ffmpegBin'); import lmflow; assert lmflow.has_ffmpeg_kernels(), lmflow.ffmpeg_kernel_load_error(); cookie.close()"
+            python -c "import os; cookie = os.add_dll_directory(r'$ffmpegBin'); import lamflow; assert lamflow.has_ffmpeg_kernels(), lamflow.ffmpeg_kernel_load_error(); cookie.close()"
           } finally {
             $env:PATH = $savedPath
           }
@@ -673,7 +673,7 @@ jobs:
   cross-android:
     name: cross-platform · android (ndk)
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: lmflow } }
+    defaults: { run: { working-directory: lamflow } }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -687,23 +687,23 @@ jobs:
           export CXX_aarch64_linux_android="$TOOL/aarch64-linux-android21-clang++"
           export AR_aarch64_linux_android="$TOOL/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOL/aarch64-linux-android21-clang"
-          cmake -S .. -B /tmp/lmflow-android \
+          cmake -S .. -B /tmp/lamflow-android \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 \
-            -DCMAKE_BUILD_TYPE=Release -DLMFLOW_BUILD_SHARED_LIBS=OFF \
-            -DLMFLOW_BUILD_TESTS=OFF \
-            -DLMFLOW_RUST_TARGET=aarch64-linux-android
-          cmake --build /tmp/lmflow-android --parallel
-          cmake --install /tmp/lmflow-android --prefix /tmp/lmflow-android-sdk
-          cmake -S examples/android/camerax_vision/app/src/main/cpp -B /tmp/lmflow-camerax-android \
+            -DCMAKE_BUILD_TYPE=Release -DLAMFLOW_BUILD_SHARED_LIBS=OFF \
+            -DLAMFLOW_BUILD_TESTS=OFF \
+            -DLAMFLOW_RUST_TARGET=aarch64-linux-android
+          cmake --build /tmp/lamflow-android --parallel
+          cmake --install /tmp/lamflow-android --prefix /tmp/lamflow-android-sdk
+          cmake -S examples/android/camerax_vision/app/src/main/cpp -B /tmp/lamflow-camerax-android \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static \
             -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_SDK_DIR=/tmp/lmflow-android-sdk \
-            -DLMFLOW_BUILD_NATIVE_BENCH=ON
-          cmake --build /tmp/lmflow-camerax-android --parallel
-          test -f /tmp/lmflow-camerax-android/liblmflow_camerax_jni.so
-          test -x /tmp/lmflow-camerax-android/lmflow_camerax_bench
+            -DLAMFLOW_SDK_DIR=/tmp/lamflow-android-sdk \
+            -DLAMFLOW_BUILD_NATIVE_BENCH=ON
+          cmake --build /tmp/lamflow-camerax-android --parallel
+          test -f /tmp/lamflow-camerax-android/liblamflow_camerax_jni.so
+          test -x /tmp/lamflow-camerax-android/lamflow_camerax_bench
       - name: Setup JDK 17 (Android Prefab AAR)
         uses: actions/setup-java@v4
         with:
@@ -715,17 +715,17 @@ jobs:
         working-directory: .
         run: |
           ./scripts/build_android_aar.sh \
-            --sdk-dir /tmp/lmflow-android-sdk \
+            --sdk-dir /tmp/lamflow-android-sdk \
             --out-dir /tmp/dist-android
           NDK_VER="$(basename "$ANDROID_NDK_LATEST_HOME")"
           for stl in c++_shared c++_static; do
             echo "::group::smoke-app assembleDebug (ANDROID_STL=${stl})"
-            (cd lmflow/android/smoke-app && ../gradlew :app:assembleDebug \
-              -PlmflowMavenRepo=/tmp/dist-android/maven-repo \
-              -PlmflowNdkVersion="$NDK_VER" \
+            (cd lamflow/android/smoke-app && ../gradlew :app:assembleDebug \
+              -PlamflowMavenRepo=/tmp/dist-android/maven-repo \
+              -PlamflowNdkVersion="$NDK_VER" \
               -PsmokeStl="$stl" \
               --no-daemon)
-            test -f lmflow/android/smoke-app/app/build/outputs/apk/debug/app-debug.apk
+            test -f lamflow/android/smoke-app/app/build/outputs/apk/debug/app-debug.apk
             echo "::endgroup::"
           done
       # Vulkan adapter 在 Android 上单独编一遍。两点与上面不同,都是必需的:
@@ -733,8 +733,8 @@ jobs:
       #     存根**从 API 31 起**才导出 vkWaitSemaphores / vkGetSemaphoreCounterValue
       #     (28 起才有 vkGetPhysicalDeviceFeatures2,21–23 连库都没有)。低于 31 是
       #     链接期失败,不是运行期回退。故 core 保持 21 基线,adapter 单列一档。
-      #   * LMFLOW_BUILD_TESTS=ON —— adapter 是 INTERFACE 库,不开测试就没有任何目标
-      #     include vulkan.hpp,这一步会变成空跑。要的正是 lmflow_vulkan_test 的
+      #   * LAMFLOW_BUILD_TESTS=ON —— adapter 是 INTERFACE 库,不开测试就没有任何目标
+      #     include vulkan.hpp,这一步会变成空跑。要的正是 lamflow_vulkan_test 的
       #     **编译 + 链接**:链接才抓得到上面那些缺符号。二进制是 arm64,不在 CI 运行。
       # OpenCL adapter 不在此列:NDK 既不带 OpenCL 头也不带库,得自备 Khronos 头 +
       # 目标设备的 libOpenCL.so,不适合放进这个 job。
@@ -745,20 +745,20 @@ jobs:
           export CXX_aarch64_linux_android="$TOOL/aarch64-linux-android21-clang++"
           export AR_aarch64_linux_android="$TOOL/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOL/aarch64-linux-android21-clang"
-          cmake -S .. -B /tmp/lmflow-android-vk \
+          cmake -S .. -B /tmp/lamflow-android-vk \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 \
-            -DCMAKE_BUILD_TYPE=Release -DLMFLOW_BUILD_SHARED_LIBS=OFF \
-            -DLMFLOW_BUILD_TESTS=ON \
-            -DLMFLOW_BUILD_VULKAN_ADAPTER=ON \
-            -DLMFLOW_RUST_TARGET=aarch64-linux-android
-          cmake --build /tmp/lmflow-android-vk --parallel --target \
-            lmflow_vulkan_test \
-            lmflow_vulkan_pool_test \
-            lmflow_vulkan_resize_test \
-            lmflow_vulkan_chain_test \
-            lmflow_vulkan_gpu_buffer_test
-          test -x /tmp/lmflow-android-vk/lmflow/adapters/vulkan/lmflow_vulkan_test \
+            -DCMAKE_BUILD_TYPE=Release -DLAMFLOW_BUILD_SHARED_LIBS=OFF \
+            -DLAMFLOW_BUILD_TESTS=ON \
+            -DLAMFLOW_BUILD_VULKAN_ADAPTER=ON \
+            -DLAMFLOW_RUST_TARGET=aarch64-linux-android
+          cmake --build /tmp/lamflow-android-vk --parallel --target \
+            lamflow_vulkan_test \
+            lamflow_vulkan_pool_test \
+            lamflow_vulkan_resize_test \
+            lamflow_vulkan_chain_test \
+            lamflow_vulkan_gpu_buffer_test
+          test -x /tmp/lamflow-android-vk/lamflow/adapters/vulkan/lamflow_vulkan_test \
             || { echo "adapter 测试没被构建 —— 这一步没有真的编译 vulkan.hpp"; exit 1; }
       # 鸿蒙/OpenHarmony 标准系统是 target_os=linux(rustc 已确认),与 Linux 走同一套代码路径,
       # 由 rust/external-host 门禁间接覆盖;其 SDK 不在 runner 上,故不单列交叉编译。
@@ -782,18 +782,18 @@ jobs:
       - name: 构建并测试 OpenCV adapter
         run: |
           cmake -S . -B build-opencv -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF \
-            -DLMFLOW_BUILD_TESTS=ON -DLMFLOW_BUILD_OPENCV_ADAPTER=ON
-          cmake --build build-opencv --parallel --target lmflow_kernels_archive lmflow_opencv_test
-          ctest --test-dir build-opencv -R lmflow_opencv_test --output-on-failure
-          cmake --install build-opencv --prefix /tmp/lmflow-opencv-sdk
+            -DLAMFLOW_BUILD_SHARED_LIBS=OFF \
+            -DLAMFLOW_BUILD_TESTS=ON -DLAMFLOW_BUILD_OPENCV_ADAPTER=ON
+          cmake --build build-opencv --parallel --target lamflow_kernels_archive lamflow_opencv_test
+          ctest --test-dir build-opencv -R lamflow_opencv_test --output-on-failure
+          cmake --install build-opencv --prefix /tmp/lamflow-opencv-sdk
       - name: 已安装 OpenCV component 可消费
         run: |
-          cmake -S lmflow/adapters/opencv/tests/consumer -B /tmp/lmflow-opencv-consumer-build \
-            -Dlmflow_DIR=/tmp/lmflow-opencv-sdk/lib/cmake/lmflow
-          cmake --build /tmp/lmflow-opencv-consumer-build
-          /tmp/lmflow-opencv-consumer-build/opencv_sdk_smoke
-      # 直接证明「Python numpy 图 → C++ OpenCV 算子 → 读回」是同一块内存:开 LMFLOW_WITH_CV_TEST
+          cmake -S lamflow/adapters/opencv/tests/consumer -B /tmp/lamflow-opencv-consumer-build \
+            -Dlamflow_DIR=/tmp/lamflow-opencv-sdk/lib/cmake/lamflow
+          cmake --build /tmp/lamflow-opencv-consumer-build
+          /tmp/lamflow-opencv-consumer-build/opencv_sdk_smoke
+      # 直接证明「Python numpy 图 → C++ OpenCV 算子 → 读回」是同一块内存:开 LAMFLOW_WITH_CV_TEST
       # 把 CvInvertTest 编进扩展(仅测试构建链 OpenCV;生产扩展仍零 CV),再从 Python 调用。
       - uses: actions/setup-python@v7
         with:
@@ -802,8 +802,8 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: PY numpy → C++ CV 算子(CvInvertTest)端到端
         run: |
-          python -m pip install -v . --config-settings=cmake.define.LMFLOW_WITH_CV_TEST=ON
-          python lmflow/python/tests/test_cv_kernel.py -v
+          python -m pip install -v . --config-settings=cmake.define.LAMFLOW_WITH_CV_TEST=ON
+          python lamflow/python/tests/test_cv_kernel.py -v
 
   # ================================ integration (FFmpeg) ================================
 
@@ -824,31 +824,31 @@ jobs:
       - name: 构建并测试 FFmpeg 插件包
         run: |
           cmake -S . -B build-ffmpeg-plugins -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_TESTS=ON \
-            -DLMFLOW_BUILD_FFMPEG_PLUGINS=ON -DLMFLOW_BUILD_CLI=ON
+            -DLAMFLOW_BUILD_SHARED_LIBS=OFF -DLAMFLOW_BUILD_TESTS=ON \
+            -DLAMFLOW_BUILD_FFMPEG_PLUGINS=ON -DLAMFLOW_BUILD_CLI=ON
           cmake --build build-ffmpeg-plugins --parallel
           ctest --test-dir build-ffmpeg-plugins --output-on-failure
       - name: 插件包安装后可发现基础与 FFmpeg 算子
         run: |
-          cmake --install build-ffmpeg-plugins --prefix /tmp/lmflow-ffmpeg-plugin-sdk
-          bash .github/scripts/write_ffmpeg_abi_manifest.sh /tmp/lmflow-ffmpeg-plugin-sdk
-          grep -q 'Required runtime shared libraries' /tmp/lmflow-ffmpeg-plugin-sdk/FFMPEG-ABI.txt
-          /tmp/lmflow-ffmpeg-plugin-sdk/bin/lmflow kernels --json > /tmp/lmflow-plugin-kernels.json
+          cmake --install build-ffmpeg-plugins --prefix /tmp/lamflow-ffmpeg-plugin-sdk
+          bash .github/scripts/write_ffmpeg_abi_manifest.sh /tmp/lamflow-ffmpeg-plugin-sdk
+          grep -q 'Required runtime shared libraries' /tmp/lamflow-ffmpeg-plugin-sdk/FFMPEG-ABI.txt
+          /tmp/lamflow-ffmpeg-plugin-sdk/bin/lamflow kernels --json > /tmp/lamflow-plugin-kernels.json
           for kernel in ImageSequenceRead ImageSequenceWrite ImageToAscii \
             AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode \
             VideoCapture VideoFileRead VideoFileWrite VideoDecode VideoEncode MediaMux; do
             jq -e --arg kernel "$kernel" 'any(.kernels[]; .name == $kernel)' \
-              /tmp/lmflow-plugin-kernels.json > /dev/null
+              /tmp/lamflow-plugin-kernels.json > /dev/null
           done
       - name: 验证 RTSP H.264 解码预览与录播闭环 (VideoDecode + MjpegHttpSink + PacketRecorder)
         run: |
           set -euo pipefail
-          for p in lmflow-rtsp lmflow-realtime-sinks lmflow-record; do
-            cmake -S "plugins/$p" -B "/tmp/ex-ff-$p"               -DCMAKE_BUILD_TYPE=Release               -DCMAKE_PREFIX_PATH=/tmp/lmflow-ffmpeg-plugin-sdk
+          for p in lamflow-rtsp lamflow-realtime-sinks lamflow-record; do
+            cmake -S "plugins/$p" -B "/tmp/ex-ff-$p"               -DCMAKE_BUILD_TYPE=Release               -DCMAKE_PREFIX_PATH=/tmp/lamflow-ffmpeg-plugin-sdk
             cmake --build "/tmp/ex-ff-$p" --parallel
           done
-          python3 lmflow/examples/rtsp/run_demo.py             --lmflow /tmp/lmflow-ffmpeg-plugin-sdk/bin/lmflow             --plugin-dir /tmp/ex-ff-lmflow-rtsp             --plugin-dir /tmp/ex-ff-lmflow-realtime-sinks             --plugin-dir /tmp/ex-ff-lmflow-record             --mode preview --static-only --smoke
-          python3 lmflow/examples/rtsp/run_demo.py             --lmflow /tmp/lmflow-ffmpeg-plugin-sdk/bin/lmflow             --plugin-dir /tmp/ex-ff-lmflow-rtsp             --plugin-dir /tmp/ex-ff-lmflow-realtime-sinks             --plugin-dir /tmp/ex-ff-lmflow-record             --mode record-replay --static-only --smoke
+          python3 lamflow/examples/rtsp/run_demo.py             --lamflow /tmp/lamflow-ffmpeg-plugin-sdk/bin/lamflow             --plugin-dir /tmp/ex-ff-lamflow-rtsp             --plugin-dir /tmp/ex-ff-lamflow-realtime-sinks             --plugin-dir /tmp/ex-ff-lamflow-record             --mode preview --static-only --smoke
+          python3 lamflow/examples/rtsp/run_demo.py             --lamflow /tmp/lamflow-ffmpeg-plugin-sdk/bin/lamflow             --plugin-dir /tmp/ex-ff-lamflow-rtsp             --plugin-dir /tmp/ex-ff-lamflow-realtime-sinks             --plugin-dir /tmp/ex-ff-lamflow-record             --mode record-replay --static-only --smoke
 
   # ================================ integration (OpenCL) ================================
 
@@ -869,47 +869,47 @@ jobs:
       - name: 构建并测试 OpenCL adapter
         run: |
           cmake -S . -B build-opencl -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF \
-            -DLMFLOW_BUILD_TESTS=ON -DLMFLOW_BUILD_BENCHMARKS=ON \
-            -DLMFLOW_BUILD_OPENCL_ADAPTER=ON
+            -DLAMFLOW_BUILD_SHARED_LIBS=OFF \
+            -DLAMFLOW_BUILD_TESTS=ON -DLAMFLOW_BUILD_BENCHMARKS=ON \
+            -DLAMFLOW_BUILD_OPENCL_ADAPTER=ON
           set -o pipefail
           cmake --build build-opencl --parallel --target \
-            lmflow_kernels_archive \
-            lmflow_opencl_plugin \
-            lmflow_opencl_test \
-            lmflow_opencl_pool_test \
-            lmflow_opencl_resize_test \
-            lmflow_opencl_chain_test \
-            lmflow_opencl_kernels_test \
-            lmflow_opencl_gpu_buffer_test \
-            lmflow_opencl_failure_test \
-            lmflow_opencl_bench
-          ctest --test-dir build-opencl -R "^lmflow_opencl_" --output-on-failure \
-            | tee /tmp/lmflow-opencl-pocl.log
-          if grep -q "\*\*\*Skipped" /tmp/lmflow-opencl-pocl.log; then
+            lamflow_kernels_archive \
+            lamflow_opencl_plugin \
+            lamflow_opencl_test \
+            lamflow_opencl_pool_test \
+            lamflow_opencl_resize_test \
+            lamflow_opencl_chain_test \
+            lamflow_opencl_kernels_test \
+            lamflow_opencl_gpu_buffer_test \
+            lamflow_opencl_failure_test \
+            lamflow_opencl_bench
+          ctest --test-dir build-opencl -R "^lamflow_opencl_" --output-on-failure \
+            | tee /tmp/lamflow-opencl-pocl.log
+          if grep -q "\*\*\*Skipped" /tmp/lamflow-opencl-pocl.log; then
             echo "ERROR: OpenCL tests were unexpectedly skipped under PoCL" >&2
             exit 1
           fi
-          cmake --install build-opencl --prefix /tmp/lmflow-opencl-sdk
+          cmake --install build-opencl --prefix /tmp/lamflow-opencl-sdk
       - name: 无 OpenCL 设备时测试应报告 skipped
         run: |
           # Force the loader to see no ICDs; every device-requiring adapter test must be skipped.
-          env OCL_ICD_VENDORS=/tmp/lmflow-no-opencl.icd \
-            ctest --test-dir build-opencl -R "^lmflow_opencl_" --output-on-failure \
-            > /tmp/lmflow-opencl-no-device.log 2>&1
-          cat /tmp/lmflow-opencl-no-device.log
-          test "$(grep -c "\*\*\*Skipped" /tmp/lmflow-opencl-no-device.log)" -eq 6
+          env OCL_ICD_VENDORS=/tmp/lamflow-no-opencl.icd \
+            ctest --test-dir build-opencl -R "^lamflow_opencl_" --output-on-failure \
+            > /tmp/lamflow-opencl-no-device.log 2>&1
+          cat /tmp/lamflow-opencl-no-device.log
+          test "$(grep -c "\*\*\*Skipped" /tmp/lamflow-opencl-no-device.log)" -eq 6
       - name: 已安装 OpenCL component 可消费
         run: |
-          cmake -S lmflow/adapters/opencl/tests/consumer -B /tmp/lmflow-opencl-consumer-build \
-            -Dlmflow_DIR=/tmp/lmflow-opencl-sdk/lib/cmake/lmflow
-          cmake --build /tmp/lmflow-opencl-consumer-build
-          /tmp/lmflow-opencl-consumer-build/opencl_sdk_smoke
+          cmake -S lamflow/adapters/opencl/tests/consumer -B /tmp/lamflow-opencl-consumer-build \
+            -Dlamflow_DIR=/tmp/lamflow-opencl-sdk/lib/cmake/lamflow
+          cmake --build /tmp/lamflow-opencl-consumer-build
+          /tmp/lamflow-opencl-consumer-build/opencl_sdk_smoke
       # 基准跑一遍**最小规模**当崩溃冒烟,不作性能门禁(CI 机器的数字没有可比性)。
       # 理由很实在:Vulkan 侧那个「显存在 dispatch 仍在飞行时被释放」的 use-after-free
       # 正是被基准的紧循环逼出来的,而既有测试的 buffer 太小、盖不住。
       - name: 基准冒烟(不比性能,只看不崩)
-        run: ./build-opencl/lmflow/adapters/opencl/lmflow_opencl_bench 0.02
+        run: ./build-opencl/lamflow/adapters/opencl/lamflow_opencl_bench 0.02
 
   # ================================ integration (Vulkan) ================================
 
@@ -927,43 +927,43 @@ jobs:
       - name: 构建并测试 Vulkan adapter
         run: |
           cmake -S . -B build-vulkan -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF \
-            -DLMFLOW_BUILD_TESTS=ON -DLMFLOW_BUILD_BENCHMARKS=ON \
-            -DLMFLOW_BUILD_VULKAN_ADAPTER=ON
+            -DLAMFLOW_BUILD_SHARED_LIBS=OFF \
+            -DLAMFLOW_BUILD_TESTS=ON -DLAMFLOW_BUILD_BENCHMARKS=ON \
+            -DLAMFLOW_BUILD_VULKAN_ADAPTER=ON
           cmake --build build-vulkan --parallel --target \
-            lmflow_kernels_archive \
-            lmflow_vulkan_plugin \
-            lmflow_vulkan_test \
-            lmflow_vulkan_pool_test \
-            lmflow_vulkan_resize_test \
-            lmflow_vulkan_chain_test \
-            lmflow_vulkan_gpu_buffer_test \
-            lmflow_vulkan_failure_test \
-            lmflow_vulkan_construction_failure_test \
-            lmflow_vulkan_exception_test \
-            lmflow_vulkan_resource_limits_test \
-            lmflow_vulkan_bench \
-            lmflow_vulkan_chain_bench \
-            lmflow_vulkan_gpu_buffer_bench
-          ctest --test-dir build-vulkan -R "^lmflow_vulkan_" --output-on-failure
-          cmake --install build-vulkan --prefix /tmp/lmflow-vulkan-sdk
+            lamflow_kernels_archive \
+            lamflow_vulkan_plugin \
+            lamflow_vulkan_test \
+            lamflow_vulkan_pool_test \
+            lamflow_vulkan_resize_test \
+            lamflow_vulkan_chain_test \
+            lamflow_vulkan_gpu_buffer_test \
+            lamflow_vulkan_failure_test \
+            lamflow_vulkan_construction_failure_test \
+            lamflow_vulkan_exception_test \
+            lamflow_vulkan_resource_limits_test \
+            lamflow_vulkan_bench \
+            lamflow_vulkan_chain_bench \
+            lamflow_vulkan_gpu_buffer_bench
+          ctest --test-dir build-vulkan -R "^lamflow_vulkan_" --output-on-failure
+          cmake --install build-vulkan --prefix /tmp/lamflow-vulkan-sdk
       - name: 无 Vulkan 设备时测试应报告 skipped
         run: |
           # Force the loader to see no ICDs. Device-dependent tests must skip;
           # the constructor-failure regression uses a fake instance and must pass.
-          env VK_ICD_FILENAMES=/tmp/lmflow-no-vulkan.json \
-            VK_DRIVER_FILES=/tmp/lmflow-no-vulkan.json \
-            ctest --test-dir build-vulkan -R "^lmflow_vulkan_" --output-on-failure \
-            > /tmp/lmflow-vulkan-no-device.log 2>&1
-          cat /tmp/lmflow-vulkan-no-device.log
-          test "$(grep -c "\*\*\*Skipped" /tmp/lmflow-vulkan-no-device.log)" -eq 11
+          env VK_ICD_FILENAMES=/tmp/lamflow-no-vulkan.json \
+            VK_DRIVER_FILES=/tmp/lamflow-no-vulkan.json \
+            ctest --test-dir build-vulkan -R "^lamflow_vulkan_" --output-on-failure \
+            > /tmp/lamflow-vulkan-no-device.log 2>&1
+          cat /tmp/lamflow-vulkan-no-device.log
+          test "$(grep -c "\*\*\*Skipped" /tmp/lamflow-vulkan-no-device.log)" -eq 11
       - name: 已安装 Vulkan component 可消费
         run: |
-          cmake -S lmflow/adapters/vulkan/tests/consumer -B /tmp/lmflow-vulkan-consumer-build \
-            -Dlmflow_DIR=/tmp/lmflow-vulkan-sdk/lib/cmake/lmflow
-          cmake --build /tmp/lmflow-vulkan-consumer-build
-          /tmp/lmflow-vulkan-consumer-build/vulkan_sdk_smoke
+          cmake -S lamflow/adapters/vulkan/tests/consumer -B /tmp/lamflow-vulkan-consumer-build \
+            -Dlamflow_DIR=/tmp/lamflow-vulkan-sdk/lib/cmake/lamflow
+          cmake --build /tmp/lamflow-vulkan-consumer-build
+          /tmp/lamflow-vulkan-consumer-build/vulkan_sdk_smoke
       - name: 基准冒烟(不比性能,只看不崩)
         run: |
-          ./build-vulkan/lmflow/adapters/vulkan/lmflow_vulkan_bench 0.02
-          ./build-vulkan/lmflow/adapters/vulkan/lmflow_vulkan_gpu_buffer_bench --warmup 1 --iters 2 --json
+          ./build-vulkan/lamflow/adapters/vulkan/lamflow_vulkan_bench 0.02
+          ./build-vulkan/lamflow/adapters/vulkan/lamflow_vulkan_gpu_buffer_bench --warmup 1 --iters 2 --json

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Cross-repository compatibility matrix verifier and assembler for LMFlow releases.
+"""Cross-repository compatibility matrix verifier and assembler for LamFlow releases.
 
 Implements the evidence-backed release candidate gate tracked in
-https://github.com/lmflow-ai/lmflow/issues/650 using only the Python standard
+https://github.com/lamflow/lamflow/issues/650 using only the Python standard
 library so it runs identically across Linux, macOS, Windows, and local checkouts.
 """
 
@@ -34,9 +34,9 @@ from typing import Any, Callable, TypeVar
 SCHEMA_VERSION = 1
 DEFAULT_CORE_ABI = 6
 DEFAULT_PLUGIN_ABI = 3
-DEFAULT_LMFLOW_REPO = "lmflow-ai/lmflow"
-DEFAULT_APPLE_REPO = "lmflow-ai/lmflow-apple"
-DEFAULT_HOMEBREW_REPO = "lmflow-ai/homebrew-tap"
+DEFAULT_LAMFLOW_REPO = "lamflow/lamflow"
+DEFAULT_APPLE_REPO = "lamflow/lamflow-apple"
+DEFAULT_HOMEBREW_REPO = "lamflow/homebrew-tap"
 
 _SEMVER_CORE = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 _SEMVER_PRERELEASE_ID = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
@@ -107,7 +107,7 @@ def parse_checksums_file(path: Path) -> dict[str, str]:
 
 
 def parse_plugin_yaml(text: str) -> dict[str, Any]:
-    """Minimal dependency-free parser for LMFlow schema_version: 1 plugin.yaml."""
+    """Minimal dependency-free parser for LamFlow schema_version: 1 plugin.yaml."""
     result: dict[str, Any] = {
         "schema_version": None,
         "name": None,
@@ -116,7 +116,7 @@ def parse_plugin_yaml(text: str) -> dict[str, Any]:
         "abi": {
             "core_abi_version": None,
             "plugin_abi_version": None,
-            "min_lmflow_version": None,
+            "min_lamflow_version": None,
             "required_features": [],
             "optional_features": [],
         },
@@ -181,7 +181,7 @@ def parse_plugin_yaml(text: str) -> dict[str, Any]:
                         result["abi"][key] = int(strip_quotes(val))
                     except ValueError:
                         result["abi"][key] = None
-                elif key == "min_lmflow_version":
+                elif key == "min_lamflow_version":
                     v = strip_quotes(val)
                     result["abi"][key] = None if v in ("", "null", "~") else v
                 elif key in ("required_features", "optional_features"):
@@ -295,7 +295,7 @@ def default_ci_run_url() -> str:
 
 
 def github_headers() -> dict[str, str]:
-    headers = {"User-Agent": "lmflow-compat-matrix/1"}
+    headers = {"User-Agent": "lamflow-compat-matrix/1"}
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -525,7 +525,7 @@ def extract_archive(archive: Path, dest: Path) -> Path:
 
 
 def infer_tag_from_sdk_filename(name: str) -> str:
-    m = re.match(rf"^lmflow-(v{SEMVER_PATTERN})-(?:linux|macos|windows|android|ios)-", name)
+    m = re.match(rf"^lamflow-(v{SEMVER_PATTERN})-(?:linux|macos|windows|android|ios)-", name)
     if not m:
         raise ValueError(f"cannot infer strict SemVer 2.0.0 release tag from SDK filename {name!r}; pass --sdk-tag")
     return m.group(1)
@@ -537,7 +537,7 @@ def acquire_sdk_archive(
     sdk_tag: str | None,
     target: str,
     sdk_mode: str,
-    lmflow_repo: str,
+    lamflow_repo: str,
     checksums_path: Path | None,
     work_dir: Path,
 ) -> tuple[Path, str, str, int, str]:
@@ -567,14 +567,14 @@ def acquire_sdk_archive(
         raise ValueError("either --sdk-archive or --sdk-tag is required")
     resolved_tag = validate_released_sdk_tag(sdk_tag, sdk_mode=sdk_mode)
     ext = "zip" if target.startswith("windows-") else "tar.gz"
-    asset_name = f"lmflow-{resolved_tag}-{target}.{ext}"
-    url = f"https://github.com/{lmflow_repo}/releases/download/{resolved_tag}/{asset_name}"
+    asset_name = f"lamflow-{resolved_tag}-{target}.{ext}"
+    url = f"https://github.com/{lamflow_repo}/releases/download/{resolved_tag}/{asset_name}"
 
     expected_sha: str | None = None
     if checksums_path and checksums_path.is_file():
         expected_sha = parse_checksums_file(checksums_path).get(asset_name)
     else:
-        sums_url = f"https://github.com/{lmflow_repo}/releases/download/{resolved_tag}/SHA256SUMS.txt"
+        sums_url = f"https://github.com/{lamflow_repo}/releases/download/{resolved_tag}/SHA256SUMS.txt"
         try:
             expected_sha = parse_checksums_text(fetch_text(sums_url)).get(asset_name)
         except Exception:
@@ -585,12 +585,12 @@ def acquire_sdk_archive(
     return dest, resolved_tag, digest, size, url
 
 
-def find_lmflow_cli(sdk_root: Path) -> Path:
-    for rel in ("bin/lmflow", "bin/lmflow.exe"):
+def find_lamflow_cli(sdk_root: Path) -> Path:
+    for rel in ("bin/lamflow", "bin/lamflow.exe"):
         cand = sdk_root / rel
         if cand.is_file():
             return cand
-    raise FileNotFoundError(f"lmflow CLI binary not found under {sdk_root}")
+    raise FileNotFoundError(f"lamflow CLI binary not found under {sdk_root}")
 
 
 def probe_cli_kernels(
@@ -601,7 +601,7 @@ def probe_cli_kernels(
 ) -> set[str]:
     env = os.environ.copy()
     if plugin_dir is not None:
-        env["LMFLOW_KERNEL_PATH"] = str(plugin_dir)
+        env["LAMFLOW_KERNEL_PATH"] = str(plugin_dir)
     if extra_lib_dirs:
         joined = os.pathsep.join(str(p) for p in extra_lib_dirs if p.exists())
         if joined:
@@ -626,30 +626,30 @@ def probe_cli_kernels(
 # ---------------------------------------------------------------------------
 
 EXTERNAL_CONSUMER_CMAKE = """cmake_minimum_required(VERSION 3.18)
-project(lmflow_external_compat_consumer LANGUAGES CXX)
+project(lamflow_external_compat_consumer LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(lmflow CONFIG REQUIRED)
+find_package(lamflow CONFIG REQUIRED)
 
 add_executable(compat_host host.cc)
-target_link_libraries(compat_host PRIVATE lmflow::kernels)
+target_link_libraries(compat_host PRIVATE lamflow::kernels)
 
-lmflow_add_plugin(compat_sample_plugin plugin.cc)
+lamflow_add_plugin(compat_sample_plugin plugin.cc)
 """
 
 EXTERNAL_CONSUMER_HOST_CC = r"""#include <cstdio>
 #include <cstdlib>
 #include <string>
 
-#include <lmflow/flow.h>
-#include <lmflow/flow.hpp>
+#include <lamflow/flow.h>
+#include <lamflow/flow.hpp>
 
 int main() {
-  if (lmflow_abi_version() != LMFLOW_ABI_VERSION) {
+  if (lamflow_abi_version() != LAMFLOW_ABI_VERSION) {
     std::fprintf(stderr, "ABI mismatch: runtime=%u header=%u\n",
-                 lmflow_abi_version(), LMFLOW_ABI_VERSION);
+                 lamflow_abi_version(), LAMFLOW_ABI_VERSION);
     return 1;
   }
 
@@ -667,21 +667,21 @@ nodes:
       factor: 3
 )YAML";
 
-  lmflow::Graph g = lmflow::Graph::from_yaml(yaml);
+  lamflow::Graph g = lamflow::Graph::from_yaml(yaml);
   auto poller = g.add_poller("out");
   if (!g.start().ok()) {
-    std::fprintf(stderr, "graph start failed: %s\n", lmflow_last_error());
+    std::fprintf(stderr, "graph start failed: %s\n", lamflow_last_error());
     return 2;
   }
   auto input = g.input("in");
-  if (!input.send(lmflow::Packet::FromI64(14).At(1)).ok()) {
-    std::fprintf(stderr, "input send failed: %s\n", lmflow_last_error());
+  if (!input.send(lamflow::Packet::FromI64(14).At(1)).ok()) {
+    std::fprintf(stderr, "input send failed: %s\n", lamflow_last_error());
     return 3;
   }
   g.close_all_inputs();
   auto pkt = poller.next();
   if (!g.wait_done().ok()) {
-    std::fprintf(stderr, "wait_done failed: %s\n", lmflow_last_error());
+    std::fprintf(stderr, "wait_done failed: %s\n", lamflow_last_error());
     return 4;
   }
   if (!pkt.has_value()) {
@@ -694,33 +694,33 @@ nodes:
                  static_cast<long long>(val));
     return 6;
   }
-  std::printf("OK abi=%u result=%lld\n", lmflow_abi_version(),
+  std::printf("OK abi=%u result=%lld\n", lamflow_abi_version(),
               static_cast<long long>(val));
   return 0;
 }
 """
 
-EXTERNAL_CONSUMER_PLUGIN_CC = """#include <lmflow/plugin.hpp>
+EXTERNAL_CONSUMER_PLUGIN_CC = """#include <lamflow/plugin.hpp>
 
 namespace {
 
-class CompatEchoKernel : public lmflow::Kernel {
+class CompatEchoKernel : public lamflow::Kernel {
  public:
-  static void GetContract(lmflow::Contract& c) {
+  static void GetContract(lamflow::Contract& c) {
     c.InputSetAny(0);
     c.OutputSetAny(0);
   }
 
-  lmflow::Status Process(lmflow::Context& cc) override {
+  lamflow::Status Process(lamflow::Context& cc) override {
     cc.Forward(0, 0);
-    return lmflow::Status::Ok();
+    return lamflow::Status::Ok();
   }
 };
 
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL_AS(CompatEchoKernel, "CompatEcho")
-LMFLOW_DEFINE_KERNEL_PLUGIN()
+LAMFLOW_REGISTER_KERNEL_AS(CompatEchoKernel, "CompatEcho")
+LAMFLOW_DEFINE_KERNEL_PLUGIN()
 """
 
 
@@ -737,14 +737,14 @@ def cmd_verify_sdk_consumer(args: argparse.Namespace) -> int:
     component_commit = args.source_commit or ""
 
     try:
-        with tempfile.TemporaryDirectory(prefix="lmflow-sdk-consumer-") as td:
+        with tempfile.TemporaryDirectory(prefix="lamflow-sdk-consumer-") as td:
             work = Path(td)
             archive, resolved_tag, sdk_sha, sdk_size, src_url = acquire_sdk_archive(
                 sdk_archive=Path(args.sdk_archive) if args.sdk_archive else None,
                 sdk_tag=args.sdk_tag,
                 target=args.target,
                 sdk_mode="rc_artifact",
-                lmflow_repo=args.lmflow_repo,
+                lamflow_repo=args.lamflow_repo,
                 checksums_path=Path(args.checksums) if args.checksums else None,
                 work_dir=work,
             )
@@ -753,7 +753,7 @@ def cmd_verify_sdk_consumer(args: argparse.Namespace) -> int:
                 {"name": archive.name, "sha256": sdk_sha, "size_bytes": sdk_size, "source_url": src_url}
             )
             if not component_commit:
-                component_commit = resolve_remote_commit(args.lmflow_repo, resolved_tag)
+                component_commit = resolve_remote_commit(args.lamflow_repo, resolved_tag)
 
             sdk_root = extract_archive(archive, work / "sdk")
             src_dir = work / "consumer-src"
@@ -784,7 +784,7 @@ def cmd_verify_sdk_consumer(args: argparse.Namespace) -> int:
                 raise RuntimeError("consumer cmake build failed")
             checks["build"] = "pass"
 
-            cli = find_lmflow_cli(sdk_root)
+            cli = find_lamflow_cli(sdk_root)
             plugin_dir = bld_dir / "Release" if (bld_dir / "Release").is_dir() else bld_dir
             ver_proc = run_cmd([str(cli), "--version"], timeout=30, check=True)
             notes.append(f"cli: {ver_proc.stdout.strip()}")
@@ -833,7 +833,7 @@ def cmd_verify_sdk_consumer(args: argparse.Namespace) -> int:
                 encoding="utf-8",
             )
             env = os.environ.copy()
-            env["LMFLOW_KERNEL_PATH"] = str(plugin_dir)
+            env["LAMFLOW_KERNEL_PATH"] = str(plugin_dir)
             cli_run = run_cmd([str(cli), "run", str(graph_yaml), "--json"], env=env, timeout=60)
             if (
                 cli_run.returncode != 0
@@ -844,7 +844,7 @@ def cmd_verify_sdk_consumer(args: argparse.Namespace) -> int:
                 notes.append(f"CLI CompatEcho graph failed: {(cli_run.stderr or cli_run.stdout).strip()[-400:]}")
                 raise RuntimeError("CLI CompatEcho graph failed")
             checks["representative_runtime_test"] = "pass"
-            notes.append("external C++17 find_package host + lmflow_add_plugin CLI round-trip passed")
+            notes.append("external C++17 find_package host + lamflow_add_plugin CLI round-trip passed")
             support_status = "runtime_tested"
             outcome = "pass"
     except Exception as exc:
@@ -859,7 +859,7 @@ def cmd_verify_sdk_consumer(args: argparse.Namespace) -> int:
 
     entry = {
         "id": entry_id,
-        "component": args.lmflow_repo,
+        "component": args.lamflow_repo,
         "kind": "sdk_consumer",
         "gate_tier": args.gate_tier,
         "milestone": args.milestone,
@@ -869,7 +869,7 @@ def cmd_verify_sdk_consumer(args: argparse.Namespace) -> int:
         "sdk_artifact_sha256": sdk_sha,
         "component_ref": resolved_tag,
         "component_commit": component_commit,
-        "declared_min_lmflow_version": None,
+        "declared_min_lamflow_version": None,
         "declared_required_features": [],
         "platform": {
             "target": args.target,
@@ -889,7 +889,7 @@ def cmd_verify_sdk_consumer(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Subcommand 2: verify-plugin-source (Milestone 1 Required for lmflow-onnx)
+# Subcommand 2: verify-plugin-source (Milestone 1 Required for lamflow-onnx)
 # ---------------------------------------------------------------------------
 
 
@@ -910,7 +910,7 @@ def cmd_verify_plugin_source(args: argparse.Namespace) -> int:
     declared_req_feats: list[str] = []
 
     try:
-        with tempfile.TemporaryDirectory(prefix=f"lmflow-plugin-src-{plugin_slug}-") as td:
+        with tempfile.TemporaryDirectory(prefix=f"lamflow-plugin-src-{plugin_slug}-") as td:
             work = Path(td)
             if args.plugin_dir:
                 plugin_src = Path(args.plugin_dir).resolve()
@@ -927,13 +927,13 @@ def cmd_verify_plugin_source(args: argparse.Namespace) -> int:
             if not manifest_path.is_file():
                 raise FileNotFoundError(f"plugin.yaml not found in {plugin_src}")
             manifest = parse_plugin_yaml(manifest_path.read_text(encoding="utf-8"))
-            declared_min_ver = manifest["abi"].get("min_lmflow_version")
+            declared_min_ver = manifest["abi"].get("min_lamflow_version")
             declared_req_feats = list(manifest["abi"].get("required_features") or [])
             declared_kernels = set(manifest.get("kernels") or [])
 
             if declared_min_ver is not None and not is_strict_semver(declared_min_ver):
                 raise ValueError(
-                    f"{args.plugin_repo}@{args.plugin_ref} plugin.yaml abi.min_lmflow_version "
+                    f"{args.plugin_repo}@{args.plugin_ref} plugin.yaml abi.min_lamflow_version "
                     f"{declared_min_ver!r} is not valid strict SemVer 2.0.0"
                 )
             target_sdk_tag = args.sdk_tag
@@ -941,7 +941,7 @@ def cmd_verify_plugin_source(args: argparse.Namespace) -> int:
                 if not target_sdk_tag:
                     if not declared_min_ver:
                         raise ValueError(
-                            f"{args.plugin_repo}@{args.plugin_ref} plugin.yaml does not declare abi.min_lmflow_version"
+                            f"{args.plugin_repo}@{args.plugin_ref} plugin.yaml does not declare abi.min_lamflow_version"
                         )
                     target_sdk_tag = f"v{declared_min_ver}"
                 validate_released_sdk_tag(target_sdk_tag, sdk_mode="min_released_sdk")
@@ -951,7 +951,7 @@ def cmd_verify_plugin_source(args: argparse.Namespace) -> int:
                 sdk_tag=target_sdk_tag,
                 target=args.target,
                 sdk_mode=args.sdk_mode,
-                lmflow_repo=args.lmflow_repo,
+                lamflow_repo=args.lamflow_repo,
                 checksums_path=Path(args.checksums) if args.checksums else None,
                 work_dir=work,
             )
@@ -961,11 +961,11 @@ def cmd_verify_plugin_source(args: argparse.Namespace) -> int:
             )
             sdk_root = extract_archive(archive, work / "sdk")
 
-            cmake_cfg_file = sdk_root / "lib" / "cmake" / "lmflow" / "lmflowConfig.cmake"
-            if not cmake_cfg_file.is_file() or "lmflow_add_plugin" not in cmake_cfg_file.read_text(encoding="utf-8"):
+            cmake_cfg_file = sdk_root / "lib" / "cmake" / "lamflow" / "lamflowConfig.cmake"
+            if not cmake_cfg_file.is_file() or "lamflow_add_plugin" not in cmake_cfg_file.read_text(encoding="utf-8"):
                 checks["build"] = "fail"
                 raise RuntimeError(
-                    f"released SDK {resolved_sdk_tag} ({archive.name}) lacks lmflow_add_plugin; "
+                    f"released SDK {resolved_sdk_tag} ({archive.name}) lacks lamflow_add_plugin; "
                     "silent fallback to main is forbidden"
                 )
 
@@ -1012,7 +1012,7 @@ def cmd_verify_plugin_source(args: argparse.Namespace) -> int:
                     dso_sha, dso_size = sha256_file(dso)
                     artifacts.append({"name": dso.name, "sha256": dso_sha, "size_bytes": dso_size})
 
-            cli = find_lmflow_cli(sdk_root)
+            cli = find_lamflow_cli(sdk_root)
             plugin_dir = bld_dir / "Release" if (bld_dir / "Release").is_dir() else bld_dir
             loaded_kernels = probe_cli_kernels(cli, plugin_dir=plugin_dir, extra_lib_dirs=extra_lib_dirs)
             missing = declared_kernels - loaded_kernels
@@ -1055,7 +1055,7 @@ def cmd_verify_plugin_source(args: argparse.Namespace) -> int:
         "sdk_artifact_sha256": sdk_sha,
         "component_ref": args.plugin_ref,
         "component_commit": component_commit,
-        "declared_min_lmflow_version": declared_min_ver,
+        "declared_min_lamflow_version": declared_min_ver,
         "declared_required_features": declared_req_feats,
         "platform": {
             "target": args.target,
@@ -1081,7 +1081,7 @@ def cmd_verify_plugin_source(args: argparse.Namespace) -> int:
 
 def build_synthetic_smoke_graph(plugin_name: str, work: Path) -> tuple[Path, Path] | None:
     """Create a deterministic zero-weight smoke graph for official plugins when supported."""
-    if plugin_name == "lmflow-ncnn":
+    if plugin_name == "lamflow-ncnn":
         yaml_path = work / "ncnn_smoke.yaml"
         yaml_path.write_text(
             """nodes:
@@ -1102,7 +1102,7 @@ def build_synthetic_smoke_graph(plugin_name: str, work: Path) -> tuple[Path, Pat
         )
         return yaml_path, yaml_path
 
-    if plugin_name == "lmflow-llama":
+    if plugin_name == "lamflow-llama":
         out_path = work / "llama_smoke.txt"
         yaml_path = work / "llama_smoke.yaml"
         yaml_path.write_text(
@@ -1111,7 +1111,7 @@ def build_synthetic_smoke_graph(plugin_name: str, work: Path) -> tuple[Path, Pat
     kernel: PromptSource
     output_ports: ["prompt"]
     options:
-      prompts: ["hello lmflow"]
+      prompts: ["hello lamflow"]
   - name: tmpl
     kernel: PromptTemplate
     input_ports: ["prompt"]
@@ -1128,7 +1128,7 @@ def build_synthetic_smoke_graph(plugin_name: str, work: Path) -> tuple[Path, Pat
         )
         return yaml_path, out_path
 
-    if plugin_name == "lmflow-tts":
+    if plugin_name == "lamflow-tts":
         out_path = work / "tts_smoke.wav"
         yaml_path = work / "tts_smoke.yaml"
         yaml_path.write_text(
@@ -1137,7 +1137,7 @@ def build_synthetic_smoke_graph(plugin_name: str, work: Path) -> tuple[Path, Pat
     kernel: TextStreamSource
     output_ports: ["text"]
     options:
-      texts: ["hello lmflow compat"]
+      texts: ["hello lamflow compat"]
   - name: synth
     kernel: TtsSynthesize
     input_ports: ["text"]
@@ -1155,7 +1155,7 @@ def build_synthetic_smoke_graph(plugin_name: str, work: Path) -> tuple[Path, Pat
         )
         return yaml_path, out_path
 
-    if plugin_name == "lmflow-whisper":
+    if plugin_name == "lamflow-whisper":
         wav_path = work / "whisper_in.wav"
         with wave.open(str(wav_path), "wb") as wf:
             wf.setnchannels(1)
@@ -1186,7 +1186,7 @@ def build_synthetic_smoke_graph(plugin_name: str, work: Path) -> tuple[Path, Pat
 
 def locate_plugin_load_dir(extracted_root: Path) -> Path:
     for dso in extracted_root.rglob("*"):
-        if dso.is_file() and dso.suffix in (".so", ".dylib", ".dll") and "lmflow" in dso.name.lower():
+        if dso.is_file() and dso.suffix in (".so", ".dylib", ".dll") and "lamflow" in dso.name.lower():
             return dso.parent
     return extracted_root
 
@@ -1201,7 +1201,7 @@ def cmd_verify_plugin_artifact(args: argparse.Namespace) -> int:
     sdk_artifact_name: str | None = None
     sdk_sha: str | None = None
     resolved_sdk_tag = args.sdk_tag or "unresolved"
-    plugin_repo = args.plugin_repo or f"lmflow-ai/{args.plugin_name}"
+    plugin_repo = args.plugin_repo or f"lamflow/{args.plugin_name}"
     plugin_ref = args.plugin_ref or "unknown"
     component_commit = ""
     declared_min_ver: str | None = None
@@ -1222,13 +1222,13 @@ def cmd_verify_plugin_artifact(args: argparse.Namespace) -> int:
             raise KeyError(f"target {args.target!r} not published for {args.plugin_name}@{plugin_ref}")
 
         declared_kernels = set(plugin_meta.get("kernels") or [])
-        catalog_min_ver = rel_info.get("min_lmflow_version")
+        catalog_min_ver = rel_info.get("min_lamflow_version")
         catalog_req_feats = list(rel_info.get("required_features") or [])
         component_commit = resolve_remote_commit(plugin_repo, plugin_ref)
         try:
             raw_yaml = fetch_text(f"https://raw.githubusercontent.com/{plugin_repo}/{component_commit}/plugin.yaml")
             manifest = parse_plugin_yaml(raw_yaml)
-            declared_min_ver = manifest["abi"].get("min_lmflow_version")
+            declared_min_ver = manifest["abi"].get("min_lamflow_version")
             declared_req_feats = list(manifest["abi"].get("required_features") or [])
             if manifest.get("kernels"):
                 declared_kernels = set(manifest["kernels"])
@@ -1238,7 +1238,7 @@ def cmd_verify_plugin_artifact(args: argparse.Namespace) -> int:
         if catalog_min_ver:
             if declared_min_ver and declared_min_ver != catalog_min_ver:
                 raise RuntimeError(
-                    f"conflicting min_lmflow_version for {args.plugin_name}@{plugin_ref}: "
+                    f"conflicting min_lamflow_version for {args.plugin_name}@{plugin_ref}: "
                     f"plugin.yaml={declared_min_ver} vs catalog={catalog_min_ver}"
                 )
             if not declared_min_ver:
@@ -1247,14 +1247,14 @@ def cmd_verify_plugin_artifact(args: argparse.Namespace) -> int:
             if feat not in declared_req_feats:
                 declared_req_feats.append(feat)
 
-        with tempfile.TemporaryDirectory(prefix=f"lmflow-plugin-art-{args.plugin_name}-") as td:
+        with tempfile.TemporaryDirectory(prefix=f"lamflow-plugin-art-{args.plugin_name}-") as td:
             work = Path(td)
             sdk_archive, resolved_sdk_tag, sdk_sha, sdk_size, sdk_url = acquire_sdk_archive(
                 sdk_archive=Path(args.sdk_archive) if args.sdk_archive else None,
                 sdk_tag=args.sdk_tag,
                 target=args.target,
                 sdk_mode="rc_artifact",
-                lmflow_repo=args.lmflow_repo,
+                lamflow_repo=args.lamflow_repo,
                 checksums_path=Path(args.checksums) if args.checksums else None,
                 work_dir=work,
             )
@@ -1263,7 +1263,7 @@ def cmd_verify_plugin_artifact(args: argparse.Namespace) -> int:
                 {"name": sdk_archive.name, "sha256": sdk_sha, "size_bytes": sdk_size, "source_url": sdk_url}
             )
             sdk_root = extract_archive(sdk_archive, work / "sdk")
-            cli = find_lmflow_cli(sdk_root)
+            cli = find_lamflow_cli(sdk_root)
 
             plugin_url = target_info["url"]
             expected_plugin_sha = target_info["sha256"]
@@ -1294,7 +1294,7 @@ def cmd_verify_plugin_artifact(args: argparse.Namespace) -> int:
             else:
                 smoke_yaml, _out_path = smoke
                 env = os.environ.copy()
-                env["LMFLOW_KERNEL_PATH"] = str(plugin_dir)
+                env["LAMFLOW_KERNEL_PATH"] = str(plugin_dir)
                 check_proc = run_cmd([str(cli), "check-config", str(smoke_yaml), "--json"], env=env, timeout=60)
                 if check_proc.returncode != 0:
                     checks["representative_runtime_test"] = "skipped"
@@ -1339,7 +1339,7 @@ def cmd_verify_plugin_artifact(args: argparse.Namespace) -> int:
         "sdk_artifact_sha256": sdk_sha,
         "component_ref": plugin_ref,
         "component_commit": component_commit,
-        "declared_min_lmflow_version": declared_min_ver,
+        "declared_min_lamflow_version": declared_min_ver,
         "declared_required_features": declared_req_feats,
         "platform": {
             "target": args.target,
@@ -1364,7 +1364,7 @@ def cmd_verify_plugin_artifact(args: argparse.Namespace) -> int:
 
 
 def validate_plugin_catalog(catalog: dict[str, Any]) -> list[str]:
-    """Validate docs/web/plugins.json structure, strict SemVer 2.0.0 min_lmflow_version, and SHA-256 digests."""
+    """Validate docs/web/plugins.json structure, strict SemVer 2.0.0 min_lamflow_version, and SHA-256 digests."""
     errors: list[str] = []
     if not isinstance(catalog, dict) or catalog.get("schema_version") != 1 or not isinstance(catalog.get("plugins"), list):
         return ["catalog must have schema_version=1 and a plugins list"]
@@ -1387,10 +1387,10 @@ def validate_plugin_catalog(catalog: dict[str, Any]) -> list[str]:
                 errors.append(f"plugin {name}@{tag} missing integer core_abi")
             if not isinstance(rel.get("plugin_abi"), int) or isinstance(rel.get("plugin_abi"), bool):
                 errors.append(f"plugin {name}@{tag} missing integer plugin_abi")
-            min_ver = rel.get("min_lmflow_version")
+            min_ver = rel.get("min_lamflow_version")
             if not isinstance(min_ver, str) or not is_strict_semver(min_ver):
                 errors.append(
-                    f"plugin {name}@{tag} must declare strict SemVer 2.0.0 min_lmflow_version, got {min_ver!r}"
+                    f"plugin {name}@{tag} must declare strict SemVer 2.0.0 min_lamflow_version, got {min_ver!r}"
                 )
             for feat_field in ("required_features", "optional_features"):
                 if feat_field in rel:
@@ -1428,7 +1428,7 @@ def _load_asset_sizes(path_str: str | None) -> dict[str, int]:
 
 
 def parse_apple_package_swift(text: str) -> tuple[str | None, str | None]:
-    url_m = re.search(r'url\s*:\s*"([^"]*CLmFlow[^"]*\.xcframework\.zip)"', text)
+    url_m = re.search(r'url\s*:\s*"([^"]*CLamFlow[^"]*\.xcframework\.zip)"', text)
     sha_m = re.search(r'checksum\s*:\s*"([0-9a-fA-F]{64})"', text)
     return (url_m.group(1) if url_m else None), (sha_m.group(1).lower() if sha_m else None)
 
@@ -1436,13 +1436,13 @@ def parse_apple_package_swift(text: str) -> tuple[str | None, str | None]:
 def cmd_verify_apple_sdk(args: argparse.Namespace) -> int:
     tc = detect_toolchain()
     ci_url = args.ci_run_url or default_ci_run_url()
-    entry_id = args.entry_id or "apple:lmflow-apple:rc"
+    entry_id = args.entry_id or "apple:lamflow-apple:rc"
     checks = {"build": "not_applicable", "production_load": "skipped", "representative_runtime_test": "skipped"}
     notes: list[str] = []
     artifacts: list[dict[str, Any]] = []
     rc_tag = args.rc_tag
     component_commit = ""
-    xc_asset = f"CLmFlow-{rc_tag}.xcframework.zip"
+    xc_asset = f"CLamFlow-{rc_tag}.xcframework.zip"
     xc_sha: str | None = None
 
     try:
@@ -1452,7 +1452,7 @@ def cmd_verify_apple_sdk(args: argparse.Namespace) -> int:
         else:
             try:
                 sums = parse_checksums_text(
-                    fetch_text(f"https://github.com/{args.lmflow_repo}/releases/download/{rc_tag}/SHA256SUMS.txt")
+                    fetch_text(f"https://github.com/{args.lamflow_repo}/releases/download/{rc_tag}/SHA256SUMS.txt")
                 )
             except Exception:
                 sums = {}
@@ -1479,7 +1479,7 @@ def cmd_verify_apple_sdk(args: argparse.Namespace) -> int:
 
         pkg_url, pkg_sha = parse_apple_package_swift(pkg_text)
         if not pkg_url or not pkg_sha:
-            raise RuntimeError("Package.swift missing CLmFlow binaryTarget url or sha256 checksum")
+            raise RuntimeError("Package.swift missing CLamFlow binaryTarget url or sha256 checksum")
 
         expected_url_suffix = f"/releases/download/{rc_tag}/{xc_asset}"
         url_matches = pkg_url.endswith(expected_url_suffix)
@@ -1504,7 +1504,7 @@ def cmd_verify_apple_sdk(args: argparse.Namespace) -> int:
             support_status = "declared"
             outcome = "pass"
             notes.append(
-                f"Package.swift CLmFlow URL and SHA-256 match {rc_tag}; macOS/iOS runtime test skipped on {tc['os']} runner"
+                f"Package.swift CLamFlow URL and SHA-256 match {rc_tag}; macOS/iOS runtime test skipped on {tc['os']} runner"
             )
         elif not xc_sha:
             support_status = "failed"
@@ -1514,7 +1514,7 @@ def cmd_verify_apple_sdk(args: argparse.Namespace) -> int:
             support_status = "failed" if args.strict_sync else "declared"
             outcome = "fail" if args.strict_sync else "skipped"
             notes.append(
-                f"lmflow-apple@{args.apple_ref} points to {pkg_url} (sha256 {pkg_sha[:12]}...), "
+                f"lamflow-apple@{args.apple_ref} points to {pkg_url} (sha256 {pkg_sha[:12]}...), "
                 f"whereas RC {rc_tag} publishes {xc_asset} (sha256 {xc_sha[:12]}...); SwiftPM sync pending"
             )
     except Exception as exc:
@@ -1536,7 +1536,7 @@ def cmd_verify_apple_sdk(args: argparse.Namespace) -> int:
         "sdk_artifact_sha256": xc_sha,
         "component_ref": args.apple_ref,
         "component_commit": component_commit,
-        "declared_min_lmflow_version": None,
+        "declared_min_lamflow_version": None,
         "declared_required_features": [],
         "platform": {
             "target": "apple-xcframework",
@@ -1586,7 +1586,7 @@ def cmd_verify_homebrew_tap(args: argparse.Namespace) -> int:
     sdk_sha: str | None = None
 
     try:
-        with tempfile.TemporaryDirectory(prefix="lmflow-homebrew-check-") as td:
+        with tempfile.TemporaryDirectory(prefix="lamflow-homebrew-check-") as td:
             work = Path(td)
             checksums_file: Path
             if args.checksums and Path(args.checksums).is_file():
@@ -1594,15 +1594,15 @@ def cmd_verify_homebrew_tap(args: argparse.Namespace) -> int:
             else:
                 checksums_file = work / "SHA256SUMS.txt"
                 checksums_file.write_text(
-                    fetch_text(f"https://github.com/{args.lmflow_repo}/releases/download/{rc_tag}/SHA256SUMS.txt"),
+                    fetch_text(f"https://github.com/{args.lamflow_repo}/releases/download/{rc_tag}/SHA256SUMS.txt"),
                     encoding="utf-8",
                 )
             sums = parse_checksums_file(checksums_file)
             asset_sizes = _load_asset_sizes(getattr(args, "asset_sizes", None))
             for key in (
-                f"lmflow-{rc_tag}-macos-arm64.tar.gz",
-                f"lmflow-{rc_tag}-linux-x86_64.tar.gz",
-                f"lmflow-{rc_tag}-linux-aarch64.tar.gz",
+                f"lamflow-{rc_tag}-macos-arm64.tar.gz",
+                f"lamflow-{rc_tag}-linux-x86_64.tar.gz",
+                f"lamflow-{rc_tag}-linux-aarch64.tar.gz",
             ):
                 if key in sums:
                     artifacts.append({"name": key, "sha256": sums[key], "size_bytes": int(asset_sizes.get(key, 0))})
@@ -1611,7 +1611,7 @@ def cmd_verify_homebrew_tap(args: argparse.Namespace) -> int:
                         sdk_sha = sums[key]
 
             gen_script = Path(args.generator_script)
-            out_rb = work / "lmflow.rb"
+            out_rb = work / "lamflow.rb"
             gen_proc = run_cmd(
                 [sys.executable, str(gen_script), "--version", rc_tag, "--checksums", str(checksums_file), "--out", str(out_rb)],
                 timeout=60,
@@ -1634,7 +1634,7 @@ def cmd_verify_homebrew_tap(args: argparse.Namespace) -> int:
 
             if args.tap_dir:
                 tap_dir = Path(args.tap_dir).resolve()
-                tap_text = (tap_dir / "Formula" / "lmflow.rb").read_text(encoding="utf-8")
+                tap_text = (tap_dir / "Formula" / "lamflow.rb").read_text(encoding="utf-8")
                 proc = run_cmd(["git", "-C", str(tap_dir), "rev-parse", "HEAD"], timeout=30)
                 component_commit = (
                     proc.stdout.strip().lower()
@@ -1644,7 +1644,7 @@ def cmd_verify_homebrew_tap(args: argparse.Namespace) -> int:
             else:
                 component_commit = resolve_remote_commit(args.homebrew_repo, args.homebrew_ref)
                 tap_text = fetch_text(
-                    f"https://raw.githubusercontent.com/{args.homebrew_repo}/{component_commit}/Formula/lmflow.rb"
+                    f"https://raw.githubusercontent.com/{args.homebrew_repo}/{component_commit}/Formula/lamflow.rb"
                 )
             tap_info = parse_homebrew_formula(tap_text)
 
@@ -1652,7 +1652,7 @@ def cmd_verify_homebrew_tap(args: argparse.Namespace) -> int:
                 support_status = "declared"
                 outcome = "pass"
                 notes.append(
-                    f"homebrew-tap Formula/lmflow.rb matches {rc_tag} across {len(generated_info['assets'])} targets; live brew install/test skipped"
+                    f"homebrew-tap Formula/lamflow.rb matches {rc_tag} across {len(generated_info['assets'])} targets; live brew install/test skipped"
                 )
             else:
                 support_status = "failed" if args.strict_sync else "declared"
@@ -1679,7 +1679,7 @@ def cmd_verify_homebrew_tap(args: argparse.Namespace) -> int:
         "sdk_artifact_sha256": sdk_sha,
         "component_ref": args.homebrew_ref,
         "component_commit": component_commit,
-        "declared_min_lmflow_version": None,
+        "declared_min_lamflow_version": None,
         "declared_required_features": [],
         "platform": {
             "target": "homebrew-formula",
@@ -1731,9 +1731,9 @@ def validate_entry(entry: dict[str, Any]) -> list[str]:
     elif not (sdk_ver == "unresolved" and outcome_raw == "fail") and not is_strict_semver_tag(sdk_ver):
         errs.append(f"{eid}: sdk_version must match v<SemVer 2.0.0>, got {sdk_ver!r}")
 
-    decl_min = entry.get("declared_min_lmflow_version")
+    decl_min = entry.get("declared_min_lamflow_version")
     if decl_min is not None and not is_strict_semver(decl_min):
-        errs.append(f"{eid}: declared_min_lmflow_version must be strict SemVer 2.0.0, got {decl_min!r}")
+        errs.append(f"{eid}: declared_min_lamflow_version must be strict SemVer 2.0.0, got {decl_min!r}")
 
     commit = entry.get("component_commit", "")
     if not isinstance(commit, str) or not HEX40_RE.match(commit):
@@ -1820,7 +1820,7 @@ def _synthesize_missing_required_entry(
     is_plugin = entry_id.startswith("plugin:")
     is_min_sdk = ":min-sdk:" in entry_id
     parts = entry_id.split(":")
-    component = f"lmflow-ai/{parts[1]}" if is_plugin and len(parts) >= 2 else repository
+    component = f"lamflow/{parts[1]}" if is_plugin and len(parts) >= 2 else repository
     target = parts[-1] if is_plugin and len(parts) >= 4 else (parts[1] if len(parts) >= 2 else "unknown")
     return {
         "id": entry_id,
@@ -1834,7 +1834,7 @@ def _synthesize_missing_required_entry(
         "sdk_artifact_sha256": None,
         "component_ref": tag,
         "component_commit": source_commit.lower(),
-        "declared_min_lmflow_version": None,
+        "declared_min_lamflow_version": None,
         "declared_required_features": [],
         "platform": {
             "target": target,
@@ -1863,7 +1863,7 @@ def assemble_matrix(
     entries: list[dict[str, Any]],
     exceptions: list[dict[str, Any]] | None = None,
     required_entry_ids: list[str] | None = None,
-    repository: str = DEFAULT_LMFLOW_REPO,
+    repository: str = DEFAULT_LAMFLOW_REPO,
     core_abi: int = DEFAULT_CORE_ABI,
     plugin_abi: int = DEFAULT_PLUGIN_ABI,
     active_milestone: int = 1,
@@ -1976,7 +1976,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     excused_ids = {exc["entry_id"] for exc in report["exceptions"]}
 
     lines = [
-        f"# LMFlow Compatibility Matrix — {_code(rc['tag'])}",
+        f"# LamFlow Compatibility Matrix — {_code(rc['tag'])}",
         "",
         f"**Overall Required Gate:** {_code(gate_badge)}",
         "",
@@ -2033,8 +2033,8 @@ def render_markdown(report: dict[str, Any]) -> str:
                 else _code(e["outcome"])
             )
             min_note = (
-                f" (min {_code(e['declared_min_lmflow_version'])})"
-                if e.get("declared_min_lmflow_version")
+                f" (min {_code(e['declared_min_lamflow_version'])})"
+                if e.get("declared_min_lamflow_version")
                 else ""
             )
             note = (e.get("notes") or "").replace("|", "\\|").replace("\n", " ")
@@ -2052,13 +2052,13 @@ def render_markdown(report: dict[str, Any]) -> str:
     if active_milestone >= 2:
         render_section(
             "Required Gates (Milestone 1 + Graduated Official Plugins)",
-            "Blocking release checks: published candidate SDK external consumers, flagship lmflow-onnx against RC + declared minimum released SDK (no main fallback), and graduated official plugins (lmflow-whisper, lmflow-ncnn, lmflow-llama, lmflow-tts) via production RC CLI.",
+            "Blocking release checks: published candidate SDK external consumers, flagship lamflow-onnx against RC + declared minimum released SDK (no main fallback), and graduated official plugins (lamflow-whisper, lamflow-ncnn, lamflow-llama, lamflow-tts) via production RC CLI.",
             "required",
         )
     else:
         render_section(
             "Required Gates (Milestone 1)",
-            "Blocking release checks: published candidate SDK external consumers and flagship lmflow-onnx against both RC SDK and declared minimum released SDK (no main fallback).",
+            "Blocking release checks: published candidate SDK external consumers and flagship lamflow-onnx against both RC SDK and declared minimum released SDK (no main fallback).",
             "required",
         )
     render_section(
@@ -2135,7 +2135,7 @@ def cmd_assemble(args: argparse.Namespace) -> int:
         entries=entries,
         exceptions=exceptions,
         required_entry_ids=required_entry_ids,
-        repository=args.lmflow_repo,
+        repository=args.lamflow_repo,
         core_abi=args.core_abi,
         plugin_abi=args.plugin_abi,
         active_milestone=args.milestone,
@@ -2171,7 +2171,7 @@ def build_parser() -> argparse.ArgumentParser:
     c1.add_argument("--sdk-tag", help="Release/RC tag (e.g. v0.11.0) when downloading from GitHub Release")
     c1.add_argument("--checksums", help="Optional SHA256SUMS.txt path to verify archive digest")
     c1.add_argument("--target", required=True, help="SDK target suffix (e.g. linux-x86_64, linux-aarch64)")
-    c1.add_argument("--lmflow-repo", default=DEFAULT_LMFLOW_REPO)
+    c1.add_argument("--lamflow-repo", default=DEFAULT_LAMFLOW_REPO)
     c1.add_argument("--source-commit", help="40-char commit SHA of the RC (auto-resolved from tag if omitted)")
     c1.add_argument("--gate-tier", choices=sorted(VALID_TIERS), default="required")
     c1.add_argument("--milestone", type=int, choices=(1, 2), default=1)
@@ -2181,7 +2181,7 @@ def build_parser() -> argparse.ArgumentParser:
     c1.set_defaults(func=cmd_verify_sdk_consumer)
 
     c2 = sub.add_parser("verify-plugin-source", help="Build and test an official plugin from source against RC or min released SDK")
-    c2.add_argument("--plugin-repo", required=True, help="GitHub repo slug (e.g. lmflow-ai/lmflow-onnx)")
+    c2.add_argument("--plugin-repo", required=True, help="GitHub repo slug (e.g. lamflow/lamflow-onnx)")
     c2.add_argument("--plugin-ref", required=True, help="Pinned tag or ref (e.g. v0.9.0)")
     c2.add_argument("--plugin-dir", help="Optional existing local checkout of the plugin")
     c2.add_argument("--sdk-mode", choices=("rc_artifact", "min_released_sdk"), required=True)
@@ -2189,9 +2189,9 @@ def build_parser() -> argparse.ArgumentParser:
     c2.add_argument("--sdk-tag", help="Explicit release tag (forbidden to be main/branch in min_released_sdk)")
     c2.add_argument("--checksums", help="Optional SHA256SUMS.txt path")
     c2.add_argument("--target", required=True)
-    c2.add_argument("--ort-root", help="Path to extracted ONNX Runtime SDK (for lmflow-onnx)")
+    c2.add_argument("--ort-root", help="Path to extracted ONNX Runtime SDK (for lamflow-onnx)")
     c2.add_argument("--cmake-arg", action="append", help="Extra CMake configure argument")
-    c2.add_argument("--lmflow-repo", default=DEFAULT_LMFLOW_REPO)
+    c2.add_argument("--lamflow-repo", default=DEFAULT_LAMFLOW_REPO)
     c2.add_argument("--gate-tier", choices=sorted(VALID_TIERS), default="required")
     c2.add_argument("--milestone", type=int, choices=(1, 2), default=1)
     c2.add_argument("--entry-id")
@@ -2199,8 +2199,8 @@ def build_parser() -> argparse.ArgumentParser:
     c2.add_argument("--out", required=True)
     c2.set_defaults(func=cmd_verify_plugin_source)
 
-    c3 = sub.add_parser("verify-plugin-artifact", help="Verify a published official plugin archive via production RC lmflow CLI")
-    c3.add_argument("--plugin-name", required=True, help="Plugin name in catalog (e.g. lmflow-ncnn)")
+    c3 = sub.add_parser("verify-plugin-artifact", help="Verify a published official plugin archive via production RC lamflow CLI")
+    c3.add_argument("--plugin-name", required=True, help="Plugin name in catalog (e.g. lamflow-ncnn)")
     c3.add_argument("--plugin-repo")
     c3.add_argument("--plugin-ref", help="Override release tag from catalog latest")
     c3.add_argument("--catalog", default="docs/web/plugins.json")
@@ -2208,7 +2208,7 @@ def build_parser() -> argparse.ArgumentParser:
     c3.add_argument("--sdk-tag", help="Candidate SDK release tag")
     c3.add_argument("--checksums", help="Optional SHA256SUMS.txt path")
     c3.add_argument("--target", required=True)
-    c3.add_argument("--lmflow-repo", default=DEFAULT_LMFLOW_REPO)
+    c3.add_argument("--lamflow-repo", default=DEFAULT_LAMFLOW_REPO)
     c3.add_argument("--gate-tier", choices=sorted(VALID_TIERS), default="informational")
     c3.add_argument("--milestone", type=int, choices=(1, 2), default=2)
     c3.add_argument("--entry-id")
@@ -2216,16 +2216,16 @@ def build_parser() -> argparse.ArgumentParser:
     c3.add_argument("--out", required=True)
     c3.set_defaults(func=cmd_verify_plugin_artifact)
 
-    c4 = sub.add_parser("verify-apple-sdk", help="Verify lmflow-apple Package.swift checksum alignment and optional macOS swift test")
+    c4 = sub.add_parser("verify-apple-sdk", help="Verify lamflow-apple Package.swift checksum alignment and optional macOS swift test")
     c4.add_argument("--rc-tag", required=True)
     c4.add_argument("--checksums", help="Path to RC SHA256SUMS.txt")
     c4.add_argument("--asset-sizes", help="Optional JSON map of staged asset filename -> byte size")
     c4.add_argument("--apple-repo", default=DEFAULT_APPLE_REPO)
     c4.add_argument("--apple-ref", default="main")
-    c4.add_argument("--repo-dir", help="Optional local lmflow-apple checkout")
+    c4.add_argument("--repo-dir", help="Optional local lamflow-apple checkout")
     c4.add_argument("--run-swift-test", action="store_true")
-    c4.add_argument("--strict-sync", action="store_true", help="Fail if lmflow-apple does not already point to --rc-tag")
-    c4.add_argument("--lmflow-repo", default=DEFAULT_LMFLOW_REPO)
+    c4.add_argument("--strict-sync", action="store_true", help="Fail if lamflow-apple does not already point to --rc-tag")
+    c4.add_argument("--lamflow-repo", default=DEFAULT_LAMFLOW_REPO)
     c4.add_argument("--gate-tier", choices=sorted(VALID_TIERS), default="informational")
     c4.add_argument("--milestone", type=int, choices=(1, 2), default=2)
     c4.add_argument("--entry-id")
@@ -2242,7 +2242,7 @@ def build_parser() -> argparse.ArgumentParser:
     c5.add_argument("--homebrew-ref", default="main")
     c5.add_argument("--tap-dir", help="Optional local homebrew-tap checkout")
     c5.add_argument("--strict-sync", action="store_true", help="Fail if homebrew-tap does not already match --rc-tag")
-    c5.add_argument("--lmflow-repo", default=DEFAULT_LMFLOW_REPO)
+    c5.add_argument("--lamflow-repo", default=DEFAULT_LAMFLOW_REPO)
     c5.add_argument("--gate-tier", choices=sorted(VALID_TIERS), default="informational")
     c5.add_argument("--milestone", type=int, choices=(1, 2), default=2)
     c5.add_argument("--entry-id")
@@ -2258,7 +2258,7 @@ def build_parser() -> argparse.ArgumentParser:
     c6.add_argument("--entry", action="append")
     c6.add_argument("--require-entry", action="append", help="Required entry ID that must be present or else fail the gate")
     c6.add_argument("--exceptions")
-    c6.add_argument("--lmflow-repo", default=DEFAULT_LMFLOW_REPO)
+    c6.add_argument("--lamflow-repo", default=DEFAULT_LAMFLOW_REPO)
     c6.add_argument("--core-abi", type=int, default=DEFAULT_CORE_ABI)
     c6.add_argument("--plugin-abi", type=int, default=DEFAULT_PLUGIN_ABI)
     c6.add_argument("--milestone", type=int, choices=(1, 2), default=1)

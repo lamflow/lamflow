@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the hand-written pages of the lmflow documentation site.
+"""Render the hand-written pages of the lamflow documentation site.
 
 Usage::
 
@@ -25,8 +25,10 @@ dependencies -- the docs workflow installs pdoc anyway, so this adds nothing.
 from __future__ import annotations
 
 import html as html_lib
+import json
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -36,9 +38,13 @@ from pygments.formatters import HtmlFormatter
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]  # docs/web -> docs -> repo root
 
-REPO_URL = "https://github.com/lmflow-ai/lmflow"
+REPO_URL = "https://github.com/lamflow/lamflow"
+ORG_URL = "https://github.com/lamflow"
+ROOT_SITE_URL = "https://lamflow.github.io/"
+STUDIO_URL = "https://lamflow.github.io/studio/"
 SITE_VERSION = "v0.11.0"
-SITE_URL = "https://lmflow-ai.github.io/lmflow"
+SITE_URL = "https://lamflow.github.io/lamflow"
+OG_IMAGE_URL = f"{SITE_URL}/og-card.png"
 
 # markdown2 扩展: 围栏代码块(带 pygments 高亮)、表格、标题锚点、目录。
 # code-friendly 关掉 `_` 的强调语义 —— 这是代码密集文档的必需项(`snake_case`
@@ -68,7 +74,7 @@ PAGES = [
     (
         ROOT / "docs/web/index.md",
         "index.html",
-        "lmflow — Real-time multimodal & AI dataflow engine in Rust",
+        "LamFlow — Real-time multimodal & AI dataflow engine in Rust",
         "home",
         "en",
         False,
@@ -80,29 +86,29 @@ PAGES = [
     (
         ROOT / "docs/installation.md",
         "install/index.html",
-        "Installing LMFlow — lmflow",
+        "Installing LamFlow — LamFlow",
         "install",
         "en",
         True,
         "page-doc",
-        "Install LMFlow across Python (pylmflow), native CLI & C/C++ SDK, Rust, "
+        "Install LamFlow across Python (lamflow), native CLI & C/C++ SDK, Rust, "
         "Android Prefab AAR, Apple XCFramework, and out-of-tree AI plugins.",
     ),
     (
         ROOT / "docs/web/cpp.md",
         "cpp/index.html",
-        "C / C++ Guide — lmflow",
+        "C / C++ Guide — LamFlow",
         "cpp",
         "en",
         True,
         "page-doc",
-        "Using the lmflow engine from C and C++: Core ABI v6, Plugin ABI v3, "
-        "flow.hpp kernel sugar, lmflow_add_plugin(), and mobile embedding.",
+        "Using the lamflow engine from C and C++: Core ABI v6, Plugin ABI v3, "
+        "flow.hpp kernel sugar, lamflow_add_plugin(), and mobile embedding.",
     ),
     (
         ROOT / "docs/kernel-plugins.md",
         "plugins/index.html",
-        "Kernel Plugins (Plugin ABI v3) — lmflow",
+        "Kernel Plugins (Plugin ABI v3) — LamFlow",
         "cpp",
         "en",
         True,
@@ -113,7 +119,7 @@ PAGES = [
     (
         ROOT / "docs/runtime-control-plane.md",
         "control-plane/index.html",
-        "Runtime Control Plane — lmflow",
+        "Runtime Control Plane — LamFlow",
         "deep-dive",
         "en",
         True,
@@ -124,18 +130,18 @@ PAGES = [
     (
         ROOT / "docs/gpu-buffer-contract.md",
         "gpu/index.html",
-        "Cross-Plugin GPU Zero-Copy Contract — lmflow",
+        "Cross-Plugin GPU Zero-Copy Contract — LamFlow",
         "deep-dive",
         "en",
         True,
         "page-doc",
-        "LMFlowGpuBuffer ownership, synchronization, and zero-copy interop across "
+        "LamFlowGpuBuffer ownership, synchronization, and zero-copy interop across "
         "Vulkan, OpenCL, DMA-BUF, AHardwareBuffer, IOSurface, CUDA, and DLPack.",
     ),
     (
         ROOT / "docs/demos/voice-assistant.md",
         "voice-assistant/index.html",
-        "Multimodal Voice Assistant Demo — lmflow",
+        "Multimodal Voice Assistant Demo — LamFlow",
         "deep-dive",
         "en",
         True,
@@ -146,7 +152,7 @@ PAGES = [
     (
         ROOT / "docs/qualification-report.md",
         "qualification/index.html",
-        "Physical Hardware Qualification Report — lmflow",
+        "Physical Hardware Qualification Report — LamFlow",
         "deep-dive",
         "en",
         True,
@@ -157,38 +163,38 @@ PAGES = [
     (
         ROOT / "docs/launch-deep-dive.md",
         "deep-dive/index.html",
-        "Engineering Deep Dive — lmflow",
+        "Engineering Deep Dive — LamFlow",
         "deep-dive",
         "en",
         True,
         "page-doc",
-        "Inside LMFlow's real-time multimodal dataflow engine in Rust behind Core "
+        "Inside LamFlow's real-time multimodal dataflow engine in Rust behind Core "
         "ABI v6: zero-copy forwarding, concurrency hardening, and same-YAML ONNX benchmarks.",
     ),
     (
         ROOT / "docs/design.md",
         "design/index.html",
-        "设计方案 — lmflow",
+        "设计方案 — LamFlow",
         "design",
         "zh",
         True,
         "page-doc",
-        "lmflow 引擎的权威设计文档(中文): 调度、时间戳、锁序、ADR 决策记录。",
+        "lamflow 引擎的权威设计文档(中文): 调度、时间戳、锁序、ADR 决策记录。",
     ),
 ]
 
-# `cargo doc` 的产出根目录里没有 index.html(真入口是 lmflow/index.html),
+# `cargo doc` 的产出根目录里没有 index.html(真入口是 lamflow/index.html),
 # 所以这里放一个重定向壳。rustdoc 拷贝步骤只往这个目录里加文件,不会覆盖它。
-RUST_REDIRECT = """<!doctype html>
+RUST_REDIRECT = f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Rust API — lmflow</title>
-<meta http-equiv="refresh" content="0; url=lmflow/index.html">
-<link rel="canonical" href="lmflow/index.html">
+<title>Rust API — LamFlow</title>
+<meta http-equiv="refresh" content="0; url=lamflow/index.html">
+<link rel="canonical" href="{SITE_URL}/rust/lamflow/">
 </head>
 <body>
-<p>Redirecting to the <a href="lmflow/index.html">lmflow crate documentation</a>&hellip;</p>
+<p>Redirecting to the <a href="lamflow/index.html">lamflow crate documentation</a>&hellip;</p>
 </body>
 </html>
 """
@@ -324,7 +330,7 @@ def extract_tab_groups(md_text: str) -> tuple[str, dict[str, str]]:
                 f"{panel_html}\n</div>"
             )
 
-        token = f"LMFLOW_TABS_PLACEHOLDER_{group_idx}"
+        token = f"LAMFLOW_TABS_PLACEHOLDER_{group_idx}"
         buttons_html = "\n    ".join(buttons)
         panels_html = "\n    ".join(panels)
         rendered[token] = (
@@ -353,31 +359,142 @@ def validate_plugin_catalog(catalog: dict) -> None:
         raise SystemExit("build.py: docs/web/plugins.json validation failed:\n- " + "\n- ".join(errors))
 
 
+def page_canonical_url(rel_out: str) -> str:
+    if rel_out == "index.html":
+        return f"{SITE_URL}/"
+    if rel_out.endswith("/index.html"):
+        return f"{SITE_URL}/{rel_out[: -len('index.html')]}"
+    return f"{SITE_URL}/{rel_out}"
+
+
+def git_lastmod(path: Path | None = None) -> str | None:
+    """Return ISO YYYY-MM-DD last commit date for path (fallback: HEAD commit date)."""
+    candidates = []
+    if path is not None:
+        try:
+            candidates.append(["git", "log", "-1", "--format=%cs", "--", str(path.relative_to(ROOT))])
+        except ValueError:
+            pass
+    candidates.append(["git", "log", "-1", "--format=%cs"])
+    for cmd in candidates:
+        try:
+            res = subprocess.run(
+                cmd,
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=5,
+            )
+            date_str = res.stdout.strip()
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_str):
+                return date_str
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
+
+
+def render_structured_data(
+    *,
+    rel_out: str,
+    title: str,
+    description: str,
+    lang: str,
+    canonical_url: str,
+    lastmod: str | None,
+) -> str:
+    org = {
+        "@type": "Organization",
+        "name": "LamFlow",
+        "url": ROOT_SITE_URL,
+        "sameAs": [
+            ORG_URL,
+            REPO_URL,
+            STUDIO_URL,
+            "https://crates.io/crates/lamflow",
+            "https://pypi.org/project/lamflow/",
+        ],
+    }
+    website = {
+        "@type": "WebSite",
+        "@id": f"{SITE_URL}/#website",
+        "name": "LamFlow Documentation",
+        "url": f"{SITE_URL}/",
+        "publisher": org,
+    }
+    if rel_out == "index.html":
+        app: dict = {
+            "@type": "SoftwareApplication",
+            "@id": f"{SITE_URL}/#software",
+            "name": "LamFlow",
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "Linux, macOS, Windows, Android, iOS, WebAssembly",
+            "softwareVersion": SITE_VERSION,
+            "license": "https://www.apache.org/licenses/LICENSE-2.0",
+            "description": description,
+            "url": canonical_url,
+            "codeRepository": REPO_URL,
+            "image": OG_IMAGE_URL,
+            "author": org,
+        }
+        if lastmod:
+            app["dateModified"] = lastmod
+        graph = [website, app]
+    else:
+        short_name = title.split(" — ")[0].strip()
+        article: dict = {
+            "@type": "TechArticle",
+            "headline": short_name,
+            "name": title,
+            "description": description,
+            "url": canonical_url,
+            "inLanguage": lang,
+            "image": OG_IMAGE_URL,
+            "author": org,
+            "publisher": org,
+            "isPartOf": {"@id": f"{SITE_URL}/#website"},
+        }
+        if lastmod:
+            article["dateModified"] = lastmod
+        breadcrumbs = {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "LamFlow", "item": ROOT_SITE_URL},
+                {"@type": "ListItem", "position": 2, "name": "Docs", "item": f"{SITE_URL}/"},
+                {"@type": "ListItem", "position": 3, "name": short_name, "item": canonical_url},
+            ],
+        }
+        graph = [website, article, breadcrumbs]
+
+    payload = json.dumps({"@context": "https://schema.org", "@graph": graph}, ensure_ascii=False)
+    payload = payload.replace("</", r"<\/")
+    return f'<script type="application/ld+json">{payload}</script>'
+
+
 def write_sitemap(out_dir: Path) -> None:
     """Write a sitemap covering hand-written pages and generated API entry points."""
-    rel_paths = [rel_out for _, rel_out, *_ in PAGES]
-    rel_paths.extend(
+    head_lastmod = git_lastmod(None)
+    items: list[tuple[str, str | None]] = [
+        (page_canonical_url(rel_out), git_lastmod(src) or head_lastmod)
+        for src, rel_out, *_ in PAGES
+    ]
+    items.extend(
         (
-            "rust/lmflow/index.html",
-            "python/index.html",
-            "python/lmflow.html",
+            (page_canonical_url("rust/lamflow/index.html"), git_lastmod(ROOT / "lamflow/core") or head_lastmod),
+            (page_canonical_url("python/index.html"), git_lastmod(ROOT / "lamflow/python") or head_lastmod),
+            (page_canonical_url("python/lamflow.html"), git_lastmod(ROOT / "lamflow/python") or head_lastmod),
         )
     )
 
-    urls = []
-    for rel_path in rel_paths:
-        if rel_path == "index.html":
-            path = ""
-        elif rel_path.endswith("/index.html"):
-            path = rel_path[: -len("index.html")]
-        else:
-            path = rel_path
-        urls.append(f"{SITE_URL}/{path}")
+    rendered_entries = []
+    for url, lastmod in items:
+        lines = [f"  <url>", f"    <loc>{html_lib.escape(url, quote=True)}</loc>"]
+        if lastmod:
+            lines.append(f"    <lastmod>{lastmod}</lastmod>")
+        lines.append("  </url>")
+        rendered_entries.append("\n".join(lines))
 
-    entries = "\n".join(
-        f"  <url>\n    <loc>{html_lib.escape(url, quote=True)}</loc>\n  </url>"
-        for url in urls
-    )
+    entries = "\n".join(rendered_entries)
     sitemap = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
@@ -395,10 +512,14 @@ def build(out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(HERE / "style.css", out_dir / "style.css")
     (out_dir / "highlight.css").write_text(highlight_css(), encoding="utf-8")
+    og_card_src = HERE / "og-card.png"
+    if not og_card_src.exists():
+        raise SystemExit(f"build.py: missing social preview card: {og_card_src}")
+    shutil.copyfile(og_card_src, out_dir / "og-card.png")
+    print(f"  {og_card_src.relative_to(ROOT)} -> {(out_dir / 'og-card.png').relative_to(out_dir.parent)}")
     plugins_src = HERE / "plugins.json"
     if not plugins_src.exists():
         raise SystemExit(f"build.py: missing plugin catalog: {plugins_src}")
-    import json
     catalog = json.loads(plugins_src.read_text(encoding="utf-8"))
     validate_plugin_catalog(catalog)
     shutil.copyfile(plugins_src, out_dir / "plugins.json")
@@ -449,10 +570,25 @@ def build(out_dir: Path) -> None:
                 f"</aside>"
             )
 
+        canonical_url = page_canonical_url(rel_out)
+        lastmod = git_lastmod(src)
+        og_type = "website" if rel_out == "index.html" else "article"
+        structured_data = render_structured_data(
+            rel_out=rel_out,
+            title=title,
+            description=description,
+            lang=lang,
+            canonical_url=canonical_url,
+            lastmod=lastmod,
+        )
         page = (
             template.replace("{{lang}}", lang)
-            .replace("{{title}}", title)
-            .replace("{{description}}", description)
+            .replace("{{title}}", html_lib.escape(title, quote=True))
+            .replace("{{description}}", html_lib.escape(description, quote=True))
+            .replace("{{canonical_url}}", html_lib.escape(canonical_url, quote=True))
+            .replace("{{og_type}}", og_type)
+            .replace("{{og_image}}", html_lib.escape(OG_IMAGE_URL, quote=True))
+            .replace("{{structured_data}}", structured_data)
             .replace("{{root}}", root)
             .replace("{{version}}", SITE_VERSION)
             .replace("{{repo_url}}", REPO_URL)
@@ -480,7 +616,7 @@ def build(out_dir: Path) -> None:
 
 def main() -> None:
     out_dir = Path(sys.argv[1] if len(sys.argv) > 1 else "site").resolve()
-    print(f"building lmflow docs site into {out_dir}")
+    print(f"building lamflow docs site into {out_dir}")
     build(out_dir)
     print("done. `cargo doc` output goes into rust/, pdoc output into python/.")
 

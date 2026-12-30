@@ -1,34 +1,34 @@
 #!/bin/sh
-# Official one-line installer for the LMFlow native CLI and C/C++ SDK.
+# Official one-line installer for the LamFlow native CLI and C/C++ SDK.
 #
 # Usage:
-#   curl -fsSL https://lmflow-ai.github.io/lmflow/install.sh | sh
-#   curl -fsSL https://lmflow-ai.github.io/lmflow/install.sh | sh -s -- --with-ffmpeg
-#   curl -fsSL https://lmflow-ai.github.io/lmflow/install.sh | sh -s -- --version v0.11.0 --prefix "$HOME/.lmflow"
+#   curl -fsSL https://lamflow.github.io/lamflow/install.sh | sh
+#   curl -fsSL https://lamflow.github.io/lamflow/install.sh | sh -s -- --with-ffmpeg
+#   curl -fsSL https://lamflow.github.io/lamflow/install.sh | sh -s -- --version v0.11.0 --prefix "$HOME/.lamflow"
 #
 # Environment variables (overridden by flags):
-#   LMFLOW_VERSION            Release tag (default: latest)
-#   LMFLOW_WITH_FFMPEG        Set to 1 to install the FFmpeg plugin variant
-#   LMFLOW_PREFIX             Install root (default: $HOME/.lmflow)
-#   LMFLOW_DOWNLOAD_BASE_URL  Override release download base URL (mirrors / offline testing)
-#   LMFLOW_SKIP_VERIFY        Set to 1 to skip SHA256SUMS.txt verification (not recommended)
+#   LAMFLOW_VERSION            Release tag (default: latest)
+#   LAMFLOW_WITH_FFMPEG        Set to 1 to install the FFmpeg plugin variant
+#   LAMFLOW_PREFIX             Install root (default: $HOME/.lamflow)
+#   LAMFLOW_DOWNLOAD_BASE_URL  Override release download base URL (mirrors / offline testing)
+#   LAMFLOW_SKIP_VERIFY        Set to 1 to skip SHA256SUMS.txt verification (not recommended)
 set -eu
 
-REPO="lmflow-ai/lmflow"
-VERSION="${LMFLOW_VERSION:-latest}"
-WITH_FFMPEG="${LMFLOW_WITH_FFMPEG:-0}"
-PREFIX="${LMFLOW_PREFIX:-$HOME/.lmflow}"
-BASE_URL="${LMFLOW_DOWNLOAD_BASE_URL:-}"
-SKIP_VERIFY="${LMFLOW_SKIP_VERIFY:-0}"
+REPO="lamflow/lamflow"
+VERSION="${LAMFLOW_VERSION:-latest}"
+WITH_FFMPEG="${LAMFLOW_WITH_FFMPEG:-0}"
+PREFIX="${LAMFLOW_PREFIX:-$HOME/.lamflow}"
+BASE_URL="${LAMFLOW_DOWNLOAD_BASE_URL:-}"
+SKIP_VERIFY="${LAMFLOW_SKIP_VERIFY:-0}"
 
 usage() {
   cat <<'EOF'
-LMFlow installer (Linux x86_64 / aarch64, macOS arm64)
+LamFlow installer (Linux x86_64 / aarch64, macOS arm64)
 
 Options:
   --version <tag>     Release tag to install (e.g. v0.11.0) or "latest" (default)
   --with-ffmpeg       Install the FFmpeg media plugin variant (requires system FFmpeg 7.x)
-  --prefix <dir>      Installation root directory (default: $HOME/.lmflow)
+  --prefix <dir>      Installation root directory (default: $HOME/.lamflow)
   --base-url <url>    Override download directory URL (e.g. mirror or file:///path)
   --skip-verify       Skip SHA-256 verification against SHA256SUMS.txt
   -h, --help          Show this help message
@@ -146,7 +146,7 @@ if [ "$WITH_FFMPEG" = "1" ]; then
   TARGET="${TARGET}-ffmpeg"
 fi
 
-TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t lmflow-install)"
+TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t lamflow-install)"
 cleanup() {
   rm -rf "$TMP_DIR"
 }
@@ -157,7 +157,7 @@ if [ "$VERSION" = "latest" ]; then
     echo "error: --version <tag> is required when using --base-url" >&2
     exit 2
   fi
-  echo "==> Resolving latest LMFlow release..."
+  echo "==> Resolving latest LamFlow release..."
   RELEASE_JSON="$TMP_DIR/release.json"
   download_file "https://api.github.com/repos/${REPO}/releases/latest" "$RELEASE_JSON"
   VERSION="$(sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$RELEASE_JSON" | head -n 1)"
@@ -172,7 +172,7 @@ case "$VERSION" in
   *) VERSION="v${VERSION}" ;;
 esac
 
-ARCHIVE="lmflow-${VERSION}-${TARGET}.tar.gz"
+ARCHIVE="lamflow-${VERSION}-${TARGET}.tar.gz"
 if [ -n "$BASE_URL" ]; then
   BASE_URL="${BASE_URL%/}"
   ARCHIVE_URL="${BASE_URL}/${ARCHIVE}"
@@ -209,31 +209,31 @@ STAGE_DIR="$TMP_DIR/extract"
 mkdir -p "$STAGE_DIR"
 tar xzf "$ARCHIVE_PATH" -C "$STAGE_DIR"
 
-EXTRACTED_ROOT="$STAGE_DIR/lmflow-${VERSION}-${TARGET}"
+EXTRACTED_ROOT="$STAGE_DIR/lamflow-${VERSION}-${TARGET}"
 if [ ! -d "$EXTRACTED_ROOT" ]; then
   EXTRACTED_ROOT="$(find "$STAGE_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 fi
-if [ -z "$EXTRACTED_ROOT" ] || [ ! -x "$EXTRACTED_ROOT/bin/lmflow" ]; then
-  echo "error: downloaded archive did not contain bin/lmflow" >&2
+if [ -z "$EXTRACTED_ROOT" ] || [ ! -x "$EXTRACTED_ROOT/bin/lamflow" ]; then
+  echo "error: downloaded archive did not contain bin/lamflow" >&2
   exit 1
 fi
 
-echo "==> Installing LMFlow ${VERSION} (${TARGET}) into ${PREFIX}..."
+echo "==> Installing LamFlow ${VERSION} (${TARGET}) into ${PREFIX}..."
 mkdir -p "$PREFIX"
 # Replace existing SDK directories cleanly so stale plugins or libraries do not linger.
-rm -rf "$PREFIX/bin/kernels" "$PREFIX/include/lmflow" "$PREFIX/lib/cmake/lmflow"
+rm -rf "$PREFIX/bin/kernels" "$PREFIX/include/lamflow" "$PREFIX/lib/cmake/lamflow"
 cp -R "$EXTRACTED_ROOT/." "$PREFIX/"
 
-INSTALLED_VER="$("$PREFIX/bin/lmflow" --version)"
+INSTALLED_VER="$("$PREFIX/bin/lamflow" --version)"
 echo "==> Installed: ${INSTALLED_VER}"
-echo "    Binary:  ${PREFIX}/bin/lmflow"
+echo "    Binary:  ${PREFIX}/bin/lamflow"
 echo "    SDK:     ${PREFIX} (pass -DCMAKE_PREFIX_PATH=${PREFIX} to CMake)"
 
 case ":${PATH}:" in
   *":${PREFIX}/bin:"*) ;;
   *)
     echo ""
-    echo "Add LMFlow to your PATH:"
+    echo "Add LamFlow to your PATH:"
     echo "  export PATH=\"${PREFIX}/bin:\$PATH\""
     ;;
 esac

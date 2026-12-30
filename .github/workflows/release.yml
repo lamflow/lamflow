@@ -1,11 +1,11 @@
 # 打 tag(v*)时产出两条发布线:
 #   1. 原生 SDK —— 头文件 + 各平台编译好的库(.a/.so/.dylib/.lib/.dll),挂到 GitHub Release。
-#      这是 C/C++/移动端宿主的主产物(include flow.h + 链 liblmflow)。
-#   2. Python wheel —— 发布到 PyPI(pip install pylmflow)。**只发预编 wheel,不发 sdist**:
+#      这是 C/C++/移动端宿主的主产物(include flow.h + 链 liblamflow)。
+#   2. Python wheel —— 发布到 PyPI(pip install lamflow)。**只发预编 wheel,不发 sdist**:
 #      装不到匹配平台的 wheel 时 pip 直接失败,而不是在用户机上编译源码。
 #
-# 一次性准备(仓库管理员做一次):pylmflow 尚未在 PyPI 创建,需在账户的 Publishing 页面
-# 配置 pending Trusted Publisher:项目名 pylmflow,仓库 lmflow-ai/lmflow,workflow release.yml。
+# 一次性准备(仓库管理员做一次):lamflow 尚未在 PyPI 创建,需在账户的 Publishing 页面
+# 配置 pending Trusted Publisher:项目名 lamflow,仓库 lamflow/lamflow,workflow release.yml。
 # 首次发布会自动创建项目并转为普通 Trusted Publisher;无需在仓库里存 API token。
 # 见 https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/ 。
 # 之后:`git tag v0.1.0 && git push --tags`。
@@ -38,18 +38,18 @@ jobs:
       - uses: ./.github/actions/rust-cache
         if: runner.os != 'Linux'
         with:
-          workspaces: lmflow/core -> target
+          workspaces: lamflow/core -> target
       - name: 缓存 Linux manylinux FFmpeg 7.1.1 预编译前缀
         if: runner.os == 'Linux'
         uses: actions/cache@v4
         with:
-          path: .cache/lmflow-ffmpeg-manylinux.tar.gz
+          path: .cache/lamflow-ffmpeg-manylinux.tar.gz
           key: ffmpeg-7.1.1-manylinux_2_28-${{ matrix.arch }}-${{ hashFiles('.github/scripts/build_ffmpeg_for_wheels.sh') }}
       - name: 缓存 macOS FFmpeg 7.1.1 预编译前缀
         if: runner.os == 'macOS'
         uses: actions/cache@v4
         with:
-          path: ~/.lmflow-ffmpeg
+          path: ~/.lamflow-ffmpeg
           key: ffmpeg-7.1.1-macOS-${{ runner.arch }}-${{ hashFiles('.github/scripts/build_ffmpeg_for_wheels.sh') }}
       - name: 缓存 Windows FFmpeg 7.1.1 共享开发包
         if: runner.os == 'Windows'
@@ -83,8 +83,8 @@ jobs:
           if (-not (Test-Path "$ffmpegBin\avutil-59.dll")) {
             throw "FFmpeg 7.x avutil-59.dll not found under $ffmpegBin"
           }
-          "LMFLOW_FFMPEG_ROOT=$ffmpegRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "LMFLOW_FFMPEG_LIBRARY_DIR=$ffmpegBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "LAMFLOW_FFMPEG_ROOT=$ffmpegRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "LAMFLOW_FFMPEG_LIBRARY_DIR=$ffmpegBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CMAKE_BUILD_PARALLEL_LEVEL=$env:NUMBER_OF_PROCESSORS" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: 构建 wheel(cibuildwheel:含 Rust 引擎 + pybind11 扩展)
         # 钉在 3.4.1:这是最后一个能构建 cp38 的 cibuildwheel(4.0 起移除了 cp38,
@@ -93,7 +93,7 @@ jobs:
         uses: pypa/cibuildwheel@v3.4.1
         env:
           CIBW_ARCHS: ${{ matrix.arch }}
-          LMFLOW_FFMPEG_PREFIX_TARBALL: ${{ runner.os == 'Linux' && '/project/.cache/lmflow-ffmpeg-manylinux.tar.gz' || '' }}
+          LAMFLOW_FFMPEG_PREFIX_TARBALL: ${{ runner.os == 'Linux' && '/project/.cache/lamflow-ffmpeg-manylinux.tar.gz' || '' }}
         # 配置在 pyproject.toml 的 [tool.cibuildwheel];scikit-build-core 调根 CMake。
       - name: 验证 wheel 内容与 FFmpeg 零打包隔离
         shell: bash
@@ -112,12 +112,12 @@ jobs:
               bundled_ff = [n for n in names if re.search(r"(?i)(?:^|/)(?:lib)?(avutil|avcodec|avformat|avdevice|swresample|swscale)", n)]
               assert not bundled_ff, f"{whl} unexpectedly bundled FFmpeg binaries: {bundled_ff}"
               if is_win:
-                  assert any(n.endswith("lmflow/kernels/lmflow_ffmpeg_audio_plugin.dll") for n in names), f"missing audio plugin in {whl}"
-                  assert any(n.endswith("lmflow/kernels/lmflow_ffmpeg_video_plugin.dll") for n in names), f"missing video plugin in {whl}"
-                  assert any(n.endswith("lmflow/lmflow_core.dll") for n in names), f"missing lmflow_core.dll in {whl}"
+                  assert any(n.endswith("lamflow/kernels/lamflow_ffmpeg_audio_plugin.dll") for n in names), f"missing audio plugin in {whl}"
+                  assert any(n.endswith("lamflow/kernels/lamflow_ffmpeg_video_plugin.dll") for n in names), f"missing video plugin in {whl}"
+                  assert any(n.endswith("lamflow/lamflow_core.dll") for n in names), f"missing lamflow_core.dll in {whl}"
               else:
-                  assert any("lmflow_ffmpeg_audio_plugin" in n for n in names), f"missing audio plugin in {whl}"
-                  assert any("lmflow_ffmpeg_video_plugin" in n for n in names), f"missing video plugin in {whl}"
+                  assert any("lamflow_ffmpeg_audio_plugin" in n for n in names), f"missing audio plugin in {whl}"
+                  assert any("lamflow_ffmpeg_video_plugin" in n for n in names), f"missing video plugin in {whl}"
           PY
       - uses: actions/upload-artifact@v7
         with:
@@ -126,7 +126,7 @@ jobs:
           overwrite: true
 
   # 原生 SDK:头文件 + 编译好的库(.a/.lib 静态 / .so|.dylib|.dll 动态)。
-  # 这才是 C/C++/移动端宿主真正要的产物 —— 直接 include flow.h、链 liblmflow。
+  # 这才是 C/C++/移动端宿主真正要的产物 —— 直接 include flow.h、链 liblamflow。
   native:
     name: native ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -200,11 +200,11 @@ jobs:
             -S .
             -B build-native
             -DCMAKE_BUILD_TYPE=Release
-            -DLMFLOW_BUILD_TESTS=OFF
-            -DLMFLOW_BUILD_CLI=${{ matrix.cli }}
-            -DLMFLOW_BUILD_FFMPEG_PLUGINS=${{ matrix.plugins }}
-            -DLMFLOW_BUILD_SHARED_LIBS=${{ matrix.shared }}
-            -DLMFLOW_RUST_TARGET=${{ matrix.target }}
+            -DLAMFLOW_BUILD_TESTS=OFF
+            -DLAMFLOW_BUILD_CLI=${{ matrix.cli }}
+            -DLAMFLOW_BUILD_FFMPEG_PLUGINS=${{ matrix.plugins }}
+            -DLAMFLOW_BUILD_SHARED_LIBS=${{ matrix.shared }}
+            -DLAMFLOW_RUST_TARGET=${{ matrix.target }}
           )
           if [ "${{ matrix.ndk }}" = "true" ]; then
             ARGS+=(
@@ -243,10 +243,10 @@ jobs:
             '-S', '.',
             '-B', 'build-native',
             '-A', 'x64',
-            '-DLMFLOW_BUILD_TESTS=OFF',
-            '-DLMFLOW_BUILD_CLI=${{ matrix.cli }}',
-            '-DLMFLOW_BUILD_FFMPEG_PLUGINS=${{ matrix.plugins }}',
-            '-DLMFLOW_BUILD_SHARED_LIBS=${{ matrix.shared }}'
+            '-DLAMFLOW_BUILD_TESTS=OFF',
+            '-DLAMFLOW_BUILD_CLI=${{ matrix.cli }}',
+            '-DLAMFLOW_BUILD_FFMPEG_PLUGINS=${{ matrix.plugins }}',
+            '-DLAMFLOW_BUILD_SHARED_LIBS=${{ matrix.shared }}'
           )
           if ('${{ matrix.plugins }}' -eq 'ON') {
             $ffBase = "$env:RUNNER_TEMP\ffmpeg-7.1.1-shared"
@@ -258,8 +258,8 @@ jobs:
             if (-not (Test-Path "$ffmpegRoot\include\libavformat\avformat.h")) {
               throw "FFmpeg headers not found under $ffBase"
             }
-            "LMFLOW_WIN_FFMPEG_ROOT=$ffmpegRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-            $cmakeArgs += "-DLMFLOW_FFMPEG_ROOT=$ffmpegRoot"
+            "LAMFLOW_WIN_FFMPEG_ROOT=$ffmpegRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            $cmakeArgs += "-DLAMFLOW_FFMPEG_ROOT=$ffmpegRoot"
           }
           cmake @cmakeArgs
           cmake --build build-native --config Release --parallel
@@ -274,22 +274,22 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & .github/scripts/write_ffmpeg_abi_manifest.ps1 -SdkDir sdk -FfmpegRoot "$env:LMFLOW_WIN_FFMPEG_ROOT"
+          & .github/scripts/write_ffmpeg_abi_manifest.ps1 -SdkDir sdk -FfmpegRoot "$env:LAMFLOW_WIN_FFMPEG_ROOT"
 
       - name: 验证 CLI 与插件包(Unix)
         if: matrix.cli == 'ON' && matrix.smoke == 'ON' && runner.os != 'Windows'
         run: |
-          sdk/bin/lmflow --version
+          sdk/bin/lamflow --version
           # C++ operators are supplied by the adjacent plugin pack, not linked into the CLI.
           test -d sdk/bin/kernels
           mv sdk/bin/kernels sdk/kernels.saved
-          BASE_JSON="$(sdk/bin/lmflow kernels --json)"
+          BASE_JSON="$(sdk/bin/lamflow kernels --json)"
           printf '%s\n' "$BASE_JSON" | grep -q '"name":"FileSource"'
           printf '%s\n' "$BASE_JSON" | grep -q '"name":"FileSink"'
           ! printf '%s\n' "$BASE_JSON" | grep -q '"name":"ScaleKernel"'
           ! printf '%s\n' "$BASE_JSON" | grep -q '"name":"AudioCapture"'
           mv sdk/kernels.saved sdk/bin/kernels
-          KERNELS_JSON="$(sdk/bin/lmflow kernels --json)"
+          KERNELS_JSON="$(sdk/bin/lamflow kernels --json)"
           printf '%s\n' "$KERNELS_JSON" | grep -q '"name":"ScaleKernel"'
           for KERNEL in ImageSequenceRead ImageSequenceWrite ImageToAscii; do
             printf '%s\n' "$KERNELS_JSON" | grep -q "\"name\":\"$KERNEL\""
@@ -309,16 +309,16 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $savedPath = $env:PATH
-          $savedFfmpegDir = $env:LMFLOW_FFMPEG_LIBRARY_DIR
+          $savedFfmpegDir = $env:LAMFLOW_FFMPEG_LIBRARY_DIR
           try {
             if ('${{ matrix.plugins }}' -eq 'ON') {
-              $env:LMFLOW_FFMPEG_LIBRARY_DIR = "$env:LMFLOW_WIN_FFMPEG_ROOT\bin"
-              $env:PATH = "$env:LMFLOW_WIN_FFMPEG_ROOT\bin;$savedPath"
+              $env:LAMFLOW_FFMPEG_LIBRARY_DIR = "$env:LAMFLOW_WIN_FFMPEG_ROOT\bin"
+              $env:PATH = "$env:LAMFLOW_WIN_FFMPEG_ROOT\bin;$savedPath"
             }
-            & sdk\bin\lmflow.exe --version
+            & sdk\bin\lamflow.exe --version
             if (-not (Test-Path sdk\bin\kernels)) { throw "missing sdk\bin\kernels" }
             Move-Item sdk\bin\kernels sdk\kernels.saved
-            $baseJson = (& sdk\bin\lmflow.exe kernels --json) | ConvertFrom-Json
+            $baseJson = (& sdk\bin\lamflow.exe kernels --json) | ConvertFrom-Json
             $baseNames = @($baseJson.kernels | ForEach-Object { $_.name })
             if ($baseNames -notcontains 'FileSource' -or $baseNames -notcontains 'FileSink') {
               throw "missing built-in FileSource/FileSink"
@@ -327,7 +327,7 @@ jobs:
               throw "unexpected C++ plugin kernel without kernels dir"
             }
             Move-Item sdk\kernels.saved sdk\bin\kernels
-            $fullJson = (& sdk\bin\lmflow.exe kernels --json) | ConvertFrom-Json
+            $fullJson = (& sdk\bin\lamflow.exe kernels --json) | ConvertFrom-Json
             $fullNames = @($fullJson.kernels | ForEach-Object { $_.name })
             foreach ($k in @('ScaleKernel', 'ImageSequenceRead', 'ImageSequenceWrite', 'ImageToAscii')) {
               if ($fullNames -notcontains $k) { throw "missing bundled kernel $k" }
@@ -342,9 +342,9 @@ jobs:
           } finally {
             $env:PATH = $savedPath
             if ($null -eq $savedFfmpegDir) {
-              Remove-Item Env:LMFLOW_FFMPEG_LIBRARY_DIR -ErrorAction SilentlyContinue
+              Remove-Item Env:LAMFLOW_FFMPEG_LIBRARY_DIR -ErrorAction SilentlyContinue
             } else {
-              $env:LMFLOW_FFMPEG_LIBRARY_DIR = $savedFfmpegDir
+              $env:LAMFLOW_FFMPEG_LIBRARY_DIR = $savedFfmpegDir
             }
           }
 
@@ -353,24 +353,24 @@ jobs:
         run: |
           VER="${{ github.ref_name }}"
           VER="${VER//\//-}"
-          PKG="lmflow-${VER}-${{ matrix.name }}"
+          PKG="lamflow-${VER}-${{ matrix.name }}"
           mv sdk "$PKG"
           cp LICENSE README.md "$PKG/"
-          test -f "$PKG/lib/liblmflow_core.a"
-          test -f "$PKG/lib/liblmflow_kernels.a"
+          test -f "$PKG/lib/liblamflow_core.a"
+          test -f "$PKG/lib/liblamflow_kernels.a"
           if [ "${{ matrix.shared }}" = "ON" ]; then
-            test -f "$PKG/lib/liblmflow.so" || test -f "$PKG/lib/liblmflow.dylib"
-            test -f "$PKG/lib/liblmflow_core.so" || test -f "$PKG/lib/liblmflow_core.dylib"
+            test -f "$PKG/lib/liblamflow.so" || test -f "$PKG/lib/liblamflow.dylib"
+            test -f "$PKG/lib/liblamflow_core.so" || test -f "$PKG/lib/liblamflow_core.dylib"
           fi
           if [ "${{ matrix.name }}" = "macos-arm64" ]; then
-            lipo -info "$PKG/lib/liblmflow.dylib" | grep -q 'architecture: arm64'
-            lipo -info "$PKG/lib/liblmflow_core.dylib" | grep -q 'architecture: arm64'
+            lipo -info "$PKG/lib/liblamflow.dylib" | grep -q 'architecture: arm64'
+            lipo -info "$PKG/lib/liblamflow_core.dylib" | grep -q 'architecture: arm64'
           fi
           if [ "${{ matrix.cli }}" = "ON" ]; then
-            test -x "$PKG/bin/lmflow"
+            test -x "$PKG/bin/lamflow"
             test -d "$PKG/bin/kernels"
           else
-            test ! -e "$PKG/bin/lmflow"
+            test ! -e "$PKG/bin/lamflow"
           fi
           if [ "${{ matrix.plugins }}" = "ON" ]; then
             test -s "$PKG/FFMPEG-ABI.txt"
@@ -387,27 +387,27 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $ver = ('${{ github.ref_name }}' -replace '/', '-')
-          $pkg = "lmflow-$ver-${{ matrix.name }}"
+          $pkg = "lamflow-$ver-${{ matrix.name }}"
           Move-Item sdk $pkg
           Copy-Item LICENSE, README.md $pkg\
           $required = @(
-            "$pkg\include\lmflow\flow.h",
-            "$pkg\include\lmflow\gpu_buffer.h",
-            "$pkg\lib\lmflow_core_static.lib",
-            "$pkg\lib\lmflow_kernels.lib",
-            "$pkg\lib\lmflow.lib",
-            "$pkg\lib\lmflow_core.lib",
-            "$pkg\lib\lmflow_cli.lib",
-            "$pkg\bin\lmflow.dll",
-            "$pkg\bin\lmflow_core.dll",
-            "$pkg\bin\lmflow.exe",
-            "$pkg\bin\kernels\liblmflow_cpp_plugin.dll"
+            "$pkg\include\lamflow\flow.h",
+            "$pkg\include\lamflow\gpu_buffer.h",
+            "$pkg\lib\lamflow_core_static.lib",
+            "$pkg\lib\lamflow_kernels.lib",
+            "$pkg\lib\lamflow.lib",
+            "$pkg\lib\lamflow_core.lib",
+            "$pkg\lib\lamflow_cli.lib",
+            "$pkg\bin\lamflow.dll",
+            "$pkg\bin\lamflow_core.dll",
+            "$pkg\bin\lamflow.exe",
+            "$pkg\bin\kernels\liblamflow_cpp_plugin.dll"
           )
           if ('${{ matrix.plugins }}' -eq 'ON') {
             $required += @(
               "$pkg\FFMPEG-ABI.txt",
-              "$pkg\bin\kernels\liblmflow_audio_plugin.dll",
-              "$pkg\bin\kernels\liblmflow_video_plugin.dll"
+              "$pkg\bin\kernels\liblamflow_audio_plugin.dll",
+              "$pkg\bin\kernels\liblamflow_video_plugin.dll"
             )
           } else {
             if (Test-Path "$pkg\FFMPEG-ABI.txt") { throw "unexpected FFMPEG-ABI.txt in base SDK" }
@@ -463,10 +463,10 @@ jobs:
             --out-dir dist/android
           NDK_VER="$(basename "$ANDROID_NDK_LATEST_HOME")"
           REPO_ROOT="$PWD"
-          (cd lmflow/android/smoke-app && ../gradlew :app:assembleDebug \
-            -PlmflowVersion="${VER#v}" \
-            -PlmflowMavenRepo="$REPO_ROOT/dist/android/maven-repo" \
-            -PlmflowNdkVersion="$NDK_VER" \
+          (cd lamflow/android/smoke-app && ../gradlew :app:assembleDebug \
+            -PlamflowVersion="${VER#v}" \
+            -PlamflowMavenRepo="$REPO_ROOT/dist/android/maven-repo" \
+            -PlamflowNdkVersion="$NDK_VER" \
             -PsmokeStl=c++_shared \
             --no-daemon)
       - uses: actions/upload-artifact@v7
@@ -515,9 +515,9 @@ jobs:
         with:
           name: mobile-apple
           path: |
-            dist/apple/CLmFlow-*.xcframework.zip
-            dist/apple/CLmFlow-*.xcframework.zip.sha256
-            dist/apple/lmflow-*-apple-swiftpm.zip
+            dist/apple/CLamFlow-*.xcframework.zip
+            dist/apple/CLamFlow-*.xcframework.zip.sha256
+            dist/apple/lamflow-*-apple-swiftpm.zip
           overwrite: true
 
   # 阶段 1：汇总所有候选构建产物并生成权威 SHA256SUMS.txt，供发布前兼容性矩阵门禁消费。
@@ -690,8 +690,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: rust-lang/crates-io-auth-action@v1
         id: crates-io-auth
-      - name: 发布 lmflow crate
-        working-directory: lmflow/core
+      - name: 发布 lamflow crate
+        working-directory: lamflow/core
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
         run: cargo publish --locked

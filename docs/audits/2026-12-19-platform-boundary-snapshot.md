@@ -18,60 +18,60 @@ Generated/vendor code is excluded: `third_party/**`, build outputs, `target/**`,
 
 Reviewed or directly exercised in the lifecycle, memory-safety, Python-lifecycle, and config/schema batches:
 
-- `lmflow/core/src/block.rs`
-- `lmflow/core/src/config.rs`
-- `lmflow/core/src/context.rs`
-- `lmflow/core/src/expand.rs`
-- `lmflow/core/src/ffi/context.rs`
-- `lmflow/core/src/ffi/graph/diagnostics.rs`
-- `lmflow/core/src/ffi/graph/input_poller.rs`
-- `lmflow/core/src/ffi/graph/lifecycle.rs`
-- `lmflow/core/src/ffi/graph/mod.rs`
-- `lmflow/core/src/ffi/graph/observer.rs`
-- `lmflow/core/src/ffi/kernel.rs`
-- `lmflow/core/src/ffi/kernel_runner.rs`
-- `lmflow/core/src/ffi/packet.rs`
-- `lmflow/core/src/graph.rs`
-- `lmflow/core/src/graph/admission.rs`
-- `lmflow/core/src/graph/backpressure.rs`
-- `lmflow/core/src/graph/build.rs`
-- `lmflow/core/src/graph/introspect.rs`
-- `lmflow/core/src/graph/lifecycle.rs`
-- `lmflow/core/src/graph/node.rs`
-- `lmflow/core/src/graph/poller.rs`
-- `lmflow/core/src/graph/scheduler.rs`
-- `lmflow/core/src/graph/subscription.rs`
-- `lmflow/core/src/kernel.rs`
-- `lmflow/core/src/kernel_api.rs`
-- `lmflow/core/src/kernel_runner.rs`
-- `lmflow/core/src/metadata.rs`
-- `lmflow/core/src/packet.rs`
-- `lmflow/core/src/runtime.rs`
-- `lmflow/core/src/trace.rs`
+- `lamflow/core/src/block.rs`
+- `lamflow/core/src/config.rs`
+- `lamflow/core/src/context.rs`
+- `lamflow/core/src/expand.rs`
+- `lamflow/core/src/ffi/context.rs`
+- `lamflow/core/src/ffi/graph/diagnostics.rs`
+- `lamflow/core/src/ffi/graph/input_poller.rs`
+- `lamflow/core/src/ffi/graph/lifecycle.rs`
+- `lamflow/core/src/ffi/graph/mod.rs`
+- `lamflow/core/src/ffi/graph/observer.rs`
+- `lamflow/core/src/ffi/kernel.rs`
+- `lamflow/core/src/ffi/kernel_runner.rs`
+- `lamflow/core/src/ffi/packet.rs`
+- `lamflow/core/src/graph.rs`
+- `lamflow/core/src/graph/admission.rs`
+- `lamflow/core/src/graph/backpressure.rs`
+- `lamflow/core/src/graph/build.rs`
+- `lamflow/core/src/graph/introspect.rs`
+- `lamflow/core/src/graph/lifecycle.rs`
+- `lamflow/core/src/graph/node.rs`
+- `lamflow/core/src/graph/poller.rs`
+- `lamflow/core/src/graph/scheduler.rs`
+- `lamflow/core/src/graph/subscription.rs`
+- `lamflow/core/src/kernel.rs`
+- `lamflow/core/src/kernel_api.rs`
+- `lamflow/core/src/kernel_runner.rs`
+- `lamflow/core/src/metadata.rs`
+- `lamflow/core/src/packet.rs`
+- `lamflow/core/src/runtime.rs`
+- `lamflow/core/src/trace.rs`
 
 Inventoried but not independently re-reviewed in this batch:
 
-- `lmflow/core/src/buffer_pool.rs`
-- `lmflow/core/src/diagnostic.rs`
-- `lmflow/core/src/dot.rs`
-- `lmflow/core/src/executor.rs`
-- `lmflow/core/src/executor/delegating.rs`
-- `lmflow/core/src/executor/platform.rs`
-- `lmflow/core/src/executor/stats.rs`
-- `lmflow/core/src/executor/thread_pool.rs`
-- `lmflow/core/src/ffi/mat.rs`
-- `lmflow/core/src/ffi/mod.rs`
-- `lmflow/core/src/graph/admission_tests.rs` (test support)
-- `lmflow/core/src/graph/dot/mod.rs`
-- `lmflow/core/src/graph/dot/snapshot.rs`
-- `lmflow/core/src/graph/dot/theme.rs`
-- `lmflow/core/src/graph/lifecycle_tests.rs` (test support)
-- `lmflow/core/src/invocation.rs`
-- `lmflow/core/src/lib.rs`
-- `lmflow/core/src/lifecycle.rs`
-- `lmflow/core/src/mat.rs`
-- `lmflow/core/src/status.rs`
-- `lmflow/core/src/timestamp.rs`
+- `lamflow/core/src/buffer_pool.rs`
+- `lamflow/core/src/diagnostic.rs`
+- `lamflow/core/src/dot.rs`
+- `lamflow/core/src/executor.rs`
+- `lamflow/core/src/executor/delegating.rs`
+- `lamflow/core/src/executor/platform.rs`
+- `lamflow/core/src/executor/stats.rs`
+- `lamflow/core/src/executor/thread_pool.rs`
+- `lamflow/core/src/ffi/mat.rs`
+- `lamflow/core/src/ffi/mod.rs`
+- `lamflow/core/src/graph/admission_tests.rs` (test support)
+- `lamflow/core/src/graph/dot/mod.rs`
+- `lamflow/core/src/graph/dot/snapshot.rs`
+- `lamflow/core/src/graph/dot/theme.rs`
+- `lamflow/core/src/graph/lifecycle_tests.rs` (test support)
+- `lamflow/core/src/invocation.rs`
+- `lamflow/core/src/lib.rs`
+- `lamflow/core/src/lifecycle.rs`
+- `lamflow/core/src/mat.rs`
+- `lamflow/core/src/status.rs`
+- `lamflow/core/src/timestamp.rs`
 
 Reason: outside the concrete defect batches; no new independent invariant review was performed here.
 
@@ -79,74 +79,74 @@ Reason: outside the concrete defect batches; no new independent invariant review
 
 Reviewed:
 
-- `lmflow/include/lmflow/flow.h`
-- `lmflow/include/lmflow/flow.hpp`
-- `lmflow/include/lmflow/plugin.h`
-- `lmflow/include/lmflow/plugin.hpp`
+- `lamflow/include/lamflow/flow.h`
+- `lamflow/include/lamflow/flow.hpp`
+- `lamflow/include/lamflow/plugin.h`
+- `lamflow/include/lamflow/plugin.hpp`
 
 Evidence: v5 ABI migration (#418), packet typing/destructor containment (#420), lifecycle and option-array C APIs (#418/#420). The native C fixture and external C++ consumer are built in CI.
 
 Not independently re-reviewed in this batch:
 
-- `lmflow/core/src/ffi/mat.rs` and the full external-buffer callback matrix.
+- `lamflow/core/src/ffi/mat.rs` and the full external-buffer callback matrix.
 - Every C++ SDK consumer configuration and ABI-layout permutation.
 
 ### C++ kernels — 39 `.cc` files and 10 internal headers
 
 Directly changed or re-reviewed in this or the immediately preceding reset batch:
 
-- `lmflow/cpp/kernels/affine.cc`
-- `lmflow/cpp/kernels/cast.cc`
-- `lmflow/cpp/kernels/clamp.cc`
-- `lmflow/cpp/kernels/invert.cc`
-- `lmflow/cpp/kernels/reduce.cc`
-- `lmflow/cpp/kernels/sum.cc`
-- `lmflow/cpp/kernels/buffer_util.hpp`
-- `lmflow/cpp/kernels/audio/audio_capture.cc`
-- `lmflow/cpp/kernels/audio/audio_encode.cc`
-- `lmflow/cpp/kernels/audio/audio_file_read.cc`
-- `lmflow/cpp/kernels/audio/audio_file_write.cc`
-- `lmflow/cpp/kernels/video/video_capture.cc`
-- `lmflow/cpp/kernels/video/video_encode.cc`
-- `lmflow/cpp/kernels/video/video_file_read.cc`
-- `lmflow/cpp/kernels/video/video_file_write.cc`
-- `lmflow/cpp/kernels/video/media_mux.cc`
-- `lmflow/cpp/kernels/ffmpeg/audio_ffmpeg.hpp`
-- `lmflow/cpp/kernels/ffmpeg/video_ffmpeg.hpp`
-- `lmflow/cpp/kernels/cv/image_sequence_read.cc`
-- `lmflow/cpp/kernels/cv/image_sequence_write.cc`
-- `lmflow/cpp/kernels/range_source.cc`
+- `lamflow/cpp/kernels/affine.cc`
+- `lamflow/cpp/kernels/cast.cc`
+- `lamflow/cpp/kernels/clamp.cc`
+- `lamflow/cpp/kernels/invert.cc`
+- `lamflow/cpp/kernels/reduce.cc`
+- `lamflow/cpp/kernels/sum.cc`
+- `lamflow/cpp/kernels/buffer_util.hpp`
+- `lamflow/cpp/kernels/audio/audio_capture.cc`
+- `lamflow/cpp/kernels/audio/audio_encode.cc`
+- `lamflow/cpp/kernels/audio/audio_file_read.cc`
+- `lamflow/cpp/kernels/audio/audio_file_write.cc`
+- `lamflow/cpp/kernels/video/video_capture.cc`
+- `lamflow/cpp/kernels/video/video_encode.cc`
+- `lamflow/cpp/kernels/video/video_file_read.cc`
+- `lamflow/cpp/kernels/video/video_file_write.cc`
+- `lamflow/cpp/kernels/video/media_mux.cc`
+- `lamflow/cpp/kernels/ffmpeg/audio_ffmpeg.hpp`
+- `lamflow/cpp/kernels/ffmpeg/video_ffmpeg.hpp`
+- `lamflow/cpp/kernels/cv/image_sequence_read.cc`
+- `lamflow/cpp/kernels/cv/image_sequence_write.cc`
+- `lamflow/cpp/kernels/range_source.cc`
 
 Inventoried but not independently re-reviewed in this batch:
 
-- `lmflow/cpp/kernels/compute_scalar.cc`
-- `lmflow/cpp/kernels/filter.cc`
-- `lmflow/cpp/kernels/mux.cc`
-- `lmflow/cpp/kernels/passthrough.cc`
-- `lmflow/cpp/kernels/scale.cc`
-- `lmflow/cpp/kernels/sink.cc`
-- `lmflow/cpp/kernels/split.cc`
-- `lmflow/cpp/kernels/zip.cc`
-- `lmflow/cpp/kernels/cv/crop.cc`
-- `lmflow/cpp/kernels/cv/flip.cc`
-- `lmflow/cpp/kernels/cv/image_buffer.cc`
-- `lmflow/cpp/kernels/cv/image_decode.cc`
-- `lmflow/cpp/kernels/cv/image_encode.cc`
-- `lmflow/cpp/kernels/cv/image_geometry.cc`
-- `lmflow/cpp/kernels/cv/image_io.cc`
-- `lmflow/cpp/kernels/cv/image_read.cc`
-- `lmflow/cpp/kernels/cv/resize.cc`
-- `lmflow/cpp/kernels/cv/image_to_ascii.cc`
-- `lmflow/cpp/kernels/cv/image_write.cc`
-- `lmflow/cpp/kernels/cv/image_sequence.hpp`
-- `lmflow/cpp/kernels/cv/image_io.hpp`
-- `lmflow/cpp/kernels/cv/image_geometry.hpp`
-- `lmflow/cpp/kernels/cv/image_buffer.hpp`
-- `lmflow/cpp/kernels/integer_util.hpp`
-- `lmflow/cpp/kernels/kernel_api.hpp`
-- `lmflow/cpp/kernels/ffmpeg/ffmpeg_common.hpp`
-- `lmflow/cpp/kernels/audio/audio_decode.cc`
-- `lmflow/cpp/kernels/video/video_decode.cc`
+- `lamflow/cpp/kernels/compute_scalar.cc`
+- `lamflow/cpp/kernels/filter.cc`
+- `lamflow/cpp/kernels/mux.cc`
+- `lamflow/cpp/kernels/passthrough.cc`
+- `lamflow/cpp/kernels/scale.cc`
+- `lamflow/cpp/kernels/sink.cc`
+- `lamflow/cpp/kernels/split.cc`
+- `lamflow/cpp/kernels/zip.cc`
+- `lamflow/cpp/kernels/cv/crop.cc`
+- `lamflow/cpp/kernels/cv/flip.cc`
+- `lamflow/cpp/kernels/cv/image_buffer.cc`
+- `lamflow/cpp/kernels/cv/image_decode.cc`
+- `lamflow/cpp/kernels/cv/image_encode.cc`
+- `lamflow/cpp/kernels/cv/image_geometry.cc`
+- `lamflow/cpp/kernels/cv/image_io.cc`
+- `lamflow/cpp/kernels/cv/image_read.cc`
+- `lamflow/cpp/kernels/cv/resize.cc`
+- `lamflow/cpp/kernels/cv/image_to_ascii.cc`
+- `lamflow/cpp/kernels/cv/image_write.cc`
+- `lamflow/cpp/kernels/cv/image_sequence.hpp`
+- `lamflow/cpp/kernels/cv/image_io.hpp`
+- `lamflow/cpp/kernels/cv/image_geometry.hpp`
+- `lamflow/cpp/kernels/cv/image_buffer.hpp`
+- `lamflow/cpp/kernels/integer_util.hpp`
+- `lamflow/cpp/kernels/kernel_api.hpp`
+- `lamflow/cpp/kernels/ffmpeg/ffmpeg_common.hpp`
+- `lamflow/cpp/kernels/audio/audio_decode.cc`
+- `lamflow/cpp/kernels/video/video_decode.cc`
 
 Reason: no new source-level boundary review beyond existing tests and prior batch changes.
 
@@ -154,11 +154,11 @@ Reason: no new source-level boundary review beyond existing tests and prior batc
 
 Reviewed:
 
-- `lmflow/python/src/bindings.cc`
-- `lmflow/python/src/python_callback.cc`
-- `lmflow/python/src/python_callback.h`
-- `lmflow/python/src/kernel_plugin.cc`
-- `lmflow/python/src/kernel_plugin.h`
+- `lamflow/python/src/bindings.cc`
+- `lamflow/python/src/python_callback.cc`
+- `lamflow/python/src/python_callback.h`
+- `lamflow/python/src/kernel_plugin.cc`
+- `lamflow/python/src/kernel_plugin.h`
 
 Evidence: #386/#385 callback and runner serialization (#420), #382/#387/#388/#389 lifetime fixes (#421), NumPy alias-policy regression (this branch). Python kernel plugin DLL search behavior on Windows remains outside #380/#381, whose scope is the CLI loader.
 
@@ -166,41 +166,41 @@ Evidence: #386/#385 callback and runner serialization (#420), #382/#387/#388/#38
 
 Reviewed or directly exercised:
 
-- `lmflow/adapters/opencl/include/lmflow/opencl.hpp`
-- `lmflow/adapters/opencl/tests/opencl_test.cc`
-- `lmflow/adapters/opencl/tests/failure_test.cc`
-- `lmflow/adapters/vulkan/include/lmflow/vulkan.hpp` (v5 migration and prior adapter tests)
-- `lmflow/adapters/vulkan/tests/failure_test.cc`
-- `lmflow/adapters/vulkan/tests/construction_failure_test.cc`
-- `lmflow/adapters/vulkan/tests/exception_test.cc`
-- `lmflow/adapters/opencv/include/lmflow/opencv.hpp` (inventory only; not independently re-reviewed)
+- `lamflow/adapters/opencl/include/lamflow/opencl.hpp`
+- `lamflow/adapters/opencl/tests/opencl_test.cc`
+- `lamflow/adapters/opencl/tests/failure_test.cc`
+- `lamflow/adapters/vulkan/include/lamflow/vulkan.hpp` (v5 migration and prior adapter tests)
+- `lamflow/adapters/vulkan/tests/failure_test.cc`
+- `lamflow/adapters/vulkan/tests/construction_failure_test.cc`
+- `lamflow/adapters/vulkan/tests/exception_test.cc`
+- `lamflow/adapters/opencv/include/lamflow/opencv.hpp` (inventory only; not independently re-reviewed)
 
 Inventoried but not independently re-reviewed in this batch:
 
-- `lmflow/adapters/opencl/kernels/affine.cc`
-- `lmflow/adapters/opencl/kernels/bridge.cc`
-- `lmflow/adapters/opencl/kernels/resize.cc`
-- `lmflow/adapters/opencl/benchmarks/opencl_bench.cc`
-- `lmflow/adapters/opencl/tests/chain_test.cc`
-- `lmflow/adapters/opencl/tests/pool_test.cc`
-- `lmflow/adapters/opencl/tests/resize_test.cc`
-- `lmflow/adapters/opencl/tests/consumer/main.cc`
-- `lmflow/adapters/vulkan/kernels/affine.cc`
-- `lmflow/adapters/vulkan/kernels/bridge.cc`
-- `lmflow/adapters/vulkan/kernels/resize.cc`
-- `lmflow/adapters/vulkan/shaders/affine.comp`
-- `lmflow/adapters/vulkan/shaders/resize.comp`
-- `lmflow/adapters/vulkan/benchmarks/chain_bench.cc`
-- `lmflow/adapters/vulkan/benchmarks/vulkan_bench.cc`
-- `lmflow/adapters/vulkan/tests/chain_test.cc`
-- `lmflow/adapters/vulkan/tests/pool_test.cc`
-- `lmflow/adapters/vulkan/tests/resize_test.cc`
-- `lmflow/adapters/vulkan/tests/vulkan_test.cc`
-- `lmflow/adapters/vulkan/tests/consumer/main.cc`
-- `lmflow/adapters/vulkan/tests/scale.comp`
-- `lmflow/adapters/vulkan/tools/embed_spv.py`
-- `lmflow/adapters/opencv/tests/opencv_test.cc`
-- `lmflow/adapters/opencv/tests/consumer/main.cc`
+- `lamflow/adapters/opencl/kernels/affine.cc`
+- `lamflow/adapters/opencl/kernels/bridge.cc`
+- `lamflow/adapters/opencl/kernels/resize.cc`
+- `lamflow/adapters/opencl/benchmarks/opencl_bench.cc`
+- `lamflow/adapters/opencl/tests/chain_test.cc`
+- `lamflow/adapters/opencl/tests/pool_test.cc`
+- `lamflow/adapters/opencl/tests/resize_test.cc`
+- `lamflow/adapters/opencl/tests/consumer/main.cc`
+- `lamflow/adapters/vulkan/kernels/affine.cc`
+- `lamflow/adapters/vulkan/kernels/bridge.cc`
+- `lamflow/adapters/vulkan/kernels/resize.cc`
+- `lamflow/adapters/vulkan/shaders/affine.comp`
+- `lamflow/adapters/vulkan/shaders/resize.comp`
+- `lamflow/adapters/vulkan/benchmarks/chain_bench.cc`
+- `lamflow/adapters/vulkan/benchmarks/vulkan_bench.cc`
+- `lamflow/adapters/vulkan/tests/chain_test.cc`
+- `lamflow/adapters/vulkan/tests/pool_test.cc`
+- `lamflow/adapters/vulkan/tests/resize_test.cc`
+- `lamflow/adapters/vulkan/tests/vulkan_test.cc`
+- `lamflow/adapters/vulkan/tests/consumer/main.cc`
+- `lamflow/adapters/vulkan/tests/scale.comp`
+- `lamflow/adapters/vulkan/tools/embed_spv.py`
+- `lamflow/adapters/opencv/tests/opencv_test.cc`
+- `lamflow/adapters/opencv/tests/consumer/main.cc`
 
 Generated Vulkan SPIR-V headers and all CMake consumer files are build artifacts/configuration, not independent production modules; CMake files were inventoried but not line-by-line audited.
 
@@ -210,7 +210,7 @@ Reviewed:
 
 - `.github/workflows/ci.yml`
 - Root `CMakeLists.txt` and component CMake registration as exercised by builds.
-- `lmflow/benchmarks/README.md`, `repeat_benchmark.py`, `compare_reports.py`, `native_throughput.cc`, `python_throughput.py` (inventory and CI-smoke assessment only).
+- `lamflow/benchmarks/README.md`, `repeat_benchmark.py`, `compare_reports.py`, `native_throughput.cc`, `python_throughput.py` (inventory and CI-smoke assessment only).
 
 Not completed:
 
@@ -239,7 +239,7 @@ Not completed:
 - Deterministic regressions cover old-run send/Poller isolation, waiter accounting, multi-output preflight, batch queue/bound snapshot consistency, Python runner serialization, and callback last-reference destruction.
 - Repeated evidence from prior batches: admission/Graph-drop/Poller 50/50; lifecycle/C ABI/plugin 10/10; Python lifecycle/packet/embedded reinit 20/20; memory-safety concurrency tests 20–50 repetitions.
 - This branch repeated numeric boundary, buffer utility, OpenCL failure, and NumPy adoption tests 20/20 each.
-- Local C++ ASan/UBSan: `numeric_boundary_test`, `buffer_util_test`, and `lmflow_opencl_failure_test` passed 3/3 with `ASAN_OPTIONS=detect_leaks=0` and `UBSAN_OPTIONS=halt_on_error=1`.
+- Local C++ ASan/UBSan: `numeric_boundary_test`, `buffer_util_test`, and `lamflow_opencl_failure_test` passed 3/3 with `ASAN_OPTIONS=detect_leaks=0` and `UBSAN_OPTIONS=halt_on_error=1`.
 - CI TSan is required; ASan and Miri are advisory `continue-on-error` jobs. Their success is useful evidence but not a complete proof.
 
 ## Backend qualification status

@@ -1,0 +1,188 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+if(NOT TARGET lamflow::core_static)
+  add_library(lamflow::core_static STATIC IMPORTED)
+  set_target_properties(lamflow::core_static PROPERTIES
+    IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/lib/@LAMFLOW_CORE_INSTALL_FILENAME@"
+    INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/include")
+  target_link_libraries(lamflow::core_static INTERFACE Threads::Threads)
+  if(WIN32)
+    # Keep the installed static target in sync with the build-tree Rust dependencies.
+    target_link_libraries(lamflow::core_static INTERFACE kernel32 ntdll userenv ws2_32 dbghelp synchronization)
+  else()
+    target_link_libraries(lamflow::core_static INTERFACE ${CMAKE_DL_LIBS} m)
+  endif()
+  if(MSVC)
+    target_compile_options(lamflow::core_static INTERFACE /MD)
+  endif()
+endif()
+
+if(NOT TARGET lamflow::kernels)
+  add_library(lamflow::kernels_archive STATIC IMPORTED)
+  set_target_properties(lamflow::kernels_archive PROPERTIES
+    IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/lib/@CMAKE_STATIC_LIBRARY_PREFIX@lamflow_kernels@CMAKE_STATIC_LIBRARY_SUFFIX@"
+    INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/include")
+  target_link_libraries(lamflow::kernels_archive INTERFACE lamflow::core_static)
+  add_library(lamflow::kernels INTERFACE IMPORTED)
+  if(MSVC)
+    target_link_libraries(lamflow::kernels INTERFACE lamflow::kernels_archive)
+    target_link_options(lamflow::kernels INTERFACE
+      "/WHOLEARCHIVE:$<TARGET_FILE:lamflow::kernels_archive>")
+  elseif(APPLE)
+    target_link_libraries(lamflow::kernels INTERFACE lamflow::kernels_archive)
+    target_link_options(lamflow::kernels INTERFACE
+      "SHELL:-Wl,-force_load,$<TARGET_FILE:lamflow::kernels_archive>")
+  else()
+    target_link_libraries(lamflow::kernels INTERFACE lamflow::core_static)
+    target_link_options(lamflow::kernels INTERFACE
+      "SHELL:-Wl,--whole-archive $<TARGET_FILE:lamflow::kernels_archive> -Wl,--no-whole-archive")
+  endif()
+endif()
+
+if(@LAMFLOW_BUILD_SHARED_LIBS@)
+  if(NOT TARGET lamflow::core)
+    add_library(lamflow::core SHARED IMPORTED)
+    if(WIN32)
+      set_target_properties(lamflow::core PROPERTIES
+        IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/bin/lamflow_core@CMAKE_SHARED_LIBRARY_SUFFIX@"
+        IMPORTED_IMPLIB "${PACKAGE_PREFIX_DIR}/lib/lamflow_core@CMAKE_IMPORT_LIBRARY_SUFFIX@")
+    else()
+      set_target_properties(lamflow::core PROPERTIES
+        IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/lib/@CMAKE_SHARED_LIBRARY_PREFIX@lamflow_core@CMAKE_SHARED_LIBRARY_SUFFIX@")
+    endif()
+    set_target_properties(lamflow::core PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/include")
+  endif()
+
+  if(NOT TARGET lamflow::lamflow)
+    add_library(lamflow::lamflow SHARED IMPORTED)
+    if(WIN32)
+      set_target_properties(lamflow::lamflow PROPERTIES
+        IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/bin/lamflow@CMAKE_SHARED_LIBRARY_SUFFIX@"
+        IMPORTED_IMPLIB "${PACKAGE_PREFIX_DIR}/lib/lamflow@CMAKE_IMPORT_LIBRARY_SUFFIX@")
+    else()
+      set_target_properties(lamflow::lamflow PROPERTIES
+        IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/lib/@CMAKE_SHARED_LIBRARY_PREFIX@lamflow@CMAKE_SHARED_LIBRARY_SUFFIX@")
+    endif()
+    set_target_properties(lamflow::lamflow PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/include")
+  endif()
+else()
+  if(NOT TARGET lamflow::core)
+    add_library(lamflow::core INTERFACE IMPORTED)
+    target_link_libraries(lamflow::core INTERFACE lamflow::core_static)
+  endif()
+
+  if(NOT TARGET lamflow::lamflow)
+    add_library(lamflow::lamflow INTERFACE IMPORTED)
+    target_link_libraries(lamflow::lamflow INTERFACE lamflow::core_static)
+  endif()
+endif()
+
+if(@LAMFLOW_BUILD_CLI@)
+  if(NOT TARGET lamflow::cli)
+    add_executable(lamflow::cli IMPORTED)
+    set_target_properties(lamflow::cli PROPERTIES
+      IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/bin/lamflow@CMAKE_EXECUTABLE_SUFFIX@")
+  endif()
+  set(LAMFLOW_CLI_EXECUTABLE "${PACKAGE_PREFIX_DIR}/bin/lamflow@CMAKE_EXECUTABLE_SUFFIX@")
+endif()
+
+if(NOT TARGET lamflow::plugin)
+  if(NOT WIN32 OR @LAMFLOW_BUILD_CLI@ OR @LAMFLOW_BUILD_SHARED_LIBS@)
+    add_library(lamflow::plugin INTERFACE IMPORTED)
+    set_target_properties(lamflow::plugin PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/include"
+      INTERFACE_COMPILE_DEFINITIONS "LAMFLOW_KERNEL_PLUGIN=1"
+      INTERFACE_COMPILE_FEATURES "cxx_std_17")
+    if(APPLE)
+      target_link_options(lamflow::plugin INTERFACE "-Wl,-undefined,dynamic_lookup")
+    elseif(WIN32)
+      if(@LAMFLOW_BUILD_CLI@)
+        target_link_libraries(lamflow::plugin INTERFACE "${PACKAGE_PREFIX_DIR}/lib/lamflow_cli.lib")
+      elseif(@LAMFLOW_BUILD_SHARED_LIBS@)
+        target_link_libraries(lamflow::plugin INTERFACE lamflow::core)
+      endif()
+    endif()
+    if(MSVC)
+      target_compile_options(lamflow::plugin INTERFACE /MD)
+    endif()
+  endif()
+endif()
+
+if(NOT COMMAND lamflow_add_plugin)
+  function(lamflow_add_plugin target)
+    if(NOT TARGET lamflow::plugin)
+      message(FATAL_ERROR
+        "lamflow_add_plugin requires lamflow::plugin, which is unavailable in this static-only Windows SDK without LAMFLOW_BUILD_CLI or LAMFLOW_BUILD_SHARED_LIBS")
+    endif()
+    add_library(${target} MODULE ${ARGN})
+    set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    if(APPLE)
+      set_target_properties(${target} PROPERTIES SUFFIX ".dylib")
+    endif()
+    target_link_libraries(${target} PRIVATE lamflow::plugin)
+  endfunction()
+endif()
+
+set(lamflow_opencv_FOUND FALSE)
+if("opencv" IN_LIST lamflow_FIND_COMPONENTS)
+  if(@LAMFLOW_BUILD_OPENCV_ADAPTER@)
+    find_dependency(OpenCV REQUIRED COMPONENTS core)
+    if(NOT TARGET lamflow::opencv)
+      add_library(lamflow::opencv INTERFACE IMPORTED)
+      set_target_properties(lamflow::opencv PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES
+          "${PACKAGE_PREFIX_DIR}/include;${OpenCV_INCLUDE_DIRS}"
+        INTERFACE_LINK_LIBRARIES
+          "lamflow::lamflow;${OpenCV_LIBS}")
+    endif()
+    set(lamflow_opencv_FOUND TRUE)
+  else()
+    set(lamflow_opencv_NOT_FOUND_MESSAGE
+      "This lamflow SDK was built without the optional OpenCV adapter")
+  endif()
+endif()
+
+set(lamflow_opencl_FOUND FALSE)
+if("opencl" IN_LIST lamflow_FIND_COMPONENTS)
+  if(@LAMFLOW_BUILD_OPENCL_ADAPTER@)
+    find_dependency(OpenCL REQUIRED)
+    if(NOT TARGET lamflow::opencl)
+      add_library(lamflow::opencl INTERFACE IMPORTED)
+      set_target_properties(lamflow::opencl PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES
+          "${PACKAGE_PREFIX_DIR}/include"
+        INTERFACE_LINK_LIBRARIES
+          "lamflow::lamflow;OpenCL::OpenCL")
+    endif()
+    set(lamflow_opencl_FOUND TRUE)
+  else()
+    set(lamflow_opencl_NOT_FOUND_MESSAGE
+      "This lamflow SDK was built without the optional OpenCL adapter")
+  endif()
+endif()
+
+set(lamflow_vulkan_FOUND FALSE)
+if("vulkan" IN_LIST lamflow_FIND_COMPONENTS)
+  if(@LAMFLOW_BUILD_VULKAN_ADAPTER@)
+    find_dependency(Vulkan REQUIRED)
+    if(NOT TARGET lamflow::vulkan)
+      add_library(lamflow::vulkan INTERFACE IMPORTED)
+      set_target_properties(lamflow::vulkan PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES
+          "${PACKAGE_PREFIX_DIR}/include"
+        INTERFACE_LINK_LIBRARIES
+          "lamflow::lamflow;Vulkan::Vulkan")
+    endif()
+    set(lamflow_vulkan_FOUND TRUE)
+  else()
+    set(lamflow_vulkan_NOT_FOUND_MESSAGE
+      "This lamflow SDK was built without the optional Vulkan adapter")
+  endif()
+endif()
+
+check_required_components(lamflow)

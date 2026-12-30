@@ -22,14 +22,14 @@ class ReleaseQualificationTests(unittest.TestCase):
             "schema_version": 1,
             "generated_at": "2026-12-27T08:00:00Z",
             "release_candidate": {
-                "repository": "lmflow-ai/lmflow",
+                "repository": "lamflow/lamflow",
                 "tag": "v0.11.0-rc.2",
                 "runtime_version": "0.11.0-rc.2",
                 "source_commit": "a" * 40,
                 "core_abi": 6,
                 "plugin_abi": 3,
                 "is_prerelease": True,
-                "ci_run_url": "https://github.com/lmflow-ai/lmflow/actions/runs/999",
+                "ci_run_url": "https://github.com/lamflow/lamflow/actions/runs/999",
             },
             "summary": {
                 "overall_gate_status": overall,
@@ -39,15 +39,15 @@ class ReleaseQualificationTests(unittest.TestCase):
             },
             "entries": [
                 {
-                    "id": "plugin:lmflow-onnx:rc:linux-x86_64",
-                    "component": "lmflow-ai/lmflow-onnx",
+                    "id": "plugin:lamflow-onnx:rc:linux-x86_64",
+                    "component": "lamflow/lamflow-onnx",
                     "kind": "official_plugin",
                     "gate_tier": "required",
                     "sdk_mode": "rc_artifact",
                     "sdk_version": "v0.11.0-rc.2",
                     "component_ref": "v0.9.0",
                     "component_commit": "b" * 40,
-                    "declared_min_lmflow_version": "0.5.1",
+                    "declared_min_lamflow_version": "0.5.1",
                     "support_status": "runtime_tested",
                     "outcome": "pass",
                 }
@@ -56,7 +56,7 @@ class ReleaseQualificationTests(unittest.TestCase):
         }
 
     def test_generates_json_and_markdown_with_provenance_and_sizes(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="lmflow-rq-test-") as td:
+        with tempfile.TemporaryDirectory(prefix="lamflow-rq-test-") as td:
             d = Path(td)
             matrix_path = d / "compat-matrix-v0.11.0-rc.2.json"
             matrix_path.write_text(json.dumps(self._sample_matrix("pass")), encoding="utf-8")
@@ -66,17 +66,17 @@ class ReleaseQualificationTests(unittest.TestCase):
             h3 = hashlib.sha256(b"xc").hexdigest()
             sums = d / "SHA256SUMS.txt"
             sums.write_text(
-                f"{h1}  lmflow-v0.11.0-rc.2-linux-x86_64.tar.gz\n"
-                f"{h2}  pylmflow-0.11.0rc2-cp312-manylinux_x86_64.whl\n"
-                f"{h3}  CLmFlow-v0.11.0-rc.2.xcframework.zip\n",
+                f"{h1}  lamflow-v0.11.0-rc.2-linux-x86_64.tar.gz\n"
+                f"{h2}  lamflow-0.11.0rc2-cp312-manylinux_x86_64.whl\n"
+                f"{h3}  CLamFlow-v0.11.0-rc.2.xcframework.zip\n",
                 encoding="utf-8",
             )
             sizes = d / "ASSET_SIZES.json"
             sizes.write_text(
                 json.dumps({
-                    "lmflow-v0.11.0-rc.2-linux-x86_64.tar.gz": 10_485_760,
-                    "pylmflow-0.11.0rc2-cp312-manylinux_x86_64.whl": 5_242_880,
-                    "CLmFlow-v0.11.0-rc.2.xcframework.zip": 20_971_520,
+                    "lamflow-v0.11.0-rc.2-linux-x86_64.tar.gz": 10_485_760,
+                    "lamflow-0.11.0rc2-cp312-manylinux_x86_64.whl": 5_242_880,
+                    "CLamFlow-v0.11.0-rc.2.xcframework.zip": 20_971_520,
                 }),
                 encoding="utf-8",
             )
@@ -90,7 +90,7 @@ class ReleaseQualificationTests(unittest.TestCase):
                 "--checksums", str(sums),
                 "--asset-sizes", str(sizes),
                 "--provenance-status", "attested",
-                "--attestation-url", "https://github.com/lmflow-ai/lmflow/attestations/12345",
+                "--attestation-url", "https://github.com/lamflow/lamflow/attestations/12345",
                 "--attestation-id", "12345",
                 "--require-green-gate",
                 "--out-md", str(out_md),
@@ -106,18 +106,18 @@ class ReleaseQualificationTests(unittest.TestCase):
             self.assertEqual(rep["supply_chain"]["provenance_status"], "attested")
 
             md = out_md.read_text(encoding="utf-8")
-            self.assertIn("gh attestation verify <artifact-file> --repo lmflow-ai/lmflow", md)
-            self.assertIn("https://github.com/lmflow-ai/lmflow/attestations/12345", md)
+            self.assertIn("gh attestation verify <artifact-file> --repo lamflow/lamflow", md)
+            self.assertIn("https://github.com/lamflow/lamflow/attestations/12345", md)
             self.assertIn(">=0.5.1", md)
             self.assertIn("#534", md)
 
     def test_require_green_gate_fails_closed_on_red_matrix(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="lmflow-rq-fail-") as td:
+        with tempfile.TemporaryDirectory(prefix="lamflow-rq-fail-") as td:
             d = Path(td)
             matrix_path = d / "compat-matrix-v0.11.0-rc.2.json"
             matrix_path.write_text(json.dumps(self._sample_matrix("fail")), encoding="utf-8")
             sums = d / "SHA256SUMS.txt"
-            sums.write_text(f"{'0' * 64}  lmflow-v0.11.0-rc.2-linux-x86_64.tar.gz\n", encoding="utf-8")
+            sums.write_text(f"{'0' * 64}  lamflow-v0.11.0-rc.2-linux-x86_64.tar.gz\n", encoding="utf-8")
             rc = rq.main([
                 "--tag", "v0.11.0-rc.2",
                 "--commit", "a" * 40,

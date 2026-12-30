@@ -1,0 +1,408 @@
+// lamflow OpenCV adapter 单元测试 —— 需要 OpenCV,并链接引擎库。
+//
+//   g++ -std=c++17 -Iinclude adapters/opencv/tests/opencv_test.cc target/release/liblamflow.a
+//       $(pkg-config --cflags --libs opencv4) -lpthread -ldl -lm -o lamflow_opencv_test
+//   (以上两行是一条命令;这里不用反斜杠续行,免得 -Werror=comment 报「多行注释」)
+//
+// 覆盖:引擎分配、复制输入、零拷贝 adopt、非连续 ROI、CoW 与 owner 生命周期。
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+#include "lamflow/opencv.hpp"
+
+using CvViewResult =
+    decltype(lamflow::CvView(std::declval<const lamflow::Packet&>()));
+static_assert(
+    std::is_same_v<CvViewResult, const cv::Mat>,
+    "CvView is a caller-discipline read-only view; writes require CvMutable");
+
+#define CHECK(condition)                                                        \
+  do {                                                                          \
+    if (!(condition)) {                                                         \
+      std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, \
+                   #condition);                                                 \
+      return EXIT_FAILURE;                                                      \
+    }                                                                           \
+  } while (false)
+
+static void ReleaseExternalBuffer(void*) {}
+
+static lamflow::Packet AdoptExternalBuffer(const LamFlowBuffer& buffer) {
+  lamflow::Packet packet =
+      lamflow::Packet::AdoptBuffer(buffer, &ReleaseExternalBuffer, nullptr);
+  if (packet.IsEmpty()) {
+    const char* error = lamflow_last_error();
+    throw std::runtime_error(std::string("failed to adopt test buffer: ") +
+                             (error ? error : "unknown error"));
+  }
+  return packet;
+}
+
+template <typename F>
+static bool RejectsWith(F&& fn, const std::string& expected) {
+  try {
+    fn();
+  } catch (const std::invalid_argument& error) {
+    return std::string(error.what()).find(expected) != std::string::npos;
+  }
+  return false;
+}
+
+static bool RejectsPacketWithBothViews(const LamFlowBuffer& buffer,
+                                       const std::string& expected) {
+  lamflow::Packet packet = AdoptExternalBuffer(buffer);
+  cv::Mat mutable_view;
+  const bool view_rejected =
+      RejectsWith([&] { (void)lamflow::CvView(packet); }, expected);
+  const bool mutable_rejected =
+      RejectsWith([&] { (void)lamflow::CvMutable(packet, &mutable_view); }, expected);
+  return view_rejected && mutable_rejected;
+}
+
+int main() {
+  // 1) 引擎分配缓冲 -> cv::Mat 写入 -> 只读视图读回
+  {
+    cv::Mat m;
+    lamflow::Packet p = lamflow::NewMatPacket(3, 4, 1, LAMFLOW_DTYPE_U8, &m);
+    CHECK(m.rows == 3 && m.cols == 4 && m.channels() == 1);
+    m.at<uint8_t>(1, 2) = 200;
+    const cv::Mat v = lamflow::CvView(p);
+    CHECK(v.at<uint8_t>(1, 2) == 200);
+  }
+
+  // 2) 连续多通道 Mat -> 包(拷贝)-> 视图,内容逐字节一致
+  {
+    cv::Mat src(2, 3, CV_8UC3);
+    for (int i = 0; i < 2 * 3 * 3; ++i) src.data[i] = static_cast<uint8_t>(i);
+    lamflow::Packet p = lamflow::PacketFromMat(src);
+    const cv::Mat v = lamflow::CvView(p);
+    CHECK(v.rows == 2 && v.cols == 3 && v.channels() == 3);
+    CHECK(std::equal(src.data, src.data + 18, v.data));
+  }
+
+  // 3) 非连续 ROI Mat -> 包:必须按 strides 拷对(引擎侧 N 维 strided copy)
+  {
+    cv::Mat big(4, 4, CV_8UC1);
+    for (int i = 0; i < 16; ++i) big.data[i] = static_cast<uint8_t>(i);
+    cv::Mat roi = big(cv::Rect(1, 1, 2, 2));  // 取中间 2x2:step0=4、cols=2 → 非连续
+    CHECK(!roi.isContinuous());
+    lamflow::Packet p = lamflow::PacketFromMat(roi);
+    const cv::Mat v = lamflow::CvView(p);
+    // big[1..2][1..2] = 值 5,6,9,10
+    CHECK(v.at<uint8_t>(0, 0) == 5 && v.at<uint8_t>(0, 1) == 6);
+    CHECK(v.at<uint8_t>(1, 0) == 9 && v.at<uint8_t>(1, 1) == 10);
+  }
+
+  // 4) 可写 CoW:独占的包应能就地改写
+  {
+    cv::Mat m;
+    lamflow::Packet p = lamflow::NewMatPacket(2, 2, 1, LAMFLOW_DTYPE_U8, &m);
+    m.setTo(0);
+    cv::Mat mut;
+    LamFlowStatus st = lamflow::CvMutable(p, &mut);
+    CHECK(st == LAMFLOW_OK);
+    mut.at<uint8_t>(0, 0) = 42;
+    const cv::Mat v = lamflow::CvView(p);
+    CHECK(v.at<uint8_t>(0, 0) == 42);
+  }
+
+  // 5) 连续 Mat 零拷贝 adopt:地址相同,原 header 释放后 Packet 仍持有 allocation
+  {
+    cv::Mat src(2, 3, CV_8UC3);
+    for (int i = 0; i < 18; ++i) src.data[i] = static_cast<uint8_t>(i + 1);
+    const uint8_t* address = src.data;
+    lamflow::Packet p = lamflow::AdoptMat(std::move(src));
+    CHECK(src.empty());
+    const cv::Mat v = lamflow::CvView(p);
+    CHECK(v.data == address);
+    CHECK(v.at<cv::Vec3b>(1, 2)[2] == 18);
+  }
+
+  // 6) ROI 零拷贝:保留 data 起点和行步长;释放 base/roi header 后 Packet 仍有效
+  {
+    cv::Mat big(4, 5, CV_8UC1);
+    for (int i = 0; i < 20; ++i) big.data[i] = static_cast<uint8_t>(i);
+    cv::Mat roi = big(cv::Rect(1, 1, 3, 2));
+    const uint8_t* address = roi.data;
+    const size_t row_step = roi.step[0];
+    lamflow::Packet p = lamflow::AdoptMat(std::move(roi));
+    big.release();
+    const cv::Mat v = lamflow::CvView(p);
+    CHECK(v.data == address);
+    CHECK(v.step[0] == row_step);
+    CHECK(v.at<uint8_t>(0, 0) == 6 && v.at<uint8_t>(1, 2) == 13);
+  }
+
+  // 7) adopted Mat 是 READONLY:请求可写视图必须 CoW,不能污染仍存在的 alias
+  {
+    cv::Mat src(2, 2, CV_8UC1);
+    src.setTo(7);
+    cv::Mat alias = src;
+    CHECK(alias.u && alias.u->refcount == 2);
+    const uint8_t* source_address = src.data;
+    {
+      lamflow::Packet p = lamflow::AdoptMat(std::move(src));
+      CHECK(alias.u->refcount == 2);
+      cv::Mat mut;
+      CHECK(lamflow::CvMutable(p, &mut) == LAMFLOW_OK);
+      CHECK(mut.data != source_address);
+      CHECK(alias.u->refcount == 1);
+      mut.at<uint8_t>(0, 0) = 99;
+      CHECK(alias.at<uint8_t>(0, 0) == 7);
+      CHECK(lamflow::CvView(p).at<uint8_t>(0, 0) == 99);
+    }
+    CHECK(alias.u->refcount == 1);
+  }
+
+  // 8) 外部裸指针 Mat 没有 OpenCV owner,必须拒绝隐式 adopt
+  {
+    uint8_t bytes[4] = {1, 2, 3, 4};
+    cv::Mat borrowed(2, 2, CV_8UC1, bytes);
+    bool rejected = false;
+    try {
+      (void)lamflow::AdoptMat(std::move(borrowed));
+    } catch (const std::invalid_argument&) {
+      rejected = true;
+    }
+    CHECK(rejected);
+  }
+
+  // 9) 行填充是合法布局:2-D 与 HWC 视图都必须保留行步长
+  {
+    uint8_t storage[128]{};
+    LamFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 2;
+    buffer.dtype = LAMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 4;
+    buffer.strides[0] = 12;
+    buffer.strides[1] = 1;
+    lamflow::Packet packet = AdoptExternalBuffer(buffer);
+    storage[12 + 3] = 31;
+    const cv::Mat view = lamflow::CvView(packet);
+    CHECK(view.rows == 2 && view.cols == 4 && view.step[0] == 12);
+    CHECK(view.at<uint8_t>(1, 3) == 31);
+    cv::Mat mutable_view;
+    CHECK(lamflow::CvMutable(packet, &mutable_view) == LAMFLOW_OK);
+    CHECK(mutable_view.step[0] == 12);
+    mutable_view.at<uint8_t>(0, 2) = 47;
+    CHECK(view.at<uint8_t>(0, 2) == 47);
+
+    buffer.ndim = 3;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 3;
+    buffer.shape[2] = 3;
+    buffer.strides[0] = 16;
+    buffer.strides[1] = 3;
+    buffer.strides[2] = 1;
+    lamflow::Packet color = AdoptExternalBuffer(buffer);
+    const cv::Mat color_view = lamflow::CvView(color);
+    CHECK(color_view.rows == 2 && color_view.cols == 3 && color_view.channels() == 3);
+    CHECK(color_view.step[0] == 16);
+    cv::Mat mutable_color;
+    CHECK(lamflow::CvMutable(color, &mutable_color) == LAMFLOW_OK);
+    CHECK(mutable_color.step[0] == 16);
+  }
+
+  // 10) 2-D 转置布局有非像素步长,必须拒绝
+  {
+    uint8_t storage[32]{};
+    LamFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 2;
+    buffer.dtype = LAMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 3;
+    buffer.strides[0] = 3;
+    buffer.strides[1] = 2;
+    CHECK(RejectsPacketWithBothViews(buffer, "requires stride[1]"));
+  }
+
+  // 11) 负行步长不能转换为 size_t,必须拒绝
+  {
+    uint8_t storage[32]{};
+    LamFlowBuffer buffer{};
+    buffer.data = storage + 4;
+    buffer.ndim = 2;
+    buffer.dtype = LAMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 4;
+    buffer.strides[0] = -4;
+    buffer.strides[1] = 1;
+    CHECK(RejectsPacketWithBothViews(buffer, "non-negative stride[0]"));
+  }
+
+  // 12) 非空视图的零行步长会重叠行,必须拒绝
+  {
+    uint8_t storage[32]{};
+    LamFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 2;
+    buffer.dtype = LAMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 4;
+    buffer.strides[0] = 0;
+    buffer.strides[1] = 1;
+    CHECK(RejectsPacketWithBothViews(buffer, "positive stride[0]"));
+  }
+
+  // 13) 行步长小于打包行字节数会导致行重叠,必须拒绝
+  {
+    uint8_t storage[32]{};
+    LamFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 2;
+    buffer.dtype = LAMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 4;
+    buffer.strides[0] = 3;
+    buffer.strides[1] = 1;
+    CHECK(RejectsPacketWithBothViews(buffer, "smaller than packed row bytes"));
+  }
+
+  // 14) HWC 列之间有填充时,内层步长不再等于像素大小
+  {
+    uint8_t storage[64]{};
+    LamFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 3;
+    buffer.dtype = LAMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 3;
+    buffer.shape[2] = 3;
+    buffer.strides[0] = 16;
+    buffer.strides[1] = 4;
+    buffer.strides[2] = 1;
+    CHECK(RejectsPacketWithBothViews(buffer, "requires stride[1]"));
+  }
+
+  // 15) planar/channel-strided HWC 不是 cv::Mat 的交错布局
+  {
+    uint8_t storage[64]{};
+    LamFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 3;
+    buffer.dtype = LAMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 3;
+    buffer.shape[2] = 3;
+    buffer.strides[0] = 9;
+    buffer.strides[1] = 3;
+    buffer.strides[2] = 3;
+    CHECK(RejectsPacketWithBothViews(buffer, "requires stride[2]"));
+  }
+
+  // 16) OpenCV 无法表示的维度与通道数必须在构造 Mat 前拒绝
+  {
+    uint8_t storage[64]{};
+    LamFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 3;
+    buffer.dtype = LAMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 1;
+    buffer.shape[2] = 1;
+    buffer.strides[0] = 1;
+    buffer.strides[1] = 1;
+    buffer.strides[2] = 1;
+    buffer.shape[0] = static_cast<int64_t>(std::numeric_limits<int>::max()) + 1;
+    CHECK(RejectsPacketWithBothViews(buffer, "shape[0] must fit"));
+
+    buffer.shape[0] = 2;
+    buffer.shape[2] = static_cast<int64_t>(CV_CN_MAX) + 1;
+    buffer.strides[0] = buffer.shape[2];
+    buffer.strides[1] = buffer.shape[2];
+    CHECK(RejectsPacketWithBothViews(buffer, "channel count must be in"));
+  }
+
+  // 17) 合法空视图允许零行步长和空数据指针
+  {
+    LamFlowBuffer buffer{};
+    buffer.ndim = 2;
+    buffer.dtype = LAMFLOW_DTYPE_U8;
+    buffer.shape[1] = 4;
+    buffer.strides[1] = 1;
+    const cv::Mat empty = lamflow::CvWrap(buffer);
+    CHECK(empty.empty() && empty.rows == 0 && empty.cols == 4);
+  }
+
+  // 18) 可变视图与分配接口必须拒绝空输出指针
+  {
+    cv::Mat source(2, 2, CV_8UC1);
+    lamflow::Packet packet = lamflow::PacketFromMat(source);
+    CHECK(lamflow::CvMutable(packet, nullptr) == LAMFLOW_ERR_INVALID_ARG);
+    CHECK(RejectsWith(
+        [&] { (void)lamflow::NewMatPacket(2, 2, 1, LAMFLOW_DTYPE_U8, nullptr); },
+        "must not be null"));
+  }
+
+  // 19) PacketFromMat 只接受二维图像,不能把 N 维 Mat 的 rows/cols(-1)当 shape
+  {
+    const int sizes[3] = {2, 3, 4};
+    const cv::Mat volume(3, sizes, CV_8UC1);
+    CHECK(RejectsWith([&] { (void)lamflow::PacketFromMat(volume); }, "2-D"));
+  }
+
+  // 20) 引擎分配失败必须在包装 cv::Mat 前报告,不能暴露未初始化 out
+  {
+    cv::Mat out;
+    bool rejected = false;
+    try {
+      (void)lamflow::NewMatPacket(1, 1, 1, 999, &out);
+    } catch (const std::runtime_error& error) {
+      rejected = std::string(error.what()).find("NewMatPacket failed") !=
+                 std::string::npos;
+    }
+    CHECK(rejected);
+  }
+
+  // 21) CvView 的只读是调用方契约:它仍别名原始存储,写入必须走 CvMutable 的 CoW。
+  {
+    cv::Mat original;
+    lamflow::Packet packet =
+        lamflow::NewMatPacket(2, 2, 1, LAMFLOW_DTYPE_U8, &original);
+    original.setTo(11);
+    const uint8_t* original_address = original.data;
+
+    const cv::Mat read_only = lamflow::CvView(packet);
+    CHECK(read_only.data == original_address);
+
+    lamflow::Packet shared = packet.Clone();
+    cv::Mat writable;
+    CHECK(lamflow::CvMutable(packet, &writable) == LAMFLOW_OK);
+    CHECK(writable.data != read_only.data);
+    writable.at<uint8_t>(0, 0) = 99;
+
+    // 旧只读视图和 shared 都仍指向原 allocation,不能被 CvMutable 的写入污染。
+    CHECK(read_only.at<uint8_t>(0, 0) == 11);
+    CHECK(lamflow::CvView(shared).at<uint8_t>(0, 0) == 11);
+    CHECK(lamflow::CvView(packet).at<uint8_t>(0, 0) == 99);
+  }
+
+  // 22) PacketFromMat 失败时必须抛异常并带出引擎错误,不能静默返回空 Packet
+  {
+    uint8_t storage[4] = {};
+    cv::Mat broken(2, 2, CV_8UC1, storage);
+    broken.data = nullptr;
+    bool rejected = false;
+    try {
+      (void)lamflow::PacketFromMat(broken);
+    } catch (const std::runtime_error& error) {
+      rejected = std::string(error.what()).find("PacketFromMat failed") !=
+                 std::string::npos;
+    }
+    CHECK(rejected);
+  }
+
+  std::printf("all lamflow OpenCV adapter tests passed\n");
+  return EXIT_SUCCESS;
+}

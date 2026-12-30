@@ -1,19 +1,19 @@
 # C / C++ guide
 
 The engine exposes exactly one stable interface: the **C ABI** declared in
-[`lmflow/flow.h`](https://github.com/lmflow-ai/lmflow/blob/main/lmflow/include/lmflow/flow.h). Everything
+[`lamflow/flow.h`](https://github.com/lamflow/lamflow/blob/main/lamflow/include/lamflow/flow.h). Everything
 else is optional convenience layered on top of it:
 
 | Header | Purpose | Part of the ABI? |
 |---|---|---|
-| [`flow.h`](https://github.com/lmflow-ai/lmflow/blob/main/lmflow/include/lmflow/flow.h) | Core ABI v6 — graphs, packets, kernels, contexts, live options, and unified plugin loading. Pure C, includable from C and C++. | **Yes — frozen for 0.5.x–0.11.x** |
-| [`plugin.h`](https://github.com/lmflow-ai/lmflow/blob/main/lmflow/include/lmflow/plugin.h) | Plugin ABI v3 — versioned entrypoint for runtime-loadable shared-library plugins. | **Yes — frozen for 0.5.x–0.11.x** |
-| [`flow.hpp`](https://github.com/lmflow-ai/lmflow/blob/main/lmflow/include/lmflow/flow.hpp) | Header-only C++ sugar for writing hosts and kernels: `lmflow::Graph`, `Kernel`, `Packet`, `Context`, `Contract`, `KernelRunner`. Zero runtime overhead — built on `flow.h`. | No |
-| [`plugin.hpp`](https://github.com/lmflow-ai/lmflow/blob/main/lmflow/include/lmflow/plugin.hpp) | Header-only C++ helper macros (`LMFLOW_DEFINE_PLUGIN`) for Plugin ABI v3 shared libraries. | No |
-| [`mat.hpp`](https://github.com/lmflow-ai/lmflow/blob/main/lmflow/include/lmflow/mat.hpp) | Header-only RAII for the Rust-native `Mat`: typed views, direct buffer writes, clone/CoW and `Packet` conversion through `LMFlowMat`. | No |
-| [`gpu_buffer.h`](https://github.com/lmflow-ai/lmflow/blob/main/lmflow/include/lmflow/gpu_buffer.h) / [`gpu_buffer.hpp`](https://github.com/lmflow-ai/lmflow/blob/main/lmflow/include/lmflow/gpu_buffer.hpp) | Cross-plugin zero-copy GPU tensor contract (`lmflow.gpu.Buffer`: `VkBuffer`, `DMA-BUF`, `AHardwareBuffer`, `IOSurface`, `cl_mem`). | Additive contract |
-| [`opencv.hpp`](https://github.com/lmflow-ai/lmflow/blob/main/lmflow/adapters/opencv/include/lmflow/opencv.hpp) | Optional OpenCV adapter: `LMFlowBuffer` ↔ `cv::Mat` interop. | No |
-| [`flow_platform_log.hpp`](https://github.com/lmflow-ai/lmflow/blob/main/lmflow/include/lmflow/flow_platform_log.hpp) | Bridge engine logs to logcat / os_log / HiLog in one call. | No |
+| [`flow.h`](https://github.com/lamflow/lamflow/blob/main/lamflow/include/lamflow/flow.h) | Core ABI v6 — graphs, packets, kernels, contexts, live options, and unified plugin loading. Pure C, includable from C and C++. | **Yes — frozen for 0.5.x–0.11.x** |
+| [`plugin.h`](https://github.com/lamflow/lamflow/blob/main/lamflow/include/lamflow/plugin.h) | Plugin ABI v3 — versioned entrypoint for runtime-loadable shared-library plugins. | **Yes — frozen for 0.5.x–0.11.x** |
+| [`flow.hpp`](https://github.com/lamflow/lamflow/blob/main/lamflow/include/lamflow/flow.hpp) | Header-only C++ sugar for writing hosts and kernels: `lamflow::Graph`, `Kernel`, `Packet`, `Context`, `Contract`, `KernelRunner`. Zero runtime overhead — built on `flow.h`. | No |
+| [`plugin.hpp`](https://github.com/lamflow/lamflow/blob/main/lamflow/include/lamflow/plugin.hpp) | Header-only C++ helper macros (`LAMFLOW_DEFINE_PLUGIN`) for Plugin ABI v3 shared libraries. | No |
+| [`mat.hpp`](https://github.com/lamflow/lamflow/blob/main/lamflow/include/lamflow/mat.hpp) | Header-only RAII for the Rust-native `Mat`: typed views, direct buffer writes, clone/CoW and `Packet` conversion through `LamFlowMat`. | No |
+| [`gpu_buffer.h`](https://github.com/lamflow/lamflow/blob/main/lamflow/include/lamflow/gpu_buffer.h) / [`gpu_buffer.hpp`](https://github.com/lamflow/lamflow/blob/main/lamflow/include/lamflow/gpu_buffer.hpp) | Cross-plugin zero-copy GPU tensor contract (`lamflow.gpu.Buffer`: `VkBuffer`, `DMA-BUF`, `AHardwareBuffer`, `IOSurface`, `cl_mem`). | Additive contract |
+| [`opencv.hpp`](https://github.com/lamflow/lamflow/blob/main/lamflow/adapters/opencv/include/lamflow/opencv.hpp) | Optional OpenCV adapter: `LamFlowBuffer` ↔ `cv::Mat` interop. | No |
+| [`flow_platform_log.hpp`](https://github.com/lamflow/lamflow/blob/main/lamflow/include/lamflow/flow_platform_log.hpp) | Bridge engine logs to logcat / os_log / HiLog in one call. | No |
 
 You can write both hosts and kernels against raw `flow.h` if you prefer; `flow.hpp` exists so you
 do not have to hand-write function-pointer vtables.
@@ -21,21 +21,21 @@ do not have to hand-write function-pointer vtables.
 ## Getting the library
 
 Each tagged release ships per-platform SDK archives — Linux x86_64 / aarch64, macOS arm64,
-Windows x64, iOS arm64, Android arm64 (plus Android Prefab AAR and Apple `CLmFlow.xcframework`):
+Windows x64, iOS arm64, Android arm64 (plus Android Prefab AAR and Apple `CLamFlow.xcframework`):
 
 ```text
-lmflow-v0.11.0-linux-x86_64/
-├── include/lmflow/   flow.h · flow.hpp · plugin.h · plugin.hpp · mat.hpp · gpu_buffer.{h,hpp} · flow_platform_log.hpp
-└── lib/              liblmflow_core.a · liblmflow_kernels.a · liblmflow.so
+lamflow-v0.11.0-linux-x86_64/
+├── include/lamflow/   flow.h · flow.hpp · plugin.h · plugin.hpp · mat.hpp · gpu_buffer.{h,hpp} · flow_platform_log.hpp
+└── lib/              liblamflow_core.a · liblamflow_kernels.a · liblamflow.so
 ```
 
-Prefer the installed `lmflow::kernels` target when the host needs bundled kernels. It carries
+Prefer the installed `lamflow::kernels` target when the host needs bundled kernels. It carries
 the core archive, base/image kernel archive, system libraries, and the platform-specific option
-that preserves every static kernel registrar. `lmflow::lmflow` is core-only:
+that preserves every static kernel registrar. `lamflow::lamflow` is core-only:
 
 ```cmake
-find_package(lmflow REQUIRED)
-target_link_libraries(my_host PRIVATE lmflow::kernels)
+find_package(lamflow REQUIRED)
+target_link_libraries(my_host PRIVATE lamflow::kernels)
 ```
 
 When invoking the linker directly, retain the entire kernels archive explicitly:
@@ -43,17 +43,17 @@ When invoking the linker directly, retain the entire kernels archive explicitly:
 ```bash
 # Linux / ELF
 g++ -std=c++17 -Iinclude my_host.cc \
-  -Wl,--whole-archive lib/liblmflow_kernels.a -Wl,--no-whole-archive \
-  lib/liblmflow_core.a -lpthread -ldl -lm -o my_host
+  -Wl,--whole-archive lib/liblamflow_kernels.a -Wl,--no-whole-archive \
+  lib/liblamflow_core.a -lpthread -ldl -lm -o my_host
 
 # macOS / iOS
 clang++ -std=c++17 -Iinclude my_host.cc \
-  -Wl,-force_load,lib/liblmflow_kernels.a lib/liblmflow_core.a \
+  -Wl,-force_load,lib/liblamflow_kernels.a lib/liblamflow_core.a \
   -lpthread -o my_host
 
 # MSVC
-cl /std:c++17 /Iinclude my_host.cc lib\lmflow_kernels.lib \
-  lib\lmflow_core_static.lib /link /WHOLEARCHIVE:lib\lmflow_kernels.lib
+cl /std:c++17 /Iinclude my_host.cc lib\lamflow_kernels.lib \
+  lib\lamflow_core_static.lib /link /WHOLEARCHIVE:lib\lamflow_kernels.lib
 ```
 
 ### With CMake
@@ -64,15 +64,15 @@ Building from the repository installs a `find_package` config:
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build
-cmake --install build --prefix /opt/lmflow
+cmake --install build --prefix /opt/lamflow
 ```
 
 Consumers then need only:
 
 ```cmake
-find_package(lmflow REQUIRED)
-target_link_libraries(my_app PRIVATE lmflow::kernels) # core + static bundled base/image kernels
-# target_link_libraries(my_app PRIVATE lmflow::lmflow) # core only
+find_package(lamflow REQUIRED)
+target_link_libraries(my_app PRIVATE lamflow::kernels) # core + static bundled base/image kernels
+# target_link_libraries(my_app PRIVATE lamflow::lamflow) # core only
 ```
 
 The imported target carries the include directory, the static library, and the system libraries it
@@ -81,78 +81,78 @@ needs, so nothing else has to be spelled out.
 ### Building the library directly
 
 ```bash
-cd lmflow/core
+cd lamflow/core
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
-  -DLMFLOW_BUILD_SHARED_LIBS=ON
+  -DLAMFLOW_BUILD_SHARED_LIBS=ON
 cmake --build build
-# → build/liblmflow_core.so + build/liblmflow.so; headers are in lmflow/include/lmflow
+# → build/liblamflow_core.so + build/liblamflow.so; headers are in lamflow/include/lamflow
 ```
 
 The core Cargo crate never compiles C++. The root CMake build always builds the bundled
-base/image kernel archive as `liblmflow_kernels.a`; CLI and Python hosts load the equivalent
-`liblmflow_cpp_plugin` instead. Enable `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` to build the optional
+base/image kernel archive as `liblamflow_kernels.a`; CLI and Python hosts load the equivalent
+`liblamflow_cpp_plugin` instead. Enable `LAMFLOW_BUILD_FFMPEG_PLUGINS=ON` to build the optional
 audio/video kernels as plugins against FFmpeg development libraries installed on the build host.
 
 ## ABI version checking
 
 ```c
 #if 0 /* illustrative */
-#define LMFLOW_ABI_VERSION 6u
+#define LAMFLOW_ABI_VERSION 6u
 #endif
-uint32_t lmflow_abi_version(void);
+uint32_t lamflow_abi_version(void);
 ```
 
 When you **dynamically** link, a header/library version mismatch silently corrupts struct layouts.
 Check it at startup:
 
 ```c
-if (lmflow_abi_version() != LMFLOW_ABI_VERSION) {
-  fprintf(stderr, "ABI mismatch: lib=%u header=%u\n", lmflow_abi_version(), LMFLOW_ABI_VERSION);
+if (lamflow_abi_version() != LAMFLOW_ABI_VERSION) {
+  fprintf(stderr, "ABI mismatch: lib=%u header=%u\n", lamflow_abi_version(), LAMFLOW_ABI_VERSION);
   return 1;
 }
 ```
 
-`lmflow_graph_new()` also verifies it internally and returns `NULL` on mismatch.
+`lamflow_graph_new()` also verifies it internally and returns `NULL` on mismatch.
 
 ## Conventions
 
 Four rules govern the whole ABI:
 
-1. Functions returning `LMFlowStatus` return `0` (`LMFLOW_OK`) on success.
+1. Functions returning `LamFlowStatus` return `0` (`LAMFLOW_OK`) on success.
 2. A `const char*` you pass **in** is only read for the duration of the call; the engine copies
    whatever it needs to keep.
 3. A `const char*` returned **to** you is owned by the engine. Never `free` it. Lifetimes are noted
    per function — most are valid as long as the graph is.
-4. `LMFlowContext*` and `LMFlowContract*` are valid **only inside the callback that received them**.
+4. `LamFlowContext*` and `LamFlowContract*` are valid **only inside the callback that received them**.
    Never store them.
 
 ### Status codes
 
 | Code | Value | Meaning |
 |---|---|---|
-| `LMFLOW_OK` | 0 | success |
-| `LMFLOW_ERR_INVALID_ARG` | 1 | illegal config or argument (undefined port name, invalid topology) |
-| `LMFLOW_ERR_NOT_FOUND` | 2 | name lookup failed (kernel not registered, no such port) |
-| `LMFLOW_ERR_KERNEL` | 3 | a kernel callback returned failure or threw |
-| `LMFLOW_ERR_PANIC` | 4 | caught by the engine's `catch_unwind` backstop |
-| `LMFLOW_ERR_WOULD_BLOCK` | 5 | non-blocking call: queue full, or nothing available |
-| `LMFLOW_ERR_TIMEOUT` | 6 | a call with a timeout timed out |
-| `LMFLOW_ERR_CANCELLED` | 7 | the graph was cancelled |
-| `LMFLOW_ERR_CLOSED` | 8 | port already closed, or graph already terminated |
-| `LMFLOW_ERR_ABI` | 9 | ABI version mismatch |
-| `LMFLOW_ERR_UNSUPPORTED` | 10 | the config used a feature this version does not implement |
-| `LMFLOW_ERR_STATE` | 11 | the graph's state forbids this operation (start twice, send before start) |
+| `LAMFLOW_OK` | 0 | success |
+| `LAMFLOW_ERR_INVALID_ARG` | 1 | illegal config or argument (undefined port name, invalid topology) |
+| `LAMFLOW_ERR_NOT_FOUND` | 2 | name lookup failed (kernel not registered, no such port) |
+| `LAMFLOW_ERR_KERNEL` | 3 | a kernel callback returned failure or threw |
+| `LAMFLOW_ERR_PANIC` | 4 | caught by the engine's `catch_unwind` backstop |
+| `LAMFLOW_ERR_WOULD_BLOCK` | 5 | non-blocking call: queue full, or nothing available |
+| `LAMFLOW_ERR_TIMEOUT` | 6 | a call with a timeout timed out |
+| `LAMFLOW_ERR_CANCELLED` | 7 | the graph was cancelled |
+| `LAMFLOW_ERR_CLOSED` | 8 | port already closed, or graph already terminated |
+| `LAMFLOW_ERR_ABI` | 9 | ABI version mismatch |
+| `LAMFLOW_ERR_UNSUPPORTED` | 10 | the config used a feature this version does not implement |
+| `LAMFLOW_ERR_STATE` | 11 | the graph's state forbids this operation (start twice, send before start) |
 
-`LMFLOW_ERR_UNSUPPORTED` is deliberate: configuration asking for something unimplemented is
+`LAMFLOW_ERR_UNSUPPORTED` is deliberate: configuration asking for something unimplemented is
 **rejected loudly** instead of silently ignored. Quietly doing less than the config asked for is the
 one failure mode you cannot debug from the outside.
 
 ```c
-const char* lmflow_last_error(void);              /* thread-local */
-const char* lmflow_graph_last_error(LMFlowGraph*); /* per graph */
+const char* lamflow_last_error(void);              /* thread-local */
+const char* lamflow_graph_last_error(LamFlowGraph*); /* per graph */
 ```
 
-`lmflow_last_error()` is **thread-local and only valid until this thread's next `lmflow_*` call**.
+`lamflow_last_error()` is **thread-local and only valid until this thread's next `lamflow_*` call**.
 Read it only after you have seen a non-zero status or a `NULL` handle — the success path does not
 promise to clear it.
 
@@ -163,7 +163,7 @@ attached before `start`.
 
 ```c
 #include <cstdio>
-#include "lmflow/flow.h"
+#include "lamflow/flow.h"
 
 static const char* kConfig = R"(
 nodes:
@@ -181,49 +181,49 @@ output_ports: ["output2"]
 
 #define CHECK(expr)                                                                \
   do {                                                                             \
-    LMFlowStatus st_ = (expr);                                                     \
-    if (st_ != LMFLOW_OK) {                                                        \
-      fprintf(stderr, "%s failed: %d (%s)\n", #expr, st_, lmflow_last_error());    \
+    LamFlowStatus st_ = (expr);                                                     \
+    if (st_ != LAMFLOW_OK) {                                                        \
+      fprintf(stderr, "%s failed: %d (%s)\n", #expr, st_, lamflow_last_error());    \
       return 1;                                                                    \
     }                                                                              \
   } while (0)
 
 int main(void) {
-  if (lmflow_abi_version() != LMFLOW_ABI_VERSION) return 1;
+  if (lamflow_abi_version() != LAMFLOW_ABI_VERSION) return 1;
 
-  LMFlowGraph* graph = lmflow_graph_new();
-  if (!graph) { fprintf(stderr, "%s\n", lmflow_last_error()); return 1; }
+  LamFlowGraph* graph = lamflow_graph_new();
+  if (!graph) { fprintf(stderr, "%s\n", lamflow_last_error()); return 1; }
 
-  CHECK(lmflow_graph_init_from_yaml(graph, kConfig));
+  CHECK(lamflow_graph_init_from_yaml(graph, kConfig));
 
-  LMFlowPoller* poller = lmflow_graph_add_poller(graph, "output2");  /* before start */
-  if (!poller) { fprintf(stderr, "%s\n", lmflow_last_error()); return 1; }
+  LamFlowPoller* poller = lamflow_graph_add_poller(graph, "output2");  /* before start */
+  if (!poller) { fprintf(stderr, "%s\n", lamflow_last_error()); return 1; }
 
-  CHECK(lmflow_graph_start(graph));
+  CHECK(lamflow_graph_start(graph));
 
-  LMFlowInput* in = lmflow_graph_input(graph, "input1");   /* handle: no per-packet lookup */
+  LamFlowInput* in = lamflow_graph_input(graph, "input1");   /* handle: no per-packet lookup */
 
   for (int i = 0; i < 10; ++i) {
-    CHECK(lmflow_input_send(in, lmflow_packet_from_i64(i, i)));
+    CHECK(lamflow_input_send(in, lamflow_packet_from_i64(i, i)));
 
-    LMFlowPacket out{};
-    LMFlowStatus poll_status = lmflow_poller_next_status(poller, &out);
-    if (poll_status == LMFLOW_ERR_CLOSED) break;          /* normal stream end */
-    if (poll_status != LMFLOW_OK) {
-      fprintf(stderr, "poller failed: %s\n", lmflow_last_error());
+    LamFlowPacket out{};
+    LamFlowStatus poll_status = lamflow_poller_next_status(poller, &out);
+    if (poll_status == LAMFLOW_ERR_CLOSED) break;          /* normal stream end */
+    if (poll_status != LAMFLOW_OK) {
+      fprintf(stderr, "poller failed: %s\n", lamflow_last_error());
       break;
     }
     int64_t v = 0;
-    if (lmflow_packet_as_i64(&out, &v)) printf("out: %lld\n", (long long)v);
-    lmflow_packet_drop(&out);                              /* transferred to you — must drop */
+    if (lamflow_packet_as_i64(&out, &v)) printf("out: %lld\n", (long long)v);
+    lamflow_packet_drop(&out);                              /* transferred to you — must drop */
   }
 
-  lmflow_graph_close_all_inputs(graph);
-  CHECK(lmflow_graph_wait_done(graph));
+  lamflow_graph_close_all_inputs(graph);
+  CHECK(lamflow_graph_wait_done(graph));
 
-  lmflow_input_free(in);
-  lmflow_poller_free(poller);
-  lmflow_graph_free(graph);
+  lamflow_input_free(in);
+  lamflow_poller_free(poller);
+  lamflow_graph_free(graph);
   return 0;
 }
 ```
@@ -231,31 +231,31 @@ int main(void) {
 Construction and control:
 
 ```c
-LMFlowGraph* lmflow_graph_new(void);
-LMFlowStatus lmflow_graph_init_from_yaml(LMFlowGraph*, const char* yaml);
-LMFlowStatus lmflow_graph_init_from_yaml_file(LMFlowGraph*, const char* path);
-LMFlowStatus lmflow_graph_start(LMFlowGraph*);
-LMFlowStatus lmflow_graph_reset(LMFlowGraph*);
-LMFlowStatus lmflow_graph_shutdown(LMFlowGraph*);
-void         lmflow_graph_free(LMFlowGraph*);
+LamFlowGraph* lamflow_graph_new(void);
+LamFlowStatus lamflow_graph_init_from_yaml(LamFlowGraph*, const char* yaml);
+LamFlowStatus lamflow_graph_init_from_yaml_file(LamFlowGraph*, const char* path);
+LamFlowStatus lamflow_graph_start(LamFlowGraph*);
+LamFlowStatus lamflow_graph_reset(LamFlowGraph*);
+LamFlowStatus lamflow_graph_shutdown(LamFlowGraph*);
+void         lamflow_graph_free(LamFlowGraph*);
 ```
 
 `init_from_yaml_file` is the one that supports `include:`, because relative paths can only be
 resolved against a real file.
 
 Feeding input — the handle form avoids a name lookup per packet. The handle is caller-owned and
-keeps the engine alive; release it with `lmflow_input_free`, even if the graph was freed first:
+keeps the engine alive; release it with `lamflow_input_free`, even if the graph was freed first:
 
 ```c
-LMFlowInput*  lmflow_graph_input(LMFlowGraph*, const char* port);
-LMFlowStatus  lmflow_input_send(LMFlowInput*, LMFlowPacket pkt);      /* blocks at the watermark */
-LMFlowStatus  lmflow_input_try_send(LMFlowInput*, LMFlowPacket pkt);  /* WOULD_BLOCK if full */
-void          lmflow_input_close(LMFlowInput*);
-void          lmflow_input_free(LMFlowInput*);
+LamFlowInput*  lamflow_graph_input(LamFlowGraph*, const char* port);
+LamFlowStatus  lamflow_input_send(LamFlowInput*, LamFlowPacket pkt);      /* blocks at the watermark */
+LamFlowStatus  lamflow_input_try_send(LamFlowInput*, LamFlowPacket pkt);  /* WOULD_BLOCK if full */
+void          lamflow_input_close(LamFlowInput*);
+void          lamflow_input_free(LamFlowInput*);
 
-LMFlowStatus  lmflow_graph_add_packet(LMFlowGraph*, const char* port, LMFlowPacket pkt); /* by name */
-LMFlowStatus  lmflow_graph_close_input(LMFlowGraph*, const char* port);
-void          lmflow_graph_close_all_inputs(LMFlowGraph*);
+LamFlowStatus  lamflow_graph_add_packet(LamFlowGraph*, const char* port, LamFlowPacket pkt); /* by name */
+LamFlowStatus  lamflow_graph_close_input(LamFlowGraph*, const char* port);
+void          lamflow_graph_close_all_inputs(LamFlowGraph*);
 ```
 
 Graph input ports are the **only** place the engine applies back-pressure. Internal edges are
@@ -265,13 +265,13 @@ DAG. Memory is instead constrained by per-port `input_queues` (cooperative `bloc
 Termination is: close the inputs, then wait for the pipeline to drain.
 
 ```c
-void         lmflow_graph_cancel(LMFlowGraph*);
-LMFlowStatus lmflow_graph_wait_done(LMFlowGraph*);
-LMFlowStatus lmflow_graph_wait_done_timeout(LMFlowGraph*, int64_t timeout_ms);
-LMFlowStatus lmflow_graph_wait_until_idle(LMFlowGraph*);
-LMFlowStatus lmflow_graph_wait_until_idle_timeout(LMFlowGraph*, int64_t timeout_ms);
-void         lmflow_graph_pause(LMFlowGraph*);
-void         lmflow_graph_resume(LMFlowGraph*);
+void         lamflow_graph_cancel(LamFlowGraph*);
+LamFlowStatus lamflow_graph_wait_done(LamFlowGraph*);
+LamFlowStatus lamflow_graph_wait_done_timeout(LamFlowGraph*, int64_t timeout_ms);
+LamFlowStatus lamflow_graph_wait_until_idle(LamFlowGraph*);
+LamFlowStatus lamflow_graph_wait_until_idle_timeout(LamFlowGraph*, int64_t timeout_ms);
+void         lamflow_graph_pause(LamFlowGraph*);
+void         lamflow_graph_resume(LamFlowGraph*);
 ```
 
 `cancel` is cooperative. The engine has no way to preempt a kernel that is already running — see
@@ -280,10 +280,10 @@ Normal/Error/Cancelled termination is immutable: a late cancellation cannot repl
 or error result, and `wait_done` returns that claimed result. `pause` / `resume` are no-ops during
 start/reset/shutdown transitions, so an old run's control cannot leak into the next run.
 
-`lmflow_graph_shutdown` returns `LMFLOW_OK` on success, `LMFLOW_ERR_KERNEL` when the cleanup report
-contains EndRun/Shutdown failures (recording the first cleanup failure in `lmflow_last_error()`
-while `lmflow_graph_cleanup_report_json()` retains every failure), or the lifecycle error code when
-shutdown cannot proceed (also with details in `lmflow_last_error()`).
+`lamflow_graph_shutdown` returns `LAMFLOW_OK` on success, `LAMFLOW_ERR_KERNEL` when the cleanup report
+contains EndRun/Shutdown failures (recording the first cleanup failure in `lamflow_last_error()`
+while `lamflow_graph_cleanup_report_json()` retains every failure), or the lifecycle error code when
+shutdown cannot proceed (also with details in `lamflow_last_error()`).
 
 The C++ RAII wrapper keeps `start()` explicit: pollers, observers and side packets must be attached
 before kernel `Initialize()` / `BeginRun()` callbacks and source scheduling begin. It also provides two unambiguous
@@ -310,38 +310,38 @@ cancellation is cooperative and cannot preempt user code.
 
 ```c
 /* pull */
-LMFlowPoller* lmflow_graph_add_poller(LMFlowGraph*, const char* port);
-LMFlowPoller* lmflow_graph_add_poller_ex(LMFlowGraph*, const char* port, bool observe_timestamp_bounds);
-LMFlowPoller* lmflow_graph_add_poller_bounded(
-    LMFlowGraph*, const char* port, size_t capacity, int overflow_policy);
-LMFlowStatus  lmflow_poller_next_status(LMFlowPoller*, LMFlowPacket* out); /* blocking */
-LMFlowStatus  lmflow_poller_try_next_status(LMFlowPoller*, LMFlowPacket* out); /* non-blocking */
-LMFlowStatus  lmflow_poller_next_timeout(LMFlowPoller*, LMFlowPacket* out, int64_t timeout_ms);
-uint64_t      lmflow_poller_dropped_count(LMFlowPoller*);
-void          lmflow_poller_free(LMFlowPoller*);
+LamFlowPoller* lamflow_graph_add_poller(LamFlowGraph*, const char* port);
+LamFlowPoller* lamflow_graph_add_poller_ex(LamFlowGraph*, const char* port, bool observe_timestamp_bounds);
+LamFlowPoller* lamflow_graph_add_poller_bounded(
+    LamFlowGraph*, const char* port, size_t capacity, int overflow_policy);
+LamFlowStatus  lamflow_poller_next_status(LamFlowPoller*, LamFlowPacket* out); /* blocking */
+LamFlowStatus  lamflow_poller_try_next_status(LamFlowPoller*, LamFlowPacket* out); /* non-blocking */
+LamFlowStatus  lamflow_poller_next_timeout(LamFlowPoller*, LamFlowPacket* out, int64_t timeout_ms);
+uint64_t      lamflow_poller_dropped_count(LamFlowPoller*);
+void          lamflow_poller_free(LamFlowPoller*);
 
 /* push */
-LMFlowStatus lmflow_graph_observe(LMFlowGraph*, const char* port,
-                                  void (*cb)(void* user, LMFlowPacket pkt), void* user);
-LMFlowStatus lmflow_graph_observe_ex(LMFlowGraph*, const char* port, bool observe_timestamp_bounds,
-                                     void (*cb)(void* user, LMFlowPacket pkt), void* user);
+LamFlowStatus lamflow_graph_observe(LamFlowGraph*, const char* port,
+                                  void (*cb)(void* user, LamFlowPacket pkt), void* user);
+LamFlowStatus lamflow_graph_observe_ex(LamFlowGraph*, const char* port, bool observe_timestamp_bounds,
+                                     void (*cb)(void* user, LamFlowPacket pkt), void* user);
 ```
 
-Every poller receive call requires an **empty** output slot: `payload`, `owner`, and `drop_fn` must be null/None. In C, use `LMFlowPacket out = {0};`; in C++, use `LMFlowPacket out{};`. A non-empty slot returns `LMFLOW_ERR_INVALID_ARG` without waiting, dequeuing, dropping, or modifying anything. `timestamp` and `type_id` are ignored when checking emptiness. Drop a received packet before reusing its slot.
+Every poller receive call requires an **empty** output slot: `payload`, `owner`, and `drop_fn` must be null/None. In C, use `LamFlowPacket out = {0};`; in C++, use `LamFlowPacket out{};`. A non-empty slot returns `LAMFLOW_ERR_INVALID_ARG` without waiting, dequeuing, dropping, or modifying anything. `timestamp` and `type_id` are ignored when checking emptiness. Drop a received packet before reusing its slot.
 
-A packet from a poller is **transferred** to you — you must `lmflow_packet_drop` it. A packet handed
+A packet from a poller is **transferred** to you — you must `lamflow_packet_drop` it. A packet handed
 to an observer callback is **borrowed** — you must not. The observer runs on whichever thread
 dispatched the packet, possibly a pool thread, so it must be thread-safe. Callbacks may request
 input closure, including closing all inputs: when the callback is dispatching a graph input,
 closure of any busy input is deferred until its accepted packet has finished dispatching.
 Other graph reentry from observers is unsupported; perform blocking waits outside callbacks.
 
-There is no observer-unregister operation. `lmflow_graph_reset` preserves registrations, so a later
+There is no observer-unregister operation. `lamflow_graph_reset` preserves registrations, so a later
 run may invoke the same callback again. Keep the callback code (including its containing dynamic
 module) and the storage referenced by `user` alive until the graph is finally freed. Before
-`lmflow_graph_free` returns, the engine stops admitting observer callbacks, waits for callbacks
-already executing, and destroys the registrations. Only after `lmflow_graph_free` returns may the
-host unload the callback module or release/reuse `user`. `lmflow_graph_shutdown` performs final
+`lamflow_graph_free` returns, the engine stops admitting observer callbacks, waits for callbacks
+already executing, and destroys the registrations. Only after `lamflow_graph_free` returns may the
+host unload the callback module or release/reuse `user`. `lamflow_graph_shutdown` performs final
 kernel shutdown but does not remove observer registrations; free the graph before reclaiming the
 callback or `user` after shutdown. Retaining Input or Poller handles does not extend this lifetime
 and does not re-enable callbacks after teardown.
@@ -349,34 +349,34 @@ and does not re-enable callbacks after teardown.
 Pass `observe_timestamp_bounds=true` to either `_ex` function to also receive timestamp-bound
 events. A bound event is an empty packet (`payload == NULL`) whose `timestamp` means no later data
 packet on that output can have a timestamp below that value. Bounds are monotonic, follow the data
-they cover, and finish with `LMFLOW_TS_DONE` when the output closes. The default APIs continue to
+they cover, and finish with `LAMFLOW_TS_DONE` when the output closes. The default APIs continue to
 deliver data packets only. Bound events are available on the unbounded `_ex` poller; bounded
 pollers remain data-only so overflow policies such as `LATEST` cannot replace data with metadata.
 
 ```c
-LMFlowPoller* events = lmflow_graph_add_poller_ex(graph, "out", true);
-LMFlowPacket event{};
-while (lmflow_poller_next_status(events, &event) == LMFLOW_OK) {
+LamFlowPoller* events = lamflow_graph_add_poller_ex(graph, "out", true);
+LamFlowPacket event{};
+while (lamflow_poller_next_status(events, &event) == LAMFLOW_OK) {
   if (event.payload == NULL) {
     printf("timestamp bound advanced to %lld\n", (long long)event.timestamp);
   } else {
     /* consume data */
   }
-  lmflow_packet_drop(&event);
+  lamflow_packet_drop(&event);
 }
 ```
 
 Poller queues contribute to the graph's packet watermark and packet/byte diagnostic counters.
-`lmflow_graph_add_poller` creates an unbounded poller. A bounded Poller supports:
+`lamflow_graph_add_poller` creates an unbounded poller. A bounded Poller supports:
 
 | Policy | Behavior at capacity |
 |---|---|
-| `LMFLOW_POLLER_BLOCK` | lossless; waits until another thread drains the Poller |
-| `LMFLOW_POLLER_DROP_OLDEST` | drops the oldest queued packet |
-| `LMFLOW_POLLER_DROP_NEWEST` | rejects the incoming packet |
-| `LMFLOW_POLLER_LATEST` | capacity must be 1; retains only the newest packet |
+| `LAMFLOW_POLLER_BLOCK` | lossless; waits until another thread drains the Poller |
+| `LAMFLOW_POLLER_DROP_OLDEST` | drops the oldest queued packet |
+| `LAMFLOW_POLLER_DROP_NEWEST` | rejects the incoming packet |
+| `LAMFLOW_POLLER_LATEST` | capacity must be 1; retains only the newest packet |
 
-Lossy policies increment `lmflow_poller_dropped_count`. Freeing a Poller unregisters its
+Lossy policies increment `lamflow_poller_dropped_count`. Freeing a Poller unregisters its
 subscription and releases any packets still queued in it.
 
 A node that declares no `executor` runs on the **default executor** — a thread pool sized to the
@@ -396,14 +396,14 @@ nodes:
 ```
 
 A delegating executor owns no threads, so its tasks are only pumped while a host thread is inside a
-blocking call such as `lmflow_poller_next_status` or `lmflow_graph_wait_done`, or calls
-`lmflow_graph_pump_step` / `lmflow_graph_pump_steps`. Delegated tasks are serialized per graph even if several host threads
+blocking call such as `lamflow_poller_next_status` or `lamflow_graph_wait_done`, or calls
+`lamflow_graph_pump_step` / `lamflow_graph_pump_steps`. Delegated tasks are serialized per graph even if several host threads
 enter concurrently, and multiple delegating executors are pumped fairly. Send without ever
 entering the engine and those nodes will not advance.
 
-Event-loop hosts should install `lmflow_graph_set_wakeup_callback`. The callback may run on any
+Event-loop hosts should install `lamflow_graph_set_wakeup_callback`. The callback may run on any
 engine thread, so it must only post a lightweight event (`QMetaObject::invokeMethod`,
-`uv_async_send`, etc.). On the event-loop thread, call `lmflow_graph_pump_step` until it returns
+`uv_async_send`, etc.). On the event-loop thread, call `lamflow_graph_pump_step` until it returns
 false. Wakeups are coalesced and re-arm after the queue is drained.
 
 A graph has only **one** callback slot — installing again replaces the previous callback — and the
@@ -413,23 +413,23 @@ broadcast to them, each re-checking its own condition. Installing a second callb
 silently displaces the first, and the symptom is a graph that quietly stops advancing.
 
 Before writing that broadcaster, check whether you need the slot at all. To consume output, use
-`lmflow_graph_observe` — it already accepts several subscribers per port and is a separate mechanism
+`lamflow_graph_observe` — it already accepts several subscribers per port and is a separate mechanism
 that leaves this slot alone. The trade is its own constraints: register it before
-`lmflow_graph_start`, it **cannot be unregistered** afterwards, and the callback runs inline on the
+`lamflow_graph_start`, it **cannot be unregistered** afterwards, and the callback runs inline on the
 dispatching worker thread with a borrowed packet. Reserve the wakeup slot for what has no dedicated
 subscription API — waiting for the run to finish, or for an input queue to drain.
 
 ```cpp
 struct LoopWake {
-  LMFlowGraph* graph;
+  LamFlowGraph* graph;
   MyEventLoop* loop;
 };
 
 LoopWake wake{graph, &loop};
-lmflow_graph_set_wakeup_callback(graph, [](void* user) {
+lamflow_graph_set_wakeup_callback(graph, [](void* user) {
   auto* wake = static_cast<LoopWake*>(user);
   wake->loop->Post([wake] {
-    while (lmflow_graph_pump_step(wake->graph)) {}
+    while (lamflow_graph_pump_step(wake->graph)) {}
   });
 }, &wake);
 ```
@@ -437,13 +437,13 @@ lmflow_graph_set_wakeup_callback(graph, [](void* user) {
 ### Reset and re-run
 
 ```c
-LMFlowStatus lmflow_graph_reset(LMFlowGraph*);
+LamFlowStatus lamflow_graph_reset(LamFlowGraph*);
 ```
 
 After a graph has terminated, `reset` returns it to a startable state while **keeping initialized
 kernel instances alive** — so a one-off cost such as loading a model is not paid again on the next
 run. The next run executes BeginRun/EndRun without rerunning Initialize. It requires the graph to be terminated and idle; calling it on a running graph returns
-`LMFLOW_ERR_STATE`.
+`LAMFLOW_ERR_STATE`.
 
 ## Packets and ownership
 
@@ -454,22 +454,22 @@ typedef struct {
   int64_t timestamp;
   void* owner;                    /* engine-internal reference handle; NULL = unowned */
   void (*drop_fn)(void* payload); /* engine calls this once when the refcount hits zero */
-} LMFlowPacket;
+} LamFlowPacket;
 ```
 
-**This is the section that prevents leaks and double frees.** A `LMFlowPacket` reaches you in one of
+**This is the section that prevents leaks and double frees.** A `LamFlowPacket` reaches you in one of
 three forms, and what you must do differs in each:
 
 | Form | Where it comes from | Your obligation |
 |---|---|---|
-| **Host-created** (`owner == NULL`) | you filled the struct in yourself, or a `lmflow_packet_from_*` constructor | the engine adopts it when you submit it; if you never submit it, `lmflow_packet_drop` it |
-| **Borrowed** | `lmflow_ctx_input`, `lmflow_ctx_input_at`, `lmflow_ctx_side_packet`, an observer callback argument | **never** drop it or let it outlive the callback/Context; clone it before transferring ownership |
-| **Transferred** | `lmflow_poller_next_status`, `_try_next_status`, `_next_timeout`, `lmflow_kernel_runner_try_next`, `lmflow_ctx_take_input`, `lmflow_ctx_take_input_at`, `lmflow_packet_clone` | you **must** `lmflow_packet_drop` it, or it leaks |
+| **Host-created** (`owner == NULL`) | you filled the struct in yourself, or a `lamflow_packet_from_*` constructor | the engine adopts it when you submit it; if you never submit it, `lamflow_packet_drop` it |
+| **Borrowed** | `lamflow_ctx_input`, `lamflow_ctx_input_at`, `lamflow_ctx_side_packet`, an observer callback argument | **never** drop it or let it outlive the callback/Context; clone it before transferring ownership |
+| **Transferred** | `lamflow_poller_next_status`, `_try_next_status`, `_next_timeout`, `lamflow_kernel_runner_try_next`, `lamflow_ctx_take_input`, `lamflow_ctx_take_input_at`, `lamflow_packet_clone` | you **must** `lamflow_packet_drop` it, or it leaks |
 
 A borrowed packet must **not** be passed directly to an ownership-consuming C API such as
-`lmflow_input_send`, `lmflow_input_try_send`, `lmflow_graph_add_packet`,
-`lmflow_graph_set_side_packet`, `lmflow_kernel_runner_add_input`,
-`lmflow_kernel_runner_set_side_packet`, or `lmflow_ctx_emit`. Call `lmflow_packet_clone` first and
+`lamflow_input_send`, `lamflow_input_try_send`, `lamflow_graph_add_packet`,
+`lamflow_graph_set_side_packet`, `lamflow_kernel_runner_add_input`,
+`lamflow_kernel_runner_set_side_packet`, or `lamflow_ctx_emit`. Call `lamflow_packet_clone` first and
 transfer the owned clone; the original borrowed handle remains valid only for its documented
 callback/Context lifetime. The C++ `flow.hpp` facade is different: `Packet::release` retains a
 borrowed payload automatically before transfer, so C++ callers do not need an explicit clone.
@@ -479,21 +479,21 @@ address item zero only. Use `input_at(i, k)` to borrow another item, `take_input
 transfer it (the remaining items keep their order), and `forward_at(i, k, out)` to forward it.
 
 ```c
-void lmflow_packet_drop(LMFlowPacket* pkt);
+void lamflow_packet_drop(LamFlowPacket* pkt);
 ```
 
 `drop` handles both owned forms correctly: with `owner != NULL` it returns the engine reference (the
 engine calls `drop_fn` when the count reaches zero); with `owner == NULL` it calls `drop_fn`
 directly. It zeroes the struct before invoking any release callback, so a callback that reenters
-`lmflow_packet_drop` observes an empty packet and calling `drop` twice is safe.
+`lamflow_packet_drop` observes an empty packet and calling `drop` twice is safe.
 
 A packet with `payload == NULL` is an empty packet — legal, and used to carry a pure timestamp.
 
 Constructing a packet by hand is a matter of filling the five fields:
 
 ```c
-static LMFlowPacket MakeInt(int value, int64_t ts) {
-  LMFlowPacket p;
+static LamFlowPacket MakeInt(int value, int64_t ts) {
+  LamFlowPacket p;
   p.payload = new int(value);
   p.type_id = 0;                                        /* 0 = don't declare a type */
   p.timestamp = ts;
@@ -510,27 +510,27 @@ still never interprets a payload; they are simply a memory convention both sides
 
 | Constant | Value | Payload |
 |---|---|---|
-| `LMFLOW_TYPE_NONE` | 0 | no type declared, checking skipped |
-| `LMFLOW_TYPE_BYTES` | 1 | one-dimensional byte block |
-| `LMFLOW_TYPE_I64` | 2 | `int64_t` |
-| `LMFLOW_TYPE_F64` | 3 | `double` |
-| `LMFLOW_TYPE_BOOL` | 4 | `bool` |
-| `LMFLOW_TYPE_STR` | 5 | NUL-terminated UTF-8 |
-| `LMFLOW_TYPE_BUFFER` | 6 | N-dimensional strided buffer, see `LMFlowBuffer` |
-| `LMFLOW_TYPE_HOST_OBJECT` | 7 | reserved, **not enabled** in this version |
+| `LAMFLOW_TYPE_NONE` | 0 | no type declared, checking skipped |
+| `LAMFLOW_TYPE_BYTES` | 1 | one-dimensional byte block |
+| `LAMFLOW_TYPE_I64` | 2 | `int64_t` |
+| `LAMFLOW_TYPE_F64` | 3 | `double` |
+| `LAMFLOW_TYPE_BOOL` | 4 | `bool` |
+| `LAMFLOW_TYPE_STR` | 5 | NUL-terminated UTF-8 |
+| `LAMFLOW_TYPE_BUFFER` | 6 | N-dimensional strided buffer, see `LamFlowBuffer` |
+| `LAMFLOW_TYPE_HOST_OBJECT` | 7 | reserved, **not enabled** in this version |
 
 ```c
-LMFlowPacket lmflow_packet_from_bytes(const void* data, size_t len, int64_t ts);
-LMFlowPacket lmflow_packet_from_i64(int64_t value, int64_t ts);
-LMFlowPacket lmflow_packet_from_f64(double value, int64_t ts);
-LMFlowPacket lmflow_packet_from_bool(bool value, int64_t ts);
-LMFlowPacket lmflow_packet_from_str(const char* utf8, int64_t ts);
+LamFlowPacket lamflow_packet_from_bytes(const void* data, size_t len, int64_t ts);
+LamFlowPacket lamflow_packet_from_i64(int64_t value, int64_t ts);
+LamFlowPacket lamflow_packet_from_f64(double value, int64_t ts);
+LamFlowPacket lamflow_packet_from_bool(bool value, int64_t ts);
+LamFlowPacket lamflow_packet_from_str(const char* utf8, int64_t ts);
 
-bool lmflow_packet_as_bytes(const LMFlowPacket*, const void** data, size_t* len);
-bool lmflow_packet_as_i64(const LMFlowPacket*, int64_t* out);
-bool lmflow_packet_as_f64(const LMFlowPacket*, double* out);
-bool lmflow_packet_as_bool(const LMFlowPacket*, bool* out);
-bool lmflow_packet_as_str(const LMFlowPacket*, const char** out);
+bool lamflow_packet_as_bytes(const LamFlowPacket*, const void** data, size_t* len);
+bool lamflow_packet_as_i64(const LamFlowPacket*, int64_t* out);
+bool lamflow_packet_as_f64(const LamFlowPacket*, double* out);
+bool lamflow_packet_as_bool(const LamFlowPacket*, bool* out);
+bool lamflow_packet_as_str(const LamFlowPacket*, const char** out);
 ```
 
 The `as_*` accessors require non-null packet and output pointers (`as_bytes` requires both `data`
@@ -538,10 +538,10 @@ and `len`). They return `false` and set a useful last error on a null pointer, t
 empty packet, leaving output arguments unchanged on failure. Returned pointers stay valid as long
 as the packet does.
 
-The `lmflow_packet_metadata_*` getters likewise return `false` for a missing key or type mismatch.
+The `lamflow_packet_metadata_*` getters likewise return `false` for a missing key or type mismatch.
 They also require a non-NULL output pointer: passing NULL returns `false`, leaves the caller's
-output untouched, and reports the failure through `lmflow_last_error()`. Use
-`lmflow_packet_has_metadata` when only key existence matters.
+output untouched, and reports the failure through `lamflow_last_error()`. Use
+`lamflow_packet_has_metadata` when only key existence matters.
 
 **Why cross-language kernels are restricted to these.** An arbitrary C++ object is an opaque pointer
 to a Python or Rust kernel — it cannot be read, and the mistake only shows up at runtime, in a graph
@@ -552,53 +552,53 @@ images, or `STR` carrying JSON for structured data.
 ### Buffers
 
 ```c
-#define LMFLOW_MAX_DIMS 8
+#define LAMFLOW_MAX_DIMS 8
 
 typedef struct {
   void* data;
-  int64_t shape[LMFLOW_MAX_DIMS];
-  int64_t strides[LMFLOW_MAX_DIMS];   /* in BYTES */
-  int32_t ndim;                       /* 1..LMFLOW_MAX_DIMS */
-  int32_t dtype;                      /* LMFLOW_DTYPE_* */
-  uint32_t flags;                     /* LMFLOW_BUF_FLAG_* */
-  int32_t device;                     /* LMFLOW_DEVICE_CPU */
+  int64_t shape[LAMFLOW_MAX_DIMS];
+  int64_t strides[LAMFLOW_MAX_DIMS];   /* in BYTES */
+  int32_t ndim;                       /* 1..LAMFLOW_MAX_DIMS */
+  int32_t dtype;                      /* LAMFLOW_DTYPE_* */
+  uint32_t flags;                     /* LAMFLOW_BUF_FLAG_* */
+  int32_t device;                     /* LAMFLOW_DEVICE_CPU */
   int64_t reserved[2];                /* zero it */
-} LMFlowBuffer;
+} LamFlowBuffer;
 ```
 
 One N-dimensional descriptor covers images, tensors and audio, with semantics aligned to the numpy
 buffer protocol — rather than separate IMAGE / TENSOR / AUDIO types.
 
 dtypes: `U8`=0, `I8`=1, `U16`=2, `I16`=3, `I32`=4, `I64`=5, `F16`=6, `F32`=7, `F64`=8, with
-`size_t lmflow_dtype_size(int32_t dtype)` returning 0 for an unknown value.
-`LMFLOW_BUF_FLAG_READONLY` is set on views obtained from `lmflow_packet_as_buffer`.
+`size_t lamflow_dtype_size(int32_t dtype)` returning 0 for an unknown value.
+`LAMFLOW_BUF_FLAG_READONLY` is set on views obtained from `lamflow_packet_as_buffer`.
 
-**Always zero the struct before filling it** (`LMFlowBuffer b{};` in C++, `memset` in C). The
+**Always zero the struct before filling it** (`LamFlowBuffer b{};` in C++, `memset` in C). The
 `reserved` fields are a one-time allowance for future growth — most likely describing non-CPU memory
 — so that adding a field does not change `sizeof` and does not break existing binaries.
 
-`lmflow_packet_from_buffer` currently accepts CPU memory only. Before reading `data`, it rejects an
+`lamflow_packet_from_buffer` currently accepts CPU memory only. Before reading `data`, it rejects an
 out-of-range `ndim`, unknown dtype or flag bits, non-zero reserved fields, non-zero unused
 shape/stride entries, null data for a non-empty view, and layouts whose
 address calculations overflow. Negative strides and non-contiguous CPU views remain supported.
 
 ```c
-LMFlowPacket lmflow_packet_new_buffer(int32_t ndim, const int64_t* shape, int32_t dtype,
-                                      int64_t ts, LMFlowBuffer* out);
-LMFlowPacket lmflow_packet_from_buffer(const LMFlowBuffer* src, int64_t ts); /* copies */
-LMFlowPacket lmflow_packet_adopt_buffer(const LMFlowBuffer* src, int64_t ts,
-                                        LMFlowBufferReleaseFn release_fn,
+LamFlowPacket lamflow_packet_new_buffer(int32_t ndim, const int64_t* shape, int32_t dtype,
+                                      int64_t ts, LamFlowBuffer* out);
+LamFlowPacket lamflow_packet_from_buffer(const LamFlowBuffer* src, int64_t ts); /* copies */
+LamFlowPacket lamflow_packet_adopt_buffer(const LamFlowBuffer* src, int64_t ts,
+                                        LamFlowBufferReleaseFn release_fn,
                                         void* user_data); /* zero-copy ownership transfer */
-bool         lmflow_packet_as_buffer(const LMFlowPacket*, LMFlowBuffer* out); /* read-only view */
+bool         lamflow_packet_as_buffer(const LamFlowPacket*, LamFlowBuffer* out); /* read-only view */
 ```
 
-Use `lmflow_packet_adopt_buffer` when an allocator, decoder, camera SDK or tensor runtime already
+Use `lamflow_packet_adopt_buffer` when an allocator, decoder, camera SDK or tensor runtime already
 owns a CPU allocation that should enter the graph without copying. On success, the packet stores the
 descriptor by value and calls `release_fn(user_data)` exactly once when its final clone is released.
 The callback may run on an engine worker thread. On failure no ownership is transferred.
 
 Adopted buffers preserve non-contiguous, negative and zero strides. A writable, exclusively owned
-adopted buffer remains zero-copy through `lmflow_packet_make_mutable_buffer`; a read-only or shared
+adopted buffer remains zero-copy through `lamflow_packet_make_mutable_buffer`; a read-only or shared
 buffer is copied into packed engine storage before mutation. `BufferTryElementCount` validates
 `ndim`, non-negative dimensions and multiplication overflow before returning a count;
 `BufferElementCount` returns 0 for an invalid layout. `BufferIsContiguous` performs the same shape
@@ -609,21 +609,21 @@ validation and rejects stride arithmetic overflow rather than wrapping.
 `Mat` is the Rust-native typed API over a `BUFFER` payload, not a new packet type. The first version
 supports CPU 2D `[H,W]` and 3D HWC `[H,W,C]` layouts, positive-stride ROIs, clone/CoW and
 `Packet` conversion. Rust owns the storage and lifetime; C and C++ access it through an opaque
-`LMFlowMat` handle plus the existing `LMFlowBuffer` descriptor. The default engine and CLI do not
+`LamFlowMat` handle plus the existing `LamFlowBuffer` descriptor. The default engine and CLI do not
 depend on OpenCV, FFmpeg or any image codec.
 
 ```cpp
-#include <lmflow/mat.hpp>
+#include <lamflow/mat.hpp>
 
 int64_t shape[] = {2, 3, 3};
-lmflow::Mat image = lmflow::Mat::New(3, shape, LMFLOW_DTYPE_U8);
+lamflow::Mat image = lamflow::Mat::New(3, shape, LAMFLOW_DTYPE_U8);
 {
   auto view = image.MutableView();
   auto* bytes = static_cast<uint8_t*>(view.data());
   // Write directly into the Rust-owned allocation through view.data().
   bytes[0] = 255;
 }
-lmflow::Packet packet = image.ToPacket(); // type_id == LMFLOW_TYPE_BUFFER
+lamflow::Packet packet = image.ToPacket(); // type_id == LAMFLOW_TYPE_BUFFER
 ```
 
 `Mat::View` and `Mat::MutableView` are lightweight, non-owning views. A read-only view is valid
@@ -646,15 +646,15 @@ Finish the view first, then clone:
   auto* bytes = static_cast<uint8_t*>(view.data());
   bytes[0] = 255;
 } // exclusive borrow ends here
-lmflow::Mat copy = image.Clone(); // valid: later mutation of either Mat triggers CoW
+lamflow::Mat copy = image.Clone(); // valid: later mutation of either Mat triggers CoW
 ```
 
-The C ABI has the same exclusive-borrow contract for `lmflow_mat_make_mutable_buffer`. Internally,
+The C ABI has the same exclusive-borrow contract for `lamflow_mat_make_mutable_buffer`. Internally,
 adopted read-only or shared storage may be released while copy-on-write detaches the Mat. If that
 `release_fn` reenters the same Mat handle, clone/read/mutable/to-packet calls fail safely. A reentrant
-`lmflow_mat_free` is a documented no-op: it neither destroys the handle nor schedules its destruction.
-The handle remains usable after `lmflow_mat_make_mutable_buffer` returns, and the caller must issue a
-second `lmflow_mat_free` after the operation returns and any returned view is no longer used. This
+`lamflow_mat_free` is a documented no-op: it neither destroys the handle nor schedules its destruction.
+The handle remains usable after `lamflow_mat_make_mutable_buffer` returns, and the caller must issue a
+second `lamflow_mat_free` after the operation returns and any returned view is no longer used. This
 reentrancy protection does not relax the caller's obligation to end an external mutable view before
 any other Mat access.
 
@@ -663,13 +663,13 @@ failure; the underlying C function leaves the raw packet owned by its caller unt
 succeeds. The equivalent C functions are:
 
 ```c
-LMFlowMat* lmflow_mat_new(int32_t ndim, const int64_t* shape, int32_t dtype);
-LMFlowMat* lmflow_mat_from_packet(LMFlowPacket* pkt); /* consumes only on success */
-LMFlowMat* lmflow_mat_clone(const LMFlowMat* mat);
-void       lmflow_mat_free(LMFlowMat* mat);
-LMFlowStatus lmflow_mat_as_buffer(const LMFlowMat* mat, LMFlowBuffer* out);
-LMFlowStatus lmflow_mat_make_mutable_buffer(LMFlowMat* mat, LMFlowBuffer* out);
-LMFlowPacket lmflow_mat_to_packet(LMFlowMat* mat); /* consumes mat */
+LamFlowMat* lamflow_mat_new(int32_t ndim, const int64_t* shape, int32_t dtype);
+LamFlowMat* lamflow_mat_from_packet(LamFlowPacket* pkt); /* consumes only on success */
+LamFlowMat* lamflow_mat_clone(const LamFlowMat* mat);
+void       lamflow_mat_free(LamFlowMat* mat);
+LamFlowStatus lamflow_mat_as_buffer(const LamFlowMat* mat, LamFlowBuffer* out);
+LamFlowStatus lamflow_mat_make_mutable_buffer(LamFlowMat* mat, LamFlowBuffer* out);
+LamFlowPacket lamflow_mat_to_packet(LamFlowMat* mat); /* consumes mat */
 ```
 
 A C++ image decoder can fill a `MutableView` directly, avoiding an intermediate `cv::Mat`. The
@@ -678,20 +678,20 @@ optional OpenCV adapter remains available when an application already uses `cv::
 ### Copy-on-write
 
 ```c
-LMFlowPacket lmflow_packet_clone(const LMFlowPacket* pkt);   /* refcount++, no data copy */
-LMFlowStatus lmflow_packet_make_mutable_buffer(LMFlowPacket* pkt, LMFlowBuffer* out);
-LMFlowStatus lmflow_packet_make_mutable_bytes(LMFlowPacket* pkt, void** data, size_t* len);
+LamFlowPacket lamflow_packet_clone(const LamFlowPacket* pkt);   /* refcount++, no data copy */
+LamFlowStatus lamflow_packet_make_mutable_buffer(LamFlowPacket* pkt, LamFlowBuffer* out);
+LamFlowStatus lamflow_packet_make_mutable_bytes(LamFlowPacket* pkt, void** data, size_t* len);
 ```
 
 Payloads are immutable and shared; mutation goes through copy-on-write.
-`lmflow_packet_make_mutable_buffer` supports only engine-allocated or adopted `BUFFER` payloads;
-writable `BYTES` payloads must use `lmflow_packet_make_mutable_bytes`. Other builtin or custom
+`lamflow_packet_make_mutable_buffer` supports only engine-allocated or adopted `BUFFER` payloads;
+writable `BYTES` payloads must use `lamflow_packet_make_mutable_bytes`. Other builtin or custom
 payloads do not provide a writable `BUFFER` view.
 
 **The rule that makes buffer mutation actually zero-copy: take the input first, then make it
 mutable.**
 
-`lmflow_packet_clone` also accepts a structurally empty ownerless packet, preserving its timestamp
+`lamflow_packet_clone` also accepts a structurally empty ownerless packet, preserving its timestamp
 and type without taking ownership of any allocation. An ownerless packet that still carries a
 payload or a release callback is foreign and cannot be cloned.
 
@@ -702,9 +702,9 @@ handle and observe it as temporarily empty. The original or copied packet is res
 failure; any different value inserted by the callback is released during restoration.
 
 ```cpp
-lmflow::Packet p = cc.TakeInput(0);      // now the sole reference
-LMFlowBuffer buf{};
-if (p.MakeMutableBuffer(&buf) != LMFLOW_OK) return cc.Fail("input 0 is not a buffer");
+lamflow::Packet p = cc.TakeInput(0);      // now the sole reference
+LamFlowBuffer buf{};
+if (p.MakeMutableBuffer(&buf) != LAMFLOW_OK) return cc.Fail("input 0 is not a buffer");
 // ... write through buf.data in place, no copy ...
 cc.Emit(0, std::move(p));
 ```
@@ -716,19 +716,19 @@ is exactly what stops one branch from corrupting another.
 
 ## C++ RAII host API
 
-Include `lmflow/flow.hpp` when the host itself should own a graph. `Graph`, `Input`, `Poller`, and
+Include `lamflow/flow.hpp` when the host itself should own a graph. `Graph`, `Input`, `Poller`, and
 `Packet` are move-only wrappers: constructors acquire an engine handle and destructors release it,
 including during exception unwinding.
 
 ```cpp
-#include "lmflow/flow.hpp"
+#include "lamflow/flow.hpp"
 
-lmflow::Graph graph = lmflow::Graph::from_yaml(yaml);
-lmflow::Poller poller = graph.add_poller("out");
-lmflow::Input input = graph.input("in");
+lamflow::Graph graph = lamflow::Graph::from_yaml(yaml);
+lamflow::Poller poller = graph.add_poller("out");
+lamflow::Input input = graph.input("in");
 
 if (!graph.start().ok()) throw std::runtime_error(graph.last_error());
-if (!input.send(lmflow::Packet::FromI64(42).At(1)).ok())
+if (!input.send(lamflow::Packet::FromI64(42).At(1)).ok())
   throw std::runtime_error(graph.last_error());
 
 if (auto packet = poller.next_timeout(100)) {
@@ -739,10 +739,10 @@ input.close();
 graph.wait_done();
 ```
 
-The `Graph` constructor checks `lmflow_abi_version()` against `LMFLOW_ABI_VERSION` before creating
+The `Graph` constructor checks `lamflow_abi_version()` against `LAMFLOW_ABI_VERSION` before creating
 the handle. `input()` and `add_poller*()` intentionally are non-`const`: both register or create
 graph-owned handles. `try_send(Packet)` returns `true` only when accepted; `false` means
-`LMFLOW_ERR_WOULD_BLOCK` and the packet has already been consumed/dropped by the C ABI, so it cannot
+`LAMFLOW_ERR_WOULD_BLOCK` and the packet has already been consumed/dropped by the C ABI, so it cannot
 be retried. Other failures throw with the engine's last-error text. `Poller::next_timeout(ms)` returns
 an empty `std::optional` on timeout or closed output and throws for other errors.
 
@@ -759,10 +759,10 @@ only once; BeginRun/EndRun output is emitted for each run and obeys internal que
 `KernelRunner` follows the same contract, including implicit Initialize/BeginRun when needed.
 Its `try_next` queue can return Initialize output once, then BeginRun/Process/EndRun output in run
 order. Queued output may remain available across run boundaries; Shutdown output is discarded.
-The raw C `lmflow_kernel_runner_try_next` output pointer must be non-NULL and point to an
-initialized, structurally empty `LMFlowPacket` (`payload == NULL`, `owner == NULL`,
-`drop_fn == NULL`; for example, `LMFlowPacket out = {0};`). Passing `NULL` or a non-empty slot
-returns `LMFLOW_ERR_INVALID_ARG` without modifying or releasing the old packet and without consuming
+The raw C `lamflow_kernel_runner_try_next` output pointer must be non-NULL and point to an
+initialized, structurally empty `LamFlowPacket` (`payload == NULL`, `owner == NULL`,
+`drop_fn == NULL`; for example, `LamFlowPacket out = {0};`). Passing `NULL` or a non-empty slot
+returns `LAMFLOW_ERR_INVALID_ARG` without modifying or releasing the old packet and without consuming
 the next queued output; timestamp/type metadata alone does not make a slot non-empty.
 Resetting a graph keeps initialized instances and runs BeginRun/EndRun again without rerunning
 Initialize.
@@ -785,34 +785,34 @@ or `shutdown`) is released only after the C ABI's mutable runner borrow ends, so
 may re-enter the same runner. After Shutdown, `add_input` and `set_side_packet` return a State error;
 repeated Shutdown is idempotent and drops pending inputs even when no run is active.
 
-The C ABI functions `lmflow_kernel_runner_set_side_packet` and `lmflow_kernel_runner_add_input`
+The C ABI functions `lamflow_kernel_runner_set_side_packet` and `lamflow_kernel_runner_add_input`
 consume the supplied packet on every return path, including an invalid runner handle or side-packet
 name; callers must not drop it after the call, and must clone any borrowed packet with
-`lmflow_packet_clone` first. Both replaced and rejected side packets are released only after the
+`lamflow_packet_clone` first. Both replaced and rejected side packets are released only after the
 mutable runner borrow has ended, so their drop/release callbacks may safely re-enter the same
 runner.
 
 ```cpp
-#include "lmflow/flow.hpp"
+#include "lamflow/flow.hpp"
 
-class ScaleKernel : public lmflow::Kernel {
+class ScaleKernel : public lamflow::Kernel {
  public:
-  static void GetContract(lmflow::Contract& c) {
-    c.InputSetBuiltin(0, LMFLOW_TYPE_I64);
-    c.OutputSetBuiltin(0, LMFLOW_TYPE_I64);
+  static void GetContract(lamflow::Contract& c) {
+    c.InputSetBuiltin(0, LAMFLOW_TYPE_I64);
+    c.OutputSetBuiltin(0, LAMFLOW_TYPE_I64);
   }
 
-  lmflow::Status Initialize(lmflow::Context& cc) override {
+  lamflow::Status Initialize(lamflow::Context& cc) override {
     factor_ = cc.OptionI64("factor", 2);
-    LMFLOW_RET_CHECK_MSG(cc, factor_ != 0, "factor must be non-zero");
-    return lmflow::Status::Ok();
+    LAMFLOW_RET_CHECK_MSG(cc, factor_ != 0, "factor must be non-zero");
+    return lamflow::Status::Ok();
   }
 
-  lmflow::Status Process(lmflow::Context& cc) override {
+  lamflow::Status Process(lamflow::Context& cc) override {
     int64_t v = 0;
-    LMFLOW_RET_CHECK(cc, cc.Input(0).AsI64(&v));
-    cc.Emit(0, lmflow::Packet::FromI64(v * factor_).At(cc.InputTimestamp()));
-    return lmflow::Status::Ok();
+    LAMFLOW_RET_CHECK(cc, cc.Input(0).AsI64(&v));
+    cc.Emit(0, lamflow::Packet::FromI64(v * factor_).At(cc.InputTimestamp()));
+    return lamflow::Status::Ok();
   }
 
  private:
@@ -820,52 +820,52 @@ class ScaleKernel : public lmflow::Kernel {
 };
 
 namespace {
-lmflow::KernelRegistration<ScaleKernel> g_scale_registration("ScaleKernel");
+lamflow::KernelRegistration<ScaleKernel> g_scale_registration("ScaleKernel");
 }  // namespace
 ```
 
-`lmflow::RegisterKernel<T>("OtherName")` registers under a different name. The macro forms
-`LMFLOW_REGISTER_KERNEL(T)` and `LMFLOW_REGISTER_KERNEL_AS(T, "OtherName")` remain available for
+`lamflow::RegisterKernel<T>("OtherName")` registers under a different name. The macro forms
+`LAMFLOW_REGISTER_KERNEL(T)` and `LAMFLOW_REGISTER_KERNEL_AS(T, "OtherName")` remain available for
 third-party kernels; bundled kernels use the function-based form so the same sources build as
 static SDK archives and loadable plugins.
 
-> **Static-initialisation caveat.** `KernelRegistration` and `LMFLOW_REGISTER_KERNEL` declare static registrar objects,
+> **Static-initialisation caveat.** `KernelRegistration` and `LAMFLOW_REGISTER_KERNEL` declare static registrar objects,
 > which an ordinary static-library link may strip when nothing else references its object file.
-> `lmflow::kernels` preserves the complete bundled kernel archive automatically
+> `lamflow::kernels` preserves the complete bundled kernel archive automatically
 > (`--whole-archive`, `-force_load`, or `/WHOLEARCHIVE`). Apply the equivalent option when
 > distributing custom kernels in your own static archive.
 
-### `LMFLOW_RET_CHECK` — failing with a reason
+### `LAMFLOW_RET_CHECK` — failing with a reason
 
 Only an `int32_t` crosses the ABI, so the failure *text* has to travel a separate channel
-(`lmflow_ctx_set_error`). `return Status::Error()` therefore hands the host a code with no
+(`lamflow_ctx_set_error`). `return Status::Error()` therefore hands the host a code with no
 explanation. These macros bind "fail" and "say why" into a single action:
 
 ```cpp
-LMFLOW_RET_CHECK(cc, cond);              // "check failed: cond (at file.cc:42)"
-LMFLOW_RET_CHECK_MSG(cc, cond, "why");   // "why (check failed: cond at file.cc:42)"
+LAMFLOW_RET_CHECK(cc, cond);              // "check failed: cond (at file.cc:42)"
+LAMFLOW_RET_CHECK_MSG(cc, cond, "why");   // "why (check failed: cond at file.cc:42)"
 ```
 
 Both stamp in the stringified condition plus `__FILE__:__LINE__`, format into a 256-byte stack
 buffer (over-long text is safely truncated), and `return cc.Fail(...)`. They can only be used inside
-a function returning `lmflow::Status`.
+a function returning `lamflow::Status`.
 
 `cc.Fail(msg)` on its own is the manual equivalent: it records the message and returns
-`LMFLOW_ERR_KERNEL`.
+`LAMFLOW_ERR_KERNEL`.
 
 ### Exceptions never cross the boundary
 
 The `flow.hpp` adapter wraps every phase in try/catch and funnels `std::exception::what()` into the
 context's error message, mirroring the engine's own `catch_unwind` on the Rust side. Throwing from a
-kernel is safe; it becomes `LMFLOW_ERR_KERNEL` with your `what()` text attached. Letting an
+kernel is safe; it becomes `LAMFLOW_ERR_KERNEL` with your `what()` text attached. Letting an
 exception escape a raw `flow.h` vtable callback, by contrast, is undefined behaviour.
 
 ### The sugar classes
 
-**`lmflow::Status`** — `Ok()`, `Error()`, `ok()`, `code()`, and an implicit constructor from
-`LMFlowStatus` so `return LMFLOW_OK;` works.
+**`lamflow::Status`** — `Ok()`, `Error()`, `ok()`, `code()`, and an implicit constructor from
+`LamFlowStatus` so `return LAMFLOW_OK;` works.
 
-**`lmflow::Packet`** — move-only RAII around `LMFlowPacket`, so the three ownership forms become
+**`lamflow::Packet`** — move-only RAII around `LamFlowPacket`, so the three ownership forms become
 type-safe:
 
 | Member | Purpose |
@@ -880,16 +880,16 @@ type-safe:
 | `Clone()`, `MakeMutableBuffer()`, `MakeMutableBytes()` | refcount and copy-on-write |
 | `release()` | hand the raw packet to the engine; this object stops managing it |
 
-**`lmflow::Contract`** — declare what the ports carry, validated at graph-build time:
+**`lamflow::Contract`** — declare what the ports carry, validated at graph-build time:
 `NumInputs`/`NumOutputs`, `InputId(tag, index)`, `InputIndex(name)`, `InputName(i)`,
-`InputSetAny(i)`, `InputSet<T>(i)`, `InputSetBuiltin(i, LMFLOW_TYPE_I64)`,
+`InputSetAny(i)`, `InputSet<T>(i)`, `InputSetBuiltin(i, LAMFLOW_TYPE_I64)`,
 `RequireSidePacket(name)`, and the `Output*` counterparts. Declaring nothing means the port accepts
 any type.
 
 `RequireSidePacket` is worth singling out: a missing side packet becomes an **init-time** error
 naming the key, rather than a null dereference on the first frame.
 
-**`lmflow::Kernel`** — `virtual Status Process(Context&) = 0`, plus overridable
+**`lamflow::Kernel`** — `virtual Status Process(Context&) = 0`, plus overridable
 `Initialize(Context&)`, `BeginRun(Context&)`, `EndRun(Context&)`, and `Shutdown(Context&)`. Use `cc.TerminationKind()` inside EndRun to distinguish normal completion, error, and cancellation.
 
 ## The `Context` API
@@ -919,7 +919,7 @@ int64_t     OptionI64(const char* key, int64_t def = 0) const;
 double      OptionF64(const char* key, double def = 0.0) const;
 bool        OptionBool(const char* key, bool def = false) const;
 const char* OptionStr(const char* key, const char* def = "") const;
-LMFlowStatus RequireOption(const char* key, int64_t* out) const;   // also double/bool/const char*
+LamFlowStatus RequireOption(const char* key, int64_t* out) const;   // also double/bool/const char*
 size_t      OptionCount(const char* key) const;
 size_t      OptionArray(const char* key, int64_t* out, size_t cap) const;  // also double/const char*
 const char* OptionsJson() const;
@@ -927,11 +927,11 @@ const char* OptionsJson() const;
 /* side packets, diagnostics, identity */
 bool   HasSidePacket(const char* name) const;
 Packet SidePacket(const char* name) const;            // borrowed
-void   Log(LMFlowLogLevel, const char*) const;  void LogInfo(...) const;  void LogWarn(...) const;
+void   Log(LamFlowLogLevel, const char*) const;  void LogInfo(...) const;  void LogWarn(...) const;
 void   SetError(const char* msg) const;
 Status Fail(const char* msg) const;
 void   CounterAdd(const char* name, int64_t delta = 1) const;
-LMFlowTerminationKind TerminationKind() const;      // normal drain / graph error / cancelled
+LamFlowTerminationKind TerminationKind() const;      // normal drain / graph error / cancelled
 const char* NodeName() const;  const char* KernelName() const;
 ```
 
@@ -942,12 +942,12 @@ whenever a missing option means the kernel cannot work.
 `SetNextTimestampBound` matters more than it looks: a node that consumes a packet and emits nothing
 must advance the downstream bound, or consumers keep waiting for data that will never come.
 
-Legal explicit bounds run from `LMFLOW_TS_PRE_STREAM` through
-`LMFLOW_TS_ONE_OVER_POST_STREAM`. `UNSET` and `UNSTARTED` do not describe stream progress, and
+Legal explicit bounds run from `LAMFLOW_TS_PRE_STREAM` through
+`LAMFLOW_TS_ONE_OVER_POST_STREAM`. `UNSET` and `UNSTARTED` do not describe stream progress, and
 `DONE` is reserved for actual edge closure. A bound cannot precede data already staged on that output,
 and after setting a bound the kernel cannot emit an earlier packet. Duplicate or non-advancing bounds
 are ignored unless they contradict staged data; invalid calls fail the callback even when it returns
-`LMFLOW_OK`.
+`LAMFLOW_OK`.
 
 ## Ports: names versus tags
 
@@ -966,7 +966,7 @@ size_t j = cc.InputIndex("frames");    // by edge name
 // or a raw literal index, if you accept the coupling to declaration order
 ```
 
-Both lookups return `LMFLOW_INVALID_ID` when there is no match. Note that the flat index follows
+Both lookups return `LAMFLOW_INVALID_ID` when there is no match. Note that the flat index follows
 **declaration order**, not tag-grouped order — so with a mix of tagged and untagged ports, index 0
 really is the first one you wrote.
 
@@ -977,16 +977,16 @@ If you would rather not use `flow.hpp`, fill in a vtable directly:
 ```c
 typedef struct {
   void* (*create)(void* factory);
-  void (*get_contract)(void* factory, LMFlowContract* out);
-  LMFlowStatus (*initialize)(void* self, LMFlowContext* ctx);
-  LMFlowStatus (*begin_run)(void* self, LMFlowContext* ctx);
-  LMFlowStatus (*process)(void* self, LMFlowContext* ctx);
-  LMFlowStatus (*end_run)(void* self, LMFlowContext* ctx, uint32_t kind, const char* error);
-  LMFlowStatus (*shutdown)(void* self, LMFlowContext* ctx);
+  void (*get_contract)(void* factory, LamFlowContract* out);
+  LamFlowStatus (*initialize)(void* self, LamFlowContext* ctx);
+  LamFlowStatus (*begin_run)(void* self, LamFlowContext* ctx);
+  LamFlowStatus (*process)(void* self, LamFlowContext* ctx);
+  LamFlowStatus (*end_run)(void* self, LamFlowContext* ctx, uint32_t kind, const char* error);
+  LamFlowStatus (*shutdown)(void* self, LamFlowContext* ctx);
   void (*destroy)(void* self);
-} LMFlowKernelVTable;
+} LamFlowKernelVTable;
 
-LMFlowStatus lmflow_register_kernel(const char* name, const LMFlowKernelVTable* vt, void* factory);
+LamFlowStatus lamflow_register_kernel(const char* name, const LamFlowKernelVTable* vt, void* factory);
 ```
 
 Only `process` is required; the rest may be `NULL`. A stateless kernel must set `create` to
@@ -997,8 +997,8 @@ static storage. The `factory` pointer, by contrast, is retained in the process-l
 (passed back to `create`/`get_contract` on every instantiation), so it must remain valid for the
 process lifetime. No exception or panic may cross these callbacks.
 
-Every `Context` and `Contract` method shown above has a plain C counterpart: `lmflow_ctx_input`,
-`lmflow_ctx_emit`, `lmflow_ctx_option_i64`, `lmflow_contract_input_set_type`, and so on.
+Every `Context` and `Contract` method shown above has a plain C counterpart: `lamflow_ctx_input`,
+`lamflow_ctx_emit`, `lamflow_ctx_option_i64`, `lamflow_contract_input_set_type`, and so on.
 
 ## Custom C++ types
 
@@ -1011,30 +1011,30 @@ Mangled names still differ between compiler ABIs (GCC and Clang agree; MSVC does
 built by different toolchains must interoperate, pin the identity explicitly:
 
 ```cpp
-LMFLOW_DECLARE_TYPE_NAME(MyDetection, "myproj.MyDetection");
+LAMFLOW_DECLARE_TYPE_NAME(MyDetection, "myproj.MyDetection");
 ```
 
 Every custom type is registered as one complete descriptor: stable name, size, and alignment.
 The size must be nonzero, the alignment must be a nonzero power of two, and the size must be a
 multiple of the alignment, as required for a complete C/C++ object layout. The numeric id is not an
-independent choice; it must equal `lmflow_type_id(stable_name)`.
+independent choice; it must equal `lamflow_type_id(stable_name)`.
 `Packet::Make<T>`, `Contract::InputSet<T>`, and `Contract::OutputSet<T>` perform this registration
 automatically. Plain C hosts register explicitly:
 
 ```c
 const char* name = "myproj.MyDetection";
-uint64_t id = lmflow_type_id(name);
-LMFlowStatus status =
-    lmflow_register_type_descriptor(id, name, sizeof(MyDetection), _Alignof(MyDetection));
+uint64_t id = lamflow_type_id(name);
+LamFlowStatus status =
+    lamflow_register_type_descriptor(id, name, sizeof(MyDetection), _Alignof(MyDetection));
 ```
 
 Exact duplicate registration is idempotent. Reusing a stable name with another layout, or passing
 an id that was not derived from that name, fails immediately. The former name-only
-`lmflow_register_type_name` API was removed in ABI version 4 because it allowed contracts to appear
+`lamflow_register_type_name` API was removed in ABI version 4 because it allowed contracts to appear
 typed without declaring a cross-language layout.
 
 The honest limitation: a custom type only travels within a same-language part of the graph. To cross
-into Python or Rust, use `LMFLOW_TYPE_BUFFER`, or `LMFLOW_TYPE_STR` carrying JSON.
+into Python or Rust, use `LAMFLOW_TYPE_BUFFER`, or `LAMFLOW_TYPE_STR` carrying JSON.
 
 ## Graph configuration
 
@@ -1103,7 +1103,7 @@ input_queues:
   older queued packets and advancing the input timestamp bound.
 - `overflow: latest`: keeps only the single newest packet (requires explicit `packets: 1`).
 
-Lossy drops are never silent: per-port counters and `lmflow_graph_dropped_count` record them, and
+Lossy drops are never silent: per-port counters and `lamflow_graph_dropped_count` record them, and
 per-`(node, port, cause)` rate-limited WARN logs report them. Queue byte counters remain available
 for diagnostics, but bytes do not participate in capacity enforcement.
 
@@ -1147,12 +1147,12 @@ Side packets carry constants that `options` cannot express — a loaded model, f
 before `start`:
 
 ```c
-LMFlowStatus lmflow_graph_set_side_packet(LMFlowGraph*, const char* name, LMFlowPacket pkt);
+LamFlowStatus lamflow_graph_set_side_packet(LamFlowGraph*, const char* name, LamFlowPacket pkt);
 ```
 
 The call consumes `pkt` on every return path. Setting the same name again replaces the previous
 value. The replaced packet is dropped after the internal side-packet and lifecycle locks are
-released, so its external buffer release callback may safely re-enter `lmflow_graph_set_side_packet`.
+released, so its external buffer release callback may safely re-enter `lamflow_graph_set_side_packet`.
 
 ## Observability
 
@@ -1165,8 +1165,8 @@ available. The engine then retries through the pool's delayed queue, leaving the
 `rate:` uses the same mechanism. A source that blocks inside `Process` still occupies its worker.
 
 ```c
-LMFlowNodeStats st = { .struct_size = sizeof(st) };
-if (lmflow_graph_node_stats(graph, i, &st) && st.running && st.running_for_us > 5000000) {
+LamFlowNodeStats st = { .struct_size = sizeof(st) };
+if (lamflow_graph_node_stats(graph, i, &st) && st.running && st.running_for_us > 5000000) {
   fprintf(stderr, "node %s has been running for %lld us\n", st.node_name,
           (long long)st.running_for_us);
 }
@@ -1174,7 +1174,7 @@ if (lmflow_graph_node_stats(graph, i, &st) && st.running && st.running_for_us > 
 
 | Field | Meaning |
 |---|---|
-| `struct_size` | **in**: you must set `sizeof(LMFlowNodeStats)` |
+| `struct_size` | **in**: you must set `sizeof(LamFlowNodeStats)` |
 | `node_name`, `kernel_name` | lifetime follows the graph |
 | `running`, `running_for_us` | currently inside a callback, and for how long |
 | `processed`, `errors` | cumulative activation and failure counts |
@@ -1190,9 +1190,9 @@ are added, an old host recompiles and gets a clear error instead of memory corru
 Lossless internal backpressure is observable per node input port:
 
 ```c
-for (size_t p = 0; p < lmflow_graph_node_num_input_ports(graph, i); ++p) {
-  LMFlowInputQueueStats q = { .struct_size = sizeof(q) };
-  if (lmflow_graph_input_queue_stats(graph, i, p, &q) && q.blocked) {
+for (size_t p = 0; p < lamflow_graph_node_num_input_ports(graph, i); ++p) {
+  LamFlowInputQueueStats q = { .struct_size = sizeof(q) };
+  if (lamflow_graph_input_queue_stats(graph, i, p, &q) && q.blocked) {
     fprintf(stderr, "%s.%s blocked for %llu us (producer=%s)\n",
             q.node_name, q.port_name,
             (unsigned long long)q.blocked_for_us, q.producer_name);
@@ -1218,8 +1218,8 @@ waiters, block events, current/cumulative blocked time, and the relevant capacit
 reported through exponentially rate-limited WARN messages and matching recovery INFO messages.
 
 No additional host-side query API is required for visualization. Use
-`lmflow_graph_to_dot_view(g, LMFLOW_DOT_COMPACT)` for a lower-noise live view, or
-`LMFLOW_DOT_DIAGNOSTICS` for full queue and backpressure detail. Diagnostics includes the global
+`lamflow_graph_to_dot_view(g, LAMFLOW_DOT_COMPACT)` for a lower-noise live view, or
+`LAMFLOW_DOT_DIAGNOSTICS` for full queue and backpressure detail. Diagnostics includes the global
 watermark once in the graph title. Graph input
 ports show only their own wait count/duration, avoiding the impression that the graph-wide limit is
 per-port. Consumer edges show queue capacity/occupancy/reservations and block history; each Poller
@@ -1260,23 +1260,23 @@ Diagnostics also ranks the five most actionable nodes and input ports as `HOT #1
 producer chain is drawn in purple as `PRESSURE PATH`, while the direct cause keeps its stronger
 red or yellow styling. This separates the place where pressure is observed from the upstream
 operators whose output is currently unable to advance. See
-`lmflow/examples/python/live_diagnostics/` for a host loop that writes periodic DOT snapshots and
+`lamflow/examples/python/live_diagnostics/` for a host loop that writes periodic DOT snapshots and
 renders SVG files when Graphviz is available.
 
 ```c
-int64_t      lmflow_graph_counter_value(LMFlowGraph*, const char* name);
-size_t       lmflow_graph_counter_count(LMFlowGraph*);
-const char*  lmflow_graph_counter_name(LMFlowGraph*, size_t idx);
-const char*  lmflow_graph_dump(LMFlowGraph*);
-const char*  lmflow_graph_to_dot_view(LMFlowGraph*, LMFlowDotView view);
-size_t       lmflow_graph_queue_depth(LMFlowGraph*, const char* port);
-uint64_t     lmflow_graph_dropped_count(LMFlowGraph*, const char* port);
-size_t       lmflow_graph_total_queued(LMFlowGraph*);
-uint64_t     lmflow_graph_total_queued_bytes(LMFlowGraph*);
-LMFlowGraphState lmflow_graph_state(LMFlowGraph*);
+int64_t      lamflow_graph_counter_value(LamFlowGraph*, const char* name);
+size_t       lamflow_graph_counter_count(LamFlowGraph*);
+const char*  lamflow_graph_counter_name(LamFlowGraph*, size_t idx);
+const char*  lamflow_graph_dump(LamFlowGraph*);
+const char*  lamflow_graph_to_dot_view(LamFlowGraph*, LamFlowDotView view);
+size_t       lamflow_graph_queue_depth(LamFlowGraph*, const char* port);
+uint64_t     lamflow_graph_dropped_count(LamFlowGraph*, const char* port);
+size_t       lamflow_graph_total_queued(LamFlowGraph*);
+uint64_t     lamflow_graph_total_queued_bytes(LamFlowGraph*);
+LamFlowGraphState lamflow_graph_state(LamFlowGraph*);
 ```
 
-`lmflow_graph_to_dot_view(g, LMFLOW_DOT_DIAGNOSTICS)` emits Graphviz DOT with a per-node latency
+`lamflow_graph_to_dot_view(g, LAMFLOW_DOT_DIAGNOSTICS)` emits Graphviz DOT with a per-node latency
 heat map — pipe it through `dot -Tsvg` to see where time goes. Nodes also show aggregate
 queued/peak bytes, block event count, total blocked time, and the number of currently blocked input
 ports. Counters set with
@@ -1293,17 +1293,17 @@ watchdog and the per-invocation trace depend on callback timing, setting `watchd
 ## Logging
 
 ```c
-void lmflow_set_log_callback(void (*cb)(void* user, LMFlowLogLevel level, const char* msg),
+void lamflow_set_log_callback(void (*cb)(void* user, LamFlowLogLevel level, const char* msg),
                              void* user);
 ```
 
 The engine is silent unless you install a sink — a library should not commandeer the host's stdout.
 The callback may fire on any worker thread, so it must be thread-safe. The engine holds **no internal
 lock** while calling it, which means locking or acquiring the GIL inside is safe and cannot form a
-lock-order cycle with the engine. Do not call `lmflow_graph_*` from inside it.
+lock-order cycle with the engine. Do not call `lamflow_graph_*` from inside it.
 
 Replacing or clearing the sink waits for dispatches that already started with the old `(cb, user)`
-to finish. After `lmflow_set_log_callback` returns, the caller may reclaim the old `user` pointer.
+to finish. After `lamflow_set_log_callback` returns, the caller may reclaim the old `user` pointer.
 If the setter is called from inside the callback itself, the current callback cannot be awaited; the
 setter waits only for other threads, and the caller must keep `user` alive until the current callback
 returns.
@@ -1311,8 +1311,8 @@ returns.
 On a platform with a system logger, one line is enough:
 
 ```cpp
-#include "lmflow/flow_platform_log.hpp"
-lmflow::InstallPlatformLogSink();   // → logcat / os_log / HiLog
+#include "lamflow/flow_platform_log.hpp"
+lamflow::InstallPlatformLogSink();   // → logcat / os_log / HiLog
 ```
 
 Link requirements: Android needs `-llog`, OpenHarmony needs `libhilog_ndk.z.so`, and on Apple
@@ -1324,10 +1324,10 @@ The rules that actually bite, in one place:
 
 1. **The engine holds no internal lock while a kernel runs.** Blocking, locking or taking the GIL
    inside `Initialize` / `BeginRun` / `Process` / `EndRun` / `Shutdown` is safe.
-2. **`LMFlowContext*` and `LMFlowContract*` live only for their callback.** Storing either, or a
+2. **`LamFlowContext*` and `LamFlowContract*` live only for their callback.** Storing either, or a
    packet borrowed from one, is a dangling reference.
 3. **Observer and log callbacks run on the dispatching thread** — a pool thread if the producing node
-   has an executor. Make them thread-safe, and do not re-enter `lmflow_graph_*` from them.
+   has an executor. Make them thread-safe, and do not re-enter `lamflow_graph_*` from them.
 4. **Nodes without an `executor` run on the default executor**, an engine-owned thread pool sized to
    the CPU count (`default` is a reserved name; it is not configurable). So the default *is*
    concurrent and execution order is not deterministic. For deterministic, zero-concurrency
@@ -1337,39 +1337,39 @@ The rules that actually bite, in one place:
    blocks waiting for the next frame, which would monopolise the host thread and stall the graph.
    On a thread pool, use `SourceYield` or `rate` for cooperative waiting. Multiple cooperative
    sources may share one worker; a source that blocks in user code still consumes one.
-6. **Graph input timestamps must strictly increase**, and `LMFLOW_TS_UNSET` is not allowed there.
+6. **Graph input timestamps must strictly increase**, and `LAMFLOW_TS_UNSET` is not allowed there.
    Sentinels: `UNSET` < `UNSTARTED` < `PRE_STREAM` < `MIN` … `MAX` < `POST_STREAM` <
    `ONE_OVER_POST_STREAM` < `DONE`.
 
 ## OpenCV adapter
 
-OpenCV integration is a separate optional adapter under `lmflow/adapters/opencv`; it is not part of
+OpenCV integration is a separate optional adapter under `lamflow/adapters/opencv`; it is not part of
 the core headers or the default installed SDK. Enable it explicitly when building/installing:
 
 ```bash
-cmake -B build -DLMFLOW_BUILD_OPENCV_ADAPTER=ON
+cmake -B build -DLAMFLOW_BUILD_OPENCV_ADAPTER=ON
 cmake --build build
-cmake --install build --prefix /opt/lmflow
+cmake --install build --prefix /opt/lamflow
 ```
 
 Consumers request the component and link its interface target:
 
 ```cmake
-find_package(lmflow REQUIRED COMPONENTS opencv)
-target_link_libraries(my_cv_host PRIVATE lmflow::opencv)
+find_package(lamflow REQUIRED COMPONENTS opencv)
+target_link_libraries(my_cv_host PRIVATE lamflow::opencv)
 ```
 
 ```cpp
-#include <lmflow/opencv.hpp>
+#include <lamflow/opencv.hpp>
 ```
 
 ```cpp
-namespace lmflow {
+namespace lamflow {
 int      CvDepth(int32_t dtype);
 int32_t  DtypeFromCv(int cv_depth);
-cv::Mat  CvWrap(const LMFlowBuffer& b);                 // zero-copy, no ownership
+cv::Mat  CvWrap(const LamFlowBuffer& b);                 // zero-copy, no ownership
 const cv::Mat CvView(const Packet& pkt);                // zero-copy; read-only by caller contract
-LMFlowStatus  CvMutable(Packet& pkt, cv::Mat* out);     // writable; copies only if shared
+LamFlowStatus  CvMutable(Packet& pkt, cv::Mat* out);     // writable; copies only if shared
 Packet   NewMatPacket(int rows, int cols, int channels, int32_t dtype, cv::Mat* out);
 Packet   PacketFromMat(const cv::Mat& m);               // copies m into a new packet
 Packet   AdoptMat(cv::Mat&& m);                         // zero-copy, OpenCV-owned storage
@@ -1402,13 +1402,13 @@ explicit owner callback instead.
 In-place processing follows the take-then-mutate rule:
 
 ```cpp
-lmflow::Status Process(lmflow::Context& cc) override {
-  lmflow::Packet p = cc.TakeInput(0);          // sole reference → mutation stays copy-free
+lamflow::Status Process(lamflow::Context& cc) override {
+  lamflow::Packet p = cc.TakeInput(0);          // sole reference → mutation stays copy-free
   cv::Mat m;
-  LMFLOW_RET_CHECK(cc, lmflow::CvMutable(p, &m) == LMFLOW_OK);
+  LAMFLOW_RET_CHECK(cc, lamflow::CvMutable(p, &m) == LAMFLOW_OK);
   cv::GaussianBlur(m, m, {5, 5}, 0);
   cc.Emit(0, std::move(p));
-  return lmflow::Status::Ok();
+  return lamflow::Status::Ok();
 }
 ```
 
@@ -1416,7 +1416,7 @@ Producing a new image is best done by letting the engine allocate:
 
 ```cpp
 cv::Mat out;
-lmflow::Packet p = lmflow::NewMatPacket(h, w, 3, LMFLOW_DTYPE_U8, &out);
+lamflow::Packet p = lamflow::NewMatPacket(h, w, 3, LAMFLOW_DTYPE_U8, &out);
 // ... fill `out` ...
 cc.Emit(0, std::move(p).At(cc.InputTimestamp()));
 ```
@@ -1429,13 +1429,13 @@ eviction: a host that generates unbounded shader variants must clear the caches 
 synchronization point.
 
 ~~~cpp
-// OpenCL: lmflow/adapters/opencl/include/lmflow/opencl.hpp
-auto stats = lmflow::ocl::Context::Shared()->kernel_cache_stats();
-auto cleared = lmflow::ocl::Context::Shared()->ClearKernelCache();
+// OpenCL: lamflow/adapters/opencl/include/lamflow/opencl.hpp
+auto stats = lamflow::ocl::Context::Shared()->kernel_cache_stats();
+auto cleared = lamflow::ocl::Context::Shared()->ClearKernelCache();
 
-// Vulkan: lmflow/adapters/vulkan/include/lmflow/vulkan.hpp
-auto vk_stats = lmflow::vk::Context::Shared()->program_cache_stats();
-auto vk_cleared = lmflow::vk::Context::Shared()->ClearProgramCache();
+// Vulkan: lamflow/adapters/vulkan/include/lamflow/vulkan.hpp
+auto vk_stats = lamflow::vk::Context::Shared()->program_cache_stats();
+auto vk_cleared = lamflow::vk::Context::Shared()->ClearProgramCache();
 ~~~
 
 The statistics report entry counts and host-side cache-key bytes; they are not device-memory
@@ -1463,7 +1463,7 @@ DOT output displays the implementation language separately, so kernel names rema
 `ImageSequenceRead`, `ImageSequenceWrite`, `ImageToAscii`.
 
 `FeedbackAddKernel`, `BatchSumKernel`, and `StringifyKernel` are test/example kernels under
-`lmflow/cpp/tests/kernels/`; they are deliberately not part of the default registry.
+`lamflow/cpp/tests/kernels/`; they are deliberately not part of the default registry.
 `NormalizeKernel` and the accidental `AbiProbeKernel` registration are not bundled.
 
 `CastKernel`, `AffineKernel`, `ClampKernel`, `ReduceKernel`, and `InvertKernel` accept
@@ -1504,8 +1504,8 @@ fusion, and each inner Kernel retains its normal contract and lifecycle callback
 
 They exist to demonstrate engine semantics — reading options, emitting in EndRun, timestamp
 alignment, advancing bounds, `SourceDone` — and double as worked examples; see
-[`lmflow/cpp/kernels/`](https://github.com/lmflow-ai/lmflow/tree/main/lmflow/cpp/kernels). They are
-present in the released SDK's `liblmflow.a`, but **not** in the crate published to crates.io, since
+[`lamflow/cpp/kernels/`](https://github.com/lamflow/lamflow/tree/main/lamflow/cpp/kernels). They are
+present in the released SDK's `liblamflow.a`, but **not** in the crate published to crates.io, since
 their sources live outside the crate directory.
 
 ### Image/CV kernels
@@ -1586,13 +1586,13 @@ nodes:
 
 The codec backend is vendored `stb_image`/`stb_image_write`. It keeps bundled builds portable
 without requiring system libpng or libjpeg packages; applications that need a faster or more
-complete codec can replace the isolated implementation in `lmflow/cpp/kernels/cv/image_io.cc`.
+complete codec can replace the isolated implementation in `lamflow/cpp/kernels/cv/image_io.cc`.
 
 ### Optional FFmpeg audio/video kernels
 
 These eleven C++ kernels require FFmpeg 5.1+ development files for CLI plugin builds, or FFmpeg 7.x
 for Python runtime plugins. FFmpeg is an external system dependency and is not vendored. Build them
-as separate audio/video plugins with `LMFLOW_BUILD_FFMPEG_PLUGINS=ON`: `bin/lmflow` stays
+as separate audio/video plugins with `LAMFLOW_BUILD_FFMPEG_PLUGINS=ON`: `bin/lamflow` stays
 FFmpeg-free and loads the CLI plugins from `bin/kernels/`, while Python loads its runtime-loader
 plugins from the package `kernels/` directory. Native CLI plugins link directly to the build host's
 FFmpeg shared libraries, so the target machine must provide the exact ABI majors listed in the
@@ -1626,57 +1626,57 @@ Both `AudioCapture` and `VideoCapture` also accept opt-in transient-error recove
 transient device read failures close and reopen the capture device, increment `audio.reconnects` /
 `video.reconnects` counters, and preserve strictly monotonic output timestamps across reconnects.
 
-See [`lmflow/examples/ffmpeg/`](https://github.com/lmflow-ai/lmflow/tree/main/lmflow/examples/ffmpeg)
+See [`lamflow/examples/ffmpeg/`](https://github.com/lamflow/lamflow/tree/main/lamflow/examples/ffmpeg)
 for graph examples, options, packet metadata, platform capture defaults, and the current
 whole-stream memory and cooperative-cancellation limitations.
 ## Kernel plugins
 
-Out-of-tree C/C++ shared libraries can be loaded by the `lmflow` CLI (from `kernels/` next to the
-executable or via `LMFLOW_KERNEL_PATH`) or directly in Python via `lmflow.load_plugin(path)`.
-Plugins target the frozen **Plugin ABI v3** (`lmflow/plugin.h` / `lmflow/plugin.hpp`) and register
+Out-of-tree C/C++ shared libraries can be loaded by the `lamflow` CLI (from `kernels/` next to the
+executable or via `LAMFLOW_KERNEL_PATH`) or directly in Python via `lamflow.load_plugin(path)`.
+Plugins target the frozen **Plugin ABI v3** (`lamflow/plugin.h` / `lamflow/plugin.hpp`) and register
 the exact same kernels and custom packet types as built-ins.
 
 Starting in `v0.5.1`, installed SDKs export first-class CMake helpers so standalone plugin repos build
 directly against a prebuilt release tarball without cloning the monorepo:
 
 ```cmake
-find_package(lmflow REQUIRED)
-lmflow_add_plugin(my_plugin SOURCES my_kernel.cc)
-# Also exported: lmflow::plugin (interface target) and lmflow::cli (imported CLI executable)
+find_package(lamflow REQUIRED)
+lamflow_add_plugin(my_plugin SOURCES my_kernel.cc)
+# Also exported: lamflow::plugin (interface target) and lamflow::cli (imported CLI executable)
 ```
 
 Once built, inspect your plugin's machine-readable port contracts and profile graphs directly from the CLI:
 
 ```bash
-LMFLOW_KERNEL_PATH=./build lmflow kernels --json --contracts
-LMFLOW_KERNEL_PATH=./build lmflow run pipeline.yaml --json --trace trace.json --diag-dot diag.dot
+LAMFLOW_KERNEL_PATH=./build lamflow kernels --json --contracts
+LAMFLOW_KERNEL_PATH=./build lamflow run pipeline.yaml --json --trace trace.json --diag-dot diag.dot
 ```
 
-- **5-minute template:** [`lmflow-ai/lmflow-plugin-template`](https://github.com/lmflow-ai/lmflow-plugin-template)
-- **Flagship ONNX Runtime plugin & benchmark:** [`lmflow-ai/lmflow-onnx`](https://github.com/lmflow-ai/lmflow-onnx)
-- **Reference:** [Kernel plugin guide](https://github.com/lmflow-ai/lmflow/blob/main/docs/kernel-plugins.md) (discovery rules, ABI v3 stability commitment, linking, and security)
+- **5-minute template:** [`lamflow/lamflow-plugin-template`](https://github.com/lamflow/lamflow-plugin-template)
+- **Flagship ONNX Runtime plugin & benchmark:** [`lamflow/lamflow-onnx`](https://github.com/lamflow/lamflow-onnx)
+- **Reference:** [Kernel plugin guide](https://github.com/lamflow/lamflow/blob/main/docs/kernel-plugins.md) (discovery rules, ABI v3 stability commitment, linking, and security)
 
 ## Mobile embedding
 
 First-class packaged SDKs:
 
-- **Android Prefab AAR + Kotlin SDK** ([`lmflow/android`](https://github.com/lmflow-ai/lmflow/tree/main/lmflow/android)) — 1-line Gradle dependency (`io.github.lmflow-ai:lmflow-android`) exposing `dev.lmflow.*` Kotlin bindings plus STL-agnostic (`stl: "none"`) Prefab C/C++ target `lmflow-android::lmflow` (16 KB page-aligned for Android 15+).
-- **Apple `CLmFlow.xcframework` + SwiftPM** ([`lmflow/apple`](https://github.com/lmflow-ai/lmflow/tree/main/lmflow/apple)) — single XCFramework covering `ios-arm64`, `ios-arm64-simulator`, and `macos-arm64` with `import LmFlow` Swift wrapper and C/C++ headers (`<CLmFlow/flow.h>`, `<CLmFlow/flow.hpp>`).
+- **Android Prefab AAR + Kotlin SDK** ([`lamflow/android`](https://github.com/lamflow/lamflow/tree/main/lamflow/android)) — 1-line Gradle dependency (`io.github.lamflow:lamflow-android`) exposing `dev.lamflow.*` Kotlin bindings plus STL-agnostic (`stl: "none"`) Prefab C/C++ target `lamflow-android::lamflow` (16 KB page-aligned for Android 15+).
+- **Apple `CLamFlow.xcframework` + SwiftPM** ([`lamflow/apple`](https://github.com/lamflow/lamflow/tree/main/lamflow/apple)) — single XCFramework covering `ios-arm64`, `ios-arm64-simulator`, and `macos-arm64` with `import LamFlow` Swift wrapper and C/C++ headers (`<CLamFlow/flow.h>`, `<CLamFlow/flow.hpp>`).
 
 Static-link examples:
 
-- [Android CameraX Real-Time Vision (JNI + Prebuilt SDK)](https://github.com/lmflow-ai/lmflow/tree/main/lmflow/examples/android/camerax_vision)
-- [Android Minimal Hello World (JNI)](https://github.com/lmflow-ai/lmflow/tree/main/lmflow/examples/android/hello_world)
-- [iOS (Swift)](https://github.com/lmflow-ai/lmflow/tree/main/lmflow/examples/ios/hello_world)
-- [HarmonyOS (NAPI)](https://github.com/lmflow-ai/lmflow/tree/main/lmflow/examples/harmonyos/hello_world)
+- [Android CameraX Real-Time Vision (JNI + Prebuilt SDK)](https://github.com/lamflow/lamflow/tree/main/lamflow/examples/android/camerax_vision)
+- [Android Minimal Hello World (JNI)](https://github.com/lamflow/lamflow/tree/main/lamflow/examples/android/hello_world)
+- [iOS (Swift)](https://github.com/lamflow/lamflow/tree/main/lamflow/examples/ios/hello_world)
+- [HarmonyOS (NAPI)](https://github.com/lamflow/lamflow/tree/main/lamflow/examples/harmonyos/hello_world)
 
-Call `lmflow::InstallPlatformLogSink()` early so engine diagnostics land in the platform log.
+Call `lamflow::InstallPlatformLogSink()` early so engine diagnostics land in the platform log.
 
 ## Where next
 
 - [Rust API reference](../rust/) — for a Rust host or Rust kernels
-- [Python API reference](../python/) — for the `lmflow` Python package
+- [Python API reference](../python/) — for the `lamflow` Python package
 - [Design document](../design/) — scheduling model, timestamp and termination semantics, lock
   ordering rules, and the decision log (Chinese)
-- [Runnable C++ examples](https://github.com/lmflow-ai/lmflow/tree/main/lmflow/examples/cpp) —
+- [Runnable C++ examples](https://github.com/lamflow/lamflow/tree/main/lamflow/examples/cpp) —
   `hello_world` (external host against `flow.h`) and `custom_type` (a custom C++ payload)

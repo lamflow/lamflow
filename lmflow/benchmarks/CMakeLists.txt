@@ -1,3 +1,0 @@
-add_executable(lmflow_native_throughput native_throughput.cc)
-target_link_libraries(lmflow_native_throughput PRIVATE lmflow::kernels)
-add_dependencies(lmflow_native_throughput flow_engine)

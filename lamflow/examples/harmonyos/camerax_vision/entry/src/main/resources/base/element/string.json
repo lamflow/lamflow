@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Real-time LamFlow CameraKit vision demo"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "LamFlow real-time CameraKit vision pipeline"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "LamFlow Vision"
+    },
+    {
+      "name": "camera_permission_reason",
+      "value": "Required to stream live camera frames into the on-device LamFlow native vision pipeline."
+    }
+  ]
+}

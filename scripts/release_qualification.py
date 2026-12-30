@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate per-release LMFlow Qualification Reports (Markdown + JSON).
+"""Generate per-release LamFlow Qualification Reports (Markdown + JSON).
 
 Consumes the verified compatibility matrix JSON, staged SHA256SUMS.txt,
 optional ASSET_SIZES.json, and SLSA Build Provenance metadata to emit
@@ -73,7 +73,7 @@ def build_qualification_report(
     attestation_id: str | None = None,
     provenance_status: str = "not_recorded",
     ci_run_url: str | None = None,
-    repository: str = "lmflow-ai/lmflow",
+    repository: str = "lamflow/lamflow",
 ) -> dict[str, Any]:
     if not checksums:
         raise ValueError("SHA256SUMS.txt contains no artifacts")
@@ -115,7 +115,7 @@ def build_qualification_report(
             "gate_tier": e.get("gate_tier"),
             "sdk_mode": e.get("sdk_mode"),
             "sdk_version": e.get("sdk_version"),
-            "declared_min_lmflow_version": e.get("declared_min_lmflow_version"),
+            "declared_min_lamflow_version": e.get("declared_min_lamflow_version"),
             "support_status": e.get("support_status"),
             "outcome": e.get("outcome"),
         }
@@ -209,7 +209,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     info = gate["informational"]
 
     lines = [
-        f"# LMFlow Release Qualification Report — `{rel['tag']}`",
+        f"# LamFlow Release Qualification Report — `{rel['tag']}`",
         "",
         "## 1. Release Identity",
         "",
@@ -261,7 +261,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "|---|---|---|---|---|---|---|",
     ])
     for p in report["official_plugins"]:
-        min_v = f"`>={p['declared_min_lmflow_version']}`" if p.get("declared_min_lmflow_version") else "_undeclared_"
+        min_v = f"`>={p['declared_min_lamflow_version']}`" if p.get("declared_min_lamflow_version") else "_undeclared_"
         lines.append(
             f"| `{p['id']}` | `{p['component']}@{p['component_ref']}` (`{(p.get('component_commit') or '')[:8]}`) "
             f"| `{p['gate_tier']}` | `{p['sdk_mode']}` / `{p['sdk_version']}` "
@@ -275,7 +275,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "## 5. Honest Verification Boundaries",
         "",
         "- Automated CI gates prove build, packaging, checksum integrity, ABI compatibility, and representative CPU/synthetic runtime execution across Linux/macOS/Windows runners.",
-        "- Physical mobile camera soak (Apple / HarmonyOS) and native hardware capture soak (V4L2 / CoreAudio / WASAPI / AVFoundation) are NOT claimed by CI runs and remain tracked in [#534](https://github.com/lmflow-ai/lmflow/issues/534) and [`docs/qualification-report.md`](https://github.com/lmflow-ai/lmflow/blob/main/docs/qualification-report.md).",
+        "- Physical mobile camera soak (Apple / HarmonyOS) and native hardware capture soak (V4L2 / CoreAudio / WASAPI / AVFoundation) are NOT claimed by CI runs and remain tracked in [#534](https://github.com/lamflow/lamflow/issues/534) and [`docs/qualification-report.md`](https://github.com/lamflow/lamflow/blob/main/docs/qualification-report.md).",
         f"- Full per-cell evidence and SHA-256 provenance are published alongside this report in `compat-matrix-{rel['tag']}.json` and `compat-matrix-{rel['tag']}.md`.",
         "",
     ])
@@ -293,7 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--attestation-url", default="")
     p.add_argument("--attestation-id", default="")
     p.add_argument("--ci-run-url", default="")
-    p.add_argument("--repository", default="lmflow-ai/lmflow")
+    p.add_argument("--repository", default="lamflow/lamflow")
     p.add_argument("--require-green-gate", action="store_true", help="Exit non-zero if compatibility matrix gate is not pass")
     p.add_argument("--out-md", required=True)
     p.add_argument("--out-json", required=True)

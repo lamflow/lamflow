@@ -1,10 +1,10 @@
-# LMFlow Physical Hardware Qualification & Fuzzing Report
+# LamFlow Physical Hardware Qualification & Fuzzing Report
 
-Tracking issue: [lmflow-ai/lmflow#534](https://github.com/lmflow-ai/lmflow/issues/534)
+Tracking issue: [lamflow/lamflow#534](https://github.com/lamflow/lamflow/issues/534)
 Baseline commit: `52a3ef5` (post-`v0.9.0` / `v0.10.0` / `v0.11.0` feature work on `main`)
 Qualification date: 2026-12-23
 
-This report records real-silicon execution, malformed-input fuzzing, multi-platform repeatability benchmarks, and CI sanitizer gate stability data for LMFlow.
+This report records real-silicon execution, malformed-input fuzzing, multi-platform repeatability benchmarks, and CI sanitizer gate stability data for LamFlow.
 
 ---
 
@@ -27,31 +27,31 @@ This report records real-silicon execution, malformed-input fuzzing, multi-platf
 
 | Test Binary | Linux RTX 5080 (OpenCL) / llvmpipe (Vk) | SM8850 (Adreno 840, API 36) | MT6881 (Mali-G625 MC2, API 37) | MT6858 (Mali-G610 MC2, API 37) |
 |---|---|---|---|---|
-| `lmflow_vulkan_test` | PASS (llvmpipe) | **PASS** | **PASS** | **PASS** |
-| `LMFLOW_VK_FORCE_STAGING=1 lmflow_vulkan_test` | PASS (llvmpipe) | **PASS** | **PASS** | **PASS** |
-| `lmflow_vulkan_resize_test` | PASS (llvmpipe) | **PASS** | **PASS** | **PASS** |
-| `lmflow_vulkan_chain_test` | PASS (llvmpipe) | **PASS** | **PASS** | **PASS** |
-| `lmflow_vulkan_gpu_buffer_test` | PASS (llvmpipe) | **PASS** (DMA-BUF export+import) | **PASS** | **PASS** |
-| `LMFLOW_VK_FORCE_STAGING=1 lmflow_vulkan_gpu_buffer_test` | PASS (llvmpipe) | **PASS** | **PASS** | **PASS** |
-| `lmflow_opencl_test` | **PASS (RTX 5080)** | **PASS** | **PASS** | **PASS** |
-| `lmflow_opencl_pool_test` | **PASS (RTX 5080)** | **PASS** | **PASS** | **PASS** |
-| `lmflow_opencl_resize_test` | **PASS (RTX 5080)** | **PASS** | **PASS** | **PASS** |
-| `lmflow_opencl_chain_test` | **PASS (RTX 5080)** | **PASS** | **PASS** | **PASS** |
-| `lmflow_opencl_kernels_test` | **PASS (RTX 5080)** | **PASS** | **PASS** | **PASS** |
-| `lmflow_opencl_gpu_buffer_test` | **PASS (RTX 5080)** | **PASS** | **PASS** | **PASS** |
-| `lmflow_opencl_failure_test` | **PASS** (Linux wrap) | N/A (Linux-only mock) | N/A (Linux-only mock) | N/A (Linux-only mock) |
+| `lamflow_vulkan_test` | PASS (llvmpipe) | **PASS** | **PASS** | **PASS** |
+| `LAMFLOW_VK_FORCE_STAGING=1 lamflow_vulkan_test` | PASS (llvmpipe) | **PASS** | **PASS** | **PASS** |
+| `lamflow_vulkan_resize_test` | PASS (llvmpipe) | **PASS** | **PASS** | **PASS** |
+| `lamflow_vulkan_chain_test` | PASS (llvmpipe) | **PASS** | **PASS** | **PASS** |
+| `lamflow_vulkan_gpu_buffer_test` | PASS (llvmpipe) | **PASS** (DMA-BUF export+import) | **PASS** | **PASS** |
+| `LAMFLOW_VK_FORCE_STAGING=1 lamflow_vulkan_gpu_buffer_test` | PASS (llvmpipe) | **PASS** | **PASS** | **PASS** |
+| `lamflow_opencl_test` | **PASS (RTX 5080)** | **PASS** | **PASS** | **PASS** |
+| `lamflow_opencl_pool_test` | **PASS (RTX 5080)** | **PASS** | **PASS** | **PASS** |
+| `lamflow_opencl_resize_test` | **PASS (RTX 5080)** | **PASS** | **PASS** | **PASS** |
+| `lamflow_opencl_chain_test` | **PASS (RTX 5080)** | **PASS** | **PASS** | **PASS** |
+| `lamflow_opencl_kernels_test` | **PASS (RTX 5080)** | **PASS** | **PASS** | **PASS** |
+| `lamflow_opencl_gpu_buffer_test` | **PASS (RTX 5080)** | **PASS** | **PASS** | **PASS** |
+| `lamflow_opencl_failure_test` | **PASS** (Linux wrap) | N/A (Linux-only mock) | N/A (Linux-only mock) | N/A (Linux-only mock) |
 | `live_options_test` (120/120 frames, live options) | **PASS** | **PASS** | **PASS** | **PASS** |
 
-Additional Linux Release CTest suites verified: `lmflow_vulkan_pool_test`, `lmflow_vulkan_resize_test_staging`, `lmflow_vulkan_failure_submit`, `lmflow_vulkan_failure_init`, `lmflow_vulkan_construction_failure_test`, `lmflow_vulkan_exception_test`, `lmflow_vulkan_resource_limits_test` (all **25/25 PASS**).
+Additional Linux Release CTest suites verified: `lamflow_vulkan_pool_test`, `lamflow_vulkan_resize_test_staging`, `lamflow_vulkan_failure_submit`, `lamflow_vulkan_failure_init`, `lamflow_vulkan_construction_failure_test`, `lamflow_vulkan_exception_test`, `lamflow_vulkan_resource_limits_test` (all **25/25 PASS**).
 
 ### 2.2 Real Defects Caught & Fixed During Qualification
 
-1. **Vulkan forced-staging assertion on UMA GPUs** ([vulkan_test.cc](../lmflow/adapters/vulkan/tests/vulkan_test.cc)):
-   `LMFLOW_VK_FORCE_STAGING=1` sets `host_visible_ = false` to exercise discrete-GPU staging transfer paths on UMA GPUs, but `vulkan_test.cc:486` unconditionally asserted `image.host_visible() == context->unified_memory()`. Fixed to expect `context->unified_memory() && !lmflow::vk::detail::ForceStagingForTest()`, registered `lmflow_vulkan_test_staging` in CTest, and updated the CI no-device skip count assertion from 10 to 11.
-2. **OpenCL `LMFlowGpuBuffer` test shape mismatch & CI pipe-masking bug** ([gpu_buffer_ocl_test.cc](../lmflow/adapters/opencl/tests/gpu_buffer_ocl_test.cc), [ci.yml](../.github/workflows/ci.yml)):
-   `gpu_buffer_ocl_test.cc` configured `OclToTensor` with `layout: nchw` (which outputs 4D `[1, 3, 4, 6]`), but asserted 3D `[3, 4, 6]`. Executing on physical NVIDIA RTX 5080 immediately caught the failure, and auditing CI revealed `ctest ... | tee /tmp/lmflow-opencl-pocl.log` in `integration · opencl adapter` ran without `set -o pipefail`, silently masking the failure under PoCL since PR #594. Fixed the test shape assertion to 4D `[1, 3, 4, 6]` (passing on NVIDIA RTX 5080, Adreno 840, Mali-G625 MC2, and Mali-G610 MC2) and added `set -o pipefail` to `ci.yml`.
-3. **FFmpeg `AudioDecode` / `VideoDecode` stream timestamp monotonicity under multi-packet streams** ([audio_decode.cc](../lmflow/cpp/kernels/audio/audio_decode.cc), [video_decode.cc](../lmflow/cpp/kernels/video/video_decode.cc)):
-   Caught by the new `ffmpeg_fuzz_corpus_test` `on_error: skip` recovery test. When a decoder received a subsequent compressed media packet at finite stream timestamp `T > 0`, it emitted container-local `frame.timestamp_us` starting at `0`, violating LMFlow's monotonic output timestamp invariant (`emitted timestamp 0 behind published bound ...`). Fixed both kernels to offset finite decoded frame timestamps by `cc.InputTimestamp()` when `0 < in_ts <= LMFLOW_TS_MAX` (clamping negative container PTS to `0` before adding, preserving `in_ts == 0` and `POST_STREAM` single-file behavior).
+1. **Vulkan forced-staging assertion on UMA GPUs** ([vulkan_test.cc](../lamflow/adapters/vulkan/tests/vulkan_test.cc)):
+   `LAMFLOW_VK_FORCE_STAGING=1` sets `host_visible_ = false` to exercise discrete-GPU staging transfer paths on UMA GPUs, but `vulkan_test.cc:486` unconditionally asserted `image.host_visible() == context->unified_memory()`. Fixed to expect `context->unified_memory() && !lamflow::vk::detail::ForceStagingForTest()`, registered `lamflow_vulkan_test_staging` in CTest, and updated the CI no-device skip count assertion from 10 to 11.
+2. **OpenCL `LamFlowGpuBuffer` test shape mismatch & CI pipe-masking bug** ([gpu_buffer_ocl_test.cc](../lamflow/adapters/opencl/tests/gpu_buffer_ocl_test.cc), [ci.yml](../.github/workflows/ci.yml)):
+   `gpu_buffer_ocl_test.cc` configured `OclToTensor` with `layout: nchw` (which outputs 4D `[1, 3, 4, 6]`), but asserted 3D `[3, 4, 6]`. Executing on physical NVIDIA RTX 5080 immediately caught the failure, and auditing CI revealed `ctest ... | tee /tmp/lamflow-opencl-pocl.log` in `integration · opencl adapter` ran without `set -o pipefail`, silently masking the failure under PoCL since PR #594. Fixed the test shape assertion to 4D `[1, 3, 4, 6]` (passing on NVIDIA RTX 5080, Adreno 840, Mali-G625 MC2, and Mali-G610 MC2) and added `set -o pipefail` to `ci.yml`.
+3. **FFmpeg `AudioDecode` / `VideoDecode` stream timestamp monotonicity under multi-packet streams** ([audio_decode.cc](../lamflow/cpp/kernels/audio/audio_decode.cc), [video_decode.cc](../lamflow/cpp/kernels/video/video_decode.cc)):
+   Caught by the new `ffmpeg_fuzz_corpus_test` `on_error: skip` recovery test. When a decoder received a subsequent compressed media packet at finite stream timestamp `T > 0`, it emitted container-local `frame.timestamp_us` starting at `0`, violating LamFlow's monotonic output timestamp invariant (`emitted timestamp 0 behind published bound ...`). Fixed both kernels to offset finite decoded frame timestamps by `cc.InputTimestamp()` when `0 < in_ts <= LAMFLOW_TS_MAX` (clamping negative container PTS to `0` before adding, preserving `in_ts == 0` and `POST_STREAM` single-file behavior).
 4. **Android 17 (API 37) vendor OpenCL loader linkage note**:
    When running standalone NDK binaries against `/vendor/lib64/libOpenCL.so` on Android 17 (MT6881 / MT6858), `LD_LIBRARY_PATH` must list `/system/lib64` before `/vendor/lib64` (`LD_LIBRARY_PATH=/system/lib64:/vendor/lib64`) so `/system/lib64/liblog.so` binds system `libc++.so` rather than vendor `libc++.so`.
 
@@ -59,7 +59,7 @@ Additional Linux Release CTest suites verified: `lmflow_vulkan_pool_test`, `lmfl
 
 ## 3. Physical GPU Benchmarks
 
-### 3.1 Vulkan Zero-Copy `LMFlowGpuBuffer` Preprocessing (`lmflow_vulkan_gpu_buffer_bench`)
+### 3.1 Vulkan Zero-Copy `LamFlowGpuBuffer` Preprocessing (`lamflow_vulkan_gpu_buffer_bench`)
 
 End-to-end 1080p RGB8 upload + GPU preprocessing (`VkToTensor`) + export/import vs. CPU round-trip (`--warmup 3 --iters 15`):
 
@@ -71,7 +71,7 @@ End-to-end 1080p RGB8 upload + GPU preprocessing (`VkToTensor`) + export/import 
 
 SM8850 Adreno 840 DMA-BUF capabilities verified: `external_fd=yes`, `dmabuf_export=yes`, `dmabuf_import=yes`.
 
-### 3.2 Vulkan Buffer Staging & Mapped Path (`lmflow_vulkan_bench`)
+### 3.2 Vulkan Buffer Staging & Mapped Path (`lamflow_vulkan_bench`)
 
 | Operation (24 MiB buffer) | SM8850 (Adreno 840) | MT6881 (Mali-G625 MC2) | MT6858 (Mali-G610 MC2) |
 |---|---|---|---|
@@ -80,7 +80,7 @@ SM8850 Adreno 840 DMA-BUF capabilities verified: `external_fd=yes`, `dmabuf_expo
 | `vk/download_copy/24mb` | 64.467 ms (368 MiB/s) | 45.458 ms (522 MiB/s) | 56.607 ms (419 MiB/s) |
 | **Mapped vs Copy speedup** | **13.8x** | **9.3x** | **12.6x** |
 
-### 3.3 OpenCL Compute & Memory Transfer (`lmflow_opencl_bench`) — Discrete Desktop + 3 Mobile GPUs
+### 3.3 OpenCL Compute & Memory Transfer (`lamflow_opencl_bench`) — Discrete Desktop + 3 Mobile GPUs
 
 | Operation | NVIDIA RTX 5080 (Discrete, `host_unified=no`) | SM8850 (Adreno 840, UMA) | MT6881 (Mali-G625 MC2, UMA) | MT6858 (Mali-G610 MC2, UMA) |
 |---|---|---|---|---|
@@ -98,14 +98,14 @@ SM8850 Adreno 840 DMA-BUF capabilities verified: `external_fd=yes`, `dmabuf_expo
 
 ### 4.1 Rust Core Graph YAML / Live-Options Fuzz Corpus
 
-Added [lmflow/core/tests/config_fuzz_corpus.rs](../lmflow/core/tests/config_fuzz_corpus.rs):
+Added [lamflow/core/tests/config_fuzz_corpus.rs](../lamflow/core/tests/config_fuzz_corpus.rs):
 - **Structured malformed corpus**: deeply nested YAML mappings/sequences, alias bombs, invalid UTF-8 / control characters, null bytes, NaN/Inf/huge-integer options, invalid executor/backpressure/block/route topologies, duplicate node/stage names, cyclic feedback without `feedback: true`.
 - **Deterministic PRNG mutation loop**: 256 seeded mutations of valid multi-node / block / route / feedback configs asserting zero panics or aborts across `Graph::from_yaml`, `Graph::validate_yaml`, and `Graph::dot`.
 - **Live-options fuzzing**: malformed YAML/JSON patches, unknown targets, out-of-range effective timestamps, and invalid modes submitted to `Graph::update_options` while a graph is active.
 
 ### 4.2 C++ FFmpeg Malformed Media Fuzz Corpus (Release + ASan/UBSan)
 
-Added [lmflow/cpp/tests/ffmpeg_fuzz_corpus_test.cc](../lmflow/cpp/tests/ffmpeg_fuzz_corpus_test.cc) (registered in CTest under labels `ffmpeg;fuzz` and wired into both Linux and Windows MSVC CI):
+Added [lamflow/cpp/tests/ffmpeg_fuzz_corpus_test.cc](../lamflow/cpp/tests/ffmpeg_fuzz_corpus_test.cc) (registered in CTest under labels `ffmpeg;fuzz` and wired into both Linux and Windows MSVC CI):
 - **Audio (`AudioDecode`)**: 50 malformed inputs (empty, 1..7-byte truncations, corrupted RIFF/WAVE headers, bogus chunk sizes, 0-channel / 0-sample-rate / 65535-channel headers, Ogg/MP3/FLAC garbage headers, valid-WAV prefix truncations, seeded bit-flips, and pure pseudo-random payloads).
 - **Video (`VideoDecode`)**: 48 malformed inputs (corrupted `ftyp`/`moov`/`mdat` MP4 boxes, AVI/MKV/FLV headers, Annex-B SPS/PPS garbage, valid-MP4 prefix truncations, seeded bit-flips, and pure pseudo-random payloads).
 - **Graph recovery (`AudioFileRead`, `VideoFileRead`, `AudioDecode` + `on_error: skip`)**: verifies corrupt file rejection without hangs or crashes, and verifies an `AudioDecode` node configured with `on_error: skip` discards corrupt packets and cleanly decodes subsequent valid frames.
@@ -115,7 +115,7 @@ Added [lmflow/cpp/tests/ffmpeg_fuzz_corpus_test.cc](../lmflow/cpp/tests/ffmpeg_f
 
 ## 5. Multi-Platform Repeatability Benchmarks & Noise-Calibrated Gating
 
-All platforms were benchmarked using [lmflow/benchmarks/repeat_benchmark.py](../lmflow/benchmarks/repeat_benchmark.py) (median + MAD% across repeated runs):
+All platforms were benchmarked using [lamflow/benchmarks/repeat_benchmark.py](../lamflow/benchmarks/repeat_benchmark.py) (median + MAD% across repeated runs):
 
 | Benchmark Case | Linux x86_64 (5975WX, n=5) | Android SM8850 (n=3) | Android MT6881 (n=3) | Android MT6858 (n=3) |
 |---|---|---|---|---|
@@ -128,10 +128,10 @@ All platforms were benchmarked using [lmflow/benchmarks/repeat_benchmark.py](../
 
 ### Noise-Calibrated Regression Thresholds
 
-Observed run-to-run MAD spans **0.02%–2.02%** for steady-state cases and up to **8.66%** for OS page-fault-sensitive large-buffer pool benchmarks (`pool_256m/buffer_4k_8m` on Linux). To prevent flaky false alarms while catching real regressions, [lmflow/benchmarks/compare_reports.py](../lmflow/benchmarks/compare_reports.py) now supports noise-calibrated gating:
+Observed run-to-run MAD spans **0.02%–2.02%** for steady-state cases and up to **8.66%** for OS page-fault-sensitive large-buffer pool benchmarks (`pool_256m/buffer_4k_8m` on Linux). To prevent flaky false alarms while catching real regressions, [lamflow/benchmarks/compare_reports.py](../lamflow/benchmarks/compare_reports.py) now supports noise-calibrated gating:
 
 ```bash
-python3 lmflow/benchmarks/compare_reports.py baseline.json candidate.json \
+python3 lamflow/benchmarks/compare_reports.py baseline.json candidate.json \
   --fail-on-regression --min-regression-percent 5.0 --mad-multiplier 3.0
 ```
 
@@ -141,7 +141,7 @@ For each benchmark case, the effective regression tolerance is `max(min_regressi
 
 ## 6. Sanitizer Gate Stability Review (`safety · asan/miri`)
 
-Audited the last **50** CI workflow runs (`.github/workflows/ci.yml`) on `lmflow-ai/lmflow`:
+Audited the last **50** CI workflow runs (`.github/workflows/ci.yml`) on `lamflow/lamflow`:
 
 | Metric | Value |
 |---|---|
@@ -157,19 +157,19 @@ Audited the last **50** CI workflow runs (`.github/workflows/ci.yml`) on `lmflow
 
 ## 7. Phase 3 (`v0.13.0`) Runtime Production Certification
 
-Completed under [Milestone #11 — Runtime Production Ready](https://github.com/lmflow-ai/lmflow/milestone/11) to close production observability, graceful shutdown, multi-scenario soak/stress memory bounds, and native A/V capture resilience:
+Completed under [Milestone #11 — Runtime Production Ready](https://github.com/lamflow/lamflow/milestone/11) to close production observability, graceful shutdown, multi-scenario soak/stress memory bounds, and native A/V capture resilience:
 
 ### 7.1 Production Telemetry, Health Probes & Graceful Shutdown (PR #662)
 
-- **Liveness / readiness probes**: `lmflow run --ui` and Python `MetricsServer` expose `GET/HEAD /healthz` (200 OK) and `GET/HEAD /readyz` (200 OK while `Running` with `last_error == null`, 503 otherwise) with separated `termination` (`normal` / `error` / `cancelled`) and `cleanup_failures`.
-- **Unified Prometheus & OTLP/JSON export**: CLI `/metrics` now aligns with Python `lmflow.metrics` (`lmflow_graph_run_status`, `lmflow_graph_termination_status`, `lmflow_graph_cleanup_failures`, `lmflow_graph_backpressured`, `lmflow_node_running`, `lmflow_node_process_seconds_total/max`, `lmflow_input_queue_depth/capacity/queued_bytes/peak_*/blocked*`, route & executor metrics) while preserving legacy CLI gauges; added zero-dependency OTLP/HTTP JSON v1 (`/api/otlp/metrics`) and offline `--metrics-out <path>`.
-- **`SIGTERM` graceful shutdown**: enabled `ctrlc` `termination` feature in `lmflow-cli`, updated `deploy/single-host/` Docker `STOPSIGNAL SIGTERM` and systemd `KillSignal=SIGTERM`, and added live Unix `SIGTERM` integration tests (exit `130`, clean `EndRun`/`Shutdown`, `--metrics-out` flush).
+- **Liveness / readiness probes**: `lamflow run --ui` and Python `MetricsServer` expose `GET/HEAD /healthz` (200 OK) and `GET/HEAD /readyz` (200 OK while `Running` with `last_error == null`, 503 otherwise) with separated `termination` (`normal` / `error` / `cancelled`) and `cleanup_failures`.
+- **Unified Prometheus & OTLP/JSON export**: CLI `/metrics` now aligns with Python `lamflow.metrics` (`lamflow_graph_run_status`, `lamflow_graph_termination_status`, `lamflow_graph_cleanup_failures`, `lamflow_graph_backpressured`, `lamflow_node_running`, `lamflow_node_process_seconds_total/max`, `lamflow_input_queue_depth/capacity/queued_bytes/peak_*/blocked*`, route & executor metrics) while preserving legacy CLI gauges; added zero-dependency OTLP/HTTP JSON v1 (`/api/otlp/metrics`) and offline `--metrics-out <path>`.
+- **`SIGTERM` graceful shutdown**: enabled `ctrlc` `termination` feature in `lamflow-cli`, updated `deploy/single-host/` Docker `STOPSIGNAL SIGTERM` and systemd `KillSignal=SIGTERM`, and added live Unix `SIGTERM` integration tests (exit `130`, clean `EndRun`/`Shutdown`, `--metrics-out` flush).
 
 ### 7.2 Backpressure, Fault Isolation, Reset & Scheduler v2 Soak / Concurrency Certification (PR #663)
 
-Executed all 6 ignored RSS-curve soak scenarios in [`lmflow/core/tests/soak.rs`](../lmflow/core/tests/soak.rs) at `LMFLOW_SOAK_PACKETS=8000` (Linux x86_64, `--test-threads=1`, total 26.47s) plus the non-ignored [`lmflow/core/tests/production_stress.rs`](../lmflow/core/tests/production_stress.rs) concurrency stress suite (4/4 passing under CI TSan/ASan):
+Executed all 6 ignored RSS-curve soak scenarios in [`lamflow/core/tests/soak.rs`](../lamflow/core/tests/soak.rs) at `LAMFLOW_SOAK_PACKETS=8000` (Linux x86_64, `--test-threads=1`, total 26.47s) plus the non-ignored [`lamflow/core/tests/production_stress.rs`](../lamflow/core/tests/production_stress.rs) concurrency stress suite (4/4 passing under CI TSan/ASan):
 
-| Soak Scenario (`LMFLOW_SOAK_PACKETS=8000`) | Throughput / Volume | Verified Outcome | RSS Delta (Warm -> End) |
+| Soak Scenario (`LAMFLOW_SOAK_PACKETS=8000`) | Throughput / Volume | Verified Outcome | RSS Delta (Warm -> End) |
 |---|---|---|---|
 | Linear slow consumer backpressure | 8,000 × 128 KiB (1,000 MiB) | Bounded queue, 0 drops | Bounded (< 32 MiB ceiling) |
 | Diamond 2-branch `sync` join | 8,000 × 2 × 64 KiB (1,000 MiB) | Exact timestamp alignment | Bounded (< 32 MiB ceiling) |
@@ -181,15 +181,15 @@ Executed all 6 ignored RSS-curve soak scenarios in [`lmflow/core/tests/soak.rs`]
 ### 7.3 Native A/V Capture Resilience, Benchmark Smoke & Real Defects Caught
 
 - **Capture reconnect resilience**: added opt-in `max_reconnects` (default `0`) and `reconnect_delay_ms` (default `100`) with monotonic timestamp continuity and `video.reconnects` / `audio.reconnects` counters to `VideoCapture` and `AudioCapture`.
-- **Sustained A/V capture + mux soak & unbounded cancel/reset recovery**: added `TestCaptureReconnectOptionsAndValidation`, `TestCaptureUnboundedCancelAndResetRecovery`, and `TestCaptureSustainedAvMuxSoak` (2 cycles × simultaneous 90-frame 30 fps `VideoCapture -> VideoEncode (H.264)` + 48,000-sample 16 kHz `AudioCapture -> AudioEncode (MP3)` -> `MediaMux (MP4)` -> `VideoFileWrite` under `ThreadPoolExecutor` backpressure) to [`lmflow/cpp/tests/ffmpeg_graph_test.cc`](../lmflow/cpp/tests/ffmpeg_graph_test.cc), verified in both Release and ASan+UBSan builds.
+- **Sustained A/V capture + mux soak & unbounded cancel/reset recovery**: added `TestCaptureReconnectOptionsAndValidation`, `TestCaptureUnboundedCancelAndResetRecovery`, and `TestCaptureSustainedAvMuxSoak` (2 cycles × simultaneous 90-frame 30 fps `VideoCapture -> VideoEncode (H.264)` + 48,000-sample 16 kHz `AudioCapture -> AudioEncode (MP3)` -> `MediaMux (MP4)` -> `VideoFileWrite` under `ThreadPoolExecutor` backpressure) to [`lamflow/cpp/tests/ffmpeg_graph_test.cc`](../lamflow/cpp/tests/ffmpeg_graph_test.cc), verified in both Release and ASan+UBSan builds.
 - **Full Rust core benchmark smoke in CI**: added `cargo bench --bench route_metadata -- --test` alongside `dispatch`, `throughput`, and `packet` in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 - **Two real defects caught & fixed during Phase 3 certification**:
-  1. **Silent `lavfi` capture test skip** ([`ffmpeg_graph_test.cc`](../lmflow/cpp/tests/ffmpeg_graph_test.cc)): `av_find_input_format("lavfi")` was called before `avdevice_register_all()`, always returning `nullptr` and silently skipping `TestCaptureGraphResetReuse()` in CI. Fixed via `HasLavfiInput()` calling `avdevice_register_all()` once, activating all 4 capture tests in Linux and Windows FFmpeg CI.
-  2. **`MediaMux` `POST_STREAM` composition failure with `VideoEncode` + `AudioEncode`** ([`media_mux.cc`](../lmflow/cpp/kernels/video/media_mux.cc)): `VideoEncode` and `AudioEncode` emit container bytes in `EndRun()` at `LMFLOW_TS_POST_STREAM`; returning from `MediaMux::Process()` without emitting advanced the `muxed` output bound to `OneOverPostStream`, causing `MediaMux::EndRun()` to fail with `emitted timestamp PostStream behind published bound OneOverPostStream`. Fixed `MediaMuxKernel` to mux and emit directly in `Process()` once both streams are buffered at the `LMFLOW_TS_POST_STREAM` barrier while preserving chunked `VideoFileRead`/`AudioFileRead` `EndRun()` behavior.
+  1. **Silent `lavfi` capture test skip** ([`ffmpeg_graph_test.cc`](../lamflow/cpp/tests/ffmpeg_graph_test.cc)): `av_find_input_format("lavfi")` was called before `avdevice_register_all()`, always returning `nullptr` and silently skipping `TestCaptureGraphResetReuse()` in CI. Fixed via `HasLavfiInput()` calling `avdevice_register_all()` once, activating all 4 capture tests in Linux and Windows FFmpeg CI.
+  2. **`MediaMux` `POST_STREAM` composition failure with `VideoEncode` + `AudioEncode`** ([`media_mux.cc`](../lamflow/cpp/kernels/video/media_mux.cc)): `VideoEncode` and `AudioEncode` emit container bytes in `EndRun()` at `LAMFLOW_TS_POST_STREAM`; returning from `MediaMux::Process()` without emitting advanced the `muxed` output bound to `OneOverPostStream`, causing `MediaMux::EndRun()` to fail with `emitted timestamp PostStream behind published bound OneOverPostStream`. Fixed `MediaMuxKernel` to mux and emit directly in `Process()` once both streams are buffered at the `LAMFLOW_TS_POST_STREAM` barrier while preserving chunked `VideoFileRead`/`AudioFileRead` `EndRun()` behavior.
 
 ---
 
 ## 8. Remaining Scope Tracked in #534
 
 - **Apple physical devices (iOS / macOS Apple Silicon)** and **HarmonyOS physical devices**: not present in the local test lab; cross-compilation, XCFramework/SwiftPM packaging, and macOS FFmpeg runtime isolation remain covered by CI/release workflows.
-- **Physical V4L2 / CoreAudio / WASAPI / AVFoundation camera & microphone soak tests**: this headless Linux host has no attached `/dev/video*` or capture devices; synthetic capture & real-device CameraX/RTSP soak remains tracked in [#534](https://github.com/lmflow-ai/lmflow/issues/534).
+- **Physical V4L2 / CoreAudio / WASAPI / AVFoundation camera & microphone soak tests**: this headless Linux host has no attached `/dev/video*` or capture devices; synthetic capture & real-device CameraX/RTSP soak remains tracked in [#534](https://github.com/lamflow/lamflow/issues/534).

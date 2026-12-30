@@ -1,19 +1,19 @@
 # Rust core and plugin lifecycle redesign
 
 Status: implemented with the core ABI v6 lifecycle; historical v5 validation evidence is recorded in #417.
-Scope: Rust core in `lmflow/core`, the Rust native-plugin loader in `lmflow/cli/src/plugin.rs`, and the C++/Python lifecycle surfaces required by the lifecycle follow-up.
+Scope: Rust core in `lamflow/core`, the Rust native-plugin loader in `lamflow/cli/src/plugin.rs`, and the C++/Python lifecycle surfaces required by the lifecycle follow-up.
 
-This document is the design contract for the lifecycle findings tracked by [#396](https://github.com/lmflow-ai/lmflow/issues/396), [#391](https://github.com/lmflow-ai/lmflow/issues/391), [#411](https://github.com/lmflow-ai/lmflow/issues/411), [#415](https://github.com/lmflow-ai/lmflow/issues/415), and [#361](https://github.com/lmflow-ai/lmflow/issues/361). **[Issue #417](https://github.com/lmflow-ai/lmflow/issues/417) is the implementation tracking issue and the single handoff entry point for execution.** This document defines the intended invariants; #417 defines the phased implementation checklist and evidence required to close the work. The original workstream was Rust-owned; the lifecycle follow-up also migrated the C++ and Python lifecycle surfaces required to remove every compatibility adapter. The subsequent create-contract clarification intentionally advances the core ABI to v6.
+This document is the design contract for the lifecycle findings tracked by [#396](https://github.com/lamflow/lamflow/issues/396), [#391](https://github.com/lamflow/lamflow/issues/391), [#411](https://github.com/lamflow/lamflow/issues/411), [#415](https://github.com/lamflow/lamflow/issues/415), and [#361](https://github.com/lamflow/lamflow/issues/361). **[Issue #417](https://github.com/lamflow/lamflow/issues/417) is the implementation tracking issue and the single handoff entry point for execution.** This document defines the intended invariants; #417 defines the phased implementation checklist and evidence required to close the work. The original workstream was Rust-owned; the lifecycle follow-up also migrated the C++ and Python lifecycle surfaces required to remove every compatibility adapter. The subsequent create-contract clarification intentionally advances the core ABI to v6.
 
 ## 1. Scope and exclusions
 
 ### In scope
 
-- The Rust implementation of the public C ABI in `lmflow/core/src/ffi/**`, wherever it exposes or enforces Graph, Input, Poller, Kernel, plugin, callback, or handle lifecycle semantics. The C ABI is part of the core contract, not an afterthought.
-- Graph and scheduler lifecycle: `lmflow/core/src/graph.rs`, `graph/lifecycle.rs`, `graph/scheduler.rs`, `graph/backpressure.rs`, `graph/subscription.rs`.
+- The Rust implementation of the public C ABI in `lamflow/core/src/ffi/**`, wherever it exposes or enforces Graph, Input, Poller, Kernel, plugin, callback, or handle lifecycle semantics. The C ABI is part of the core contract, not an afterthought.
+- Graph and scheduler lifecycle: `lamflow/core/src/graph.rs`, `graph/lifecycle.rs`, `graph/scheduler.rs`, `graph/backpressure.rs`, `graph/subscription.rs`.
 - Kernel instance and registry contracts: `kernel.rs`, `kernel_api.rs`, `kernel_runner.rs`.
 - Runtime callback and executor coordination: `runtime.rs`, `executor.rs`.
-- Rust implementation of the native plugin loader and registry publication: `lmflow/cli/src/plugin.rs` and the Rust kernel/type registries.
+- Rust implementation of the native plugin loader and registry publication: `lamflow/cli/src/plugin.rs` and the Rust kernel/type registries.
 - Rust tests for the above invariants. Rust implementations of the C ABI are in scope only where they enforce these core ownership/lifecycle rules.
 
 ### Out of scope
@@ -63,7 +63,7 @@ These states must not be represented by one `opened` boolean or inferred from wo
 
 ### 3.2 Kernel callback contract (core ABI v6)
 
-The canonical `LMFlowKernelVTable` and Rust `KernelVTable` have eight explicit lifecycle callbacks:
+The canonical `LamFlowKernelVTable` and Rust `KernelVTable` have eight explicit lifecycle callbacks:
 
 - `create`: allocate the kernel object. When present, it must return a non-NULL instance pointer;
   returning NULL reports construction failure and is rejected before any lifecycle callback or
@@ -179,9 +179,9 @@ Preserve these properties. Do not add hot unload or drop a plugin library while 
 
 The Rust kernel registry stores raw vtable and factory pointers with process lifetime and currently has no unregister operation. Factory storage must therefore remain valid for as long as the registration remains available (currently process lifetime), not merely until one Graph is destroyed. This contract mismatch is already tracked by #411; fix the public contract or introduce explicit registration ownership before supporting shorter-lived factories.
 
-Issue #361 alleges plugin DSOs can be unloaded while their vtables remain registered. The current `lmflow/cli/src/plugin.rs` has since changed to retain libraries immediately and stage registrations before publication. Reconcile #361 against current HEAD and its regression tests before changing the loader; do not reimplement a fix that is already present.
+Issue #361 alleges plugin DSOs can be unloaded while their vtables remain registered. The current `lamflow/cli/src/plugin.rs` has since changed to retain libraries immediately and stage registrations before publication. Reconcile #361 against current HEAD and its regression tests before changing the loader; do not reimplement a fix that is already present.
 
-Plugin ABI version and core ABI version are independent markers. Core ABI is 6 and exposes `lmflow_abi_version() == 6` and `lmflow_kernel_abi_version() == 6`. Plugin ABI is 3 and supplies one canonical `register_kernel` callback plus the host-owned `core_abi_version` marker. Every plugin must also export `lmflow_kernel_plugin_core_abi_version()`. The CLI and Python loaders check plugin ABI 3 and the required core query before resolving or invoking registration; older plugin/core versions are rejected rather than interpreted through another layout.
+Plugin ABI version and core ABI version are independent markers. Core ABI is 6 and exposes `lamflow_abi_version() == 6` and `lamflow_kernel_abi_version() == 6`. Plugin ABI is 3 and supplies one canonical `register_kernel` callback plus the host-owned `core_abi_version` marker. Every plugin must also export `lamflow_kernel_plugin_core_abi_version()`. The CLI and Python loaders check plugin ABI 3 and the required core query before resolving or invoking registration; older plugin/core versions are rejected rather than interpreted through another layout.
 
 ## 7. Implementation sequence and evidence
 
@@ -189,19 +189,19 @@ The phases below are complete in this change series. #417 remains the tracking r
 
 ### Phase A — Lock down current behavior with tests
 
-- `lmflow/core/tests/lifecycle_contract.rs` records exact Graph and KernelRunner callback order across two runs, including per-run state preparation.
+- `lamflow/core/tests/lifecycle_contract.rs` records exact Graph and KernelRunner callback order across two runs, including per-run state preparation.
 - Test two successful runs and assert exact callback order.
 - Inject Initialize failure after partial resource acquisition; assert cleanup is attempted.
 - Inject EndRun failure; assert all remaining EndRun and all Shutdown callbacks still run.
 - Inject Shutdown failure in one node; assert other nodes still shut down and all objects are destroyed.
 - Add side-packet replacement-after-reset rejection test.
-- `lmflow/core/src/graph/admission_tests.rs` uses channels, atomics, and a gated callback to block a real send at the watermark and exercise close, timed-out wait, cancellation, and reset.
+- `lamflow/core/src/graph/admission_tests.rs` uses channels, atomics, and a gated callback to block a real send at the watermark and exercise close, timed-out wait, cancellation, and reset.
 - The blocked Poller regression waits until `Activity.waiters == 1`, resets, joins the old reader, and proves the reused handle returns only the next run's packet.
 - Assert Activity and backpressure waiter counts are zero at reset; do not use timing-only race tests.
 
 ### Phase B — Implement Run admission
 
-- `lmflow/core/src/graph/admission.rs` implements generation-scoped RAII leases and close/drain/reopen.
+- `lamflow/core/src/graph/admission.rs` implements generation-scoped RAII leases and close/drain/reopen.
 - Route mutating external ingress/close APIs through admission.
 - Make blocked operations wake on Closing and revalidate their generation at the enqueue/consume commit point.
 - Wait for leases to drain before reset.
@@ -210,7 +210,7 @@ The phases below are complete in this change series. #417 remains the tracking r
 
 ### Phase C — Implement the instance/run callback split
 
-- `KernelVTable`, `LMFlowKernelVTable`, and the Rust `Kernel` trait expose the split; `KernelRunner`, manual Block, and the C++/Python lifecycle surfaces use the same state machine.
+- `KernelVTable`, `LamFlowKernelVTable`, and the Rust `Kernel` trait expose the split; `KernelRunner`, manual Block, and the C++/Python lifecycle surfaces use the same state machine.
 - Keep graph-lifetime resources across runs; reset per-run state in BeginRun and flush in EndRun.
 - Preserve deterministic initialization order and existing upstream-to-downstream stream termination.
 - Ensure partial-init cleanup and best-effort all-node teardown.
@@ -255,7 +255,7 @@ The C ABI must be designed together with the Rust lifecycle changes. It is the s
 - Version negotiation must reject incompatible plugin/core combinations before invoking plugin callbacks.
 - Changing the vtable layout or callback semantics requires a new explicit ABI version and a coordinated header/Rust/plugin change.
 - Update the C header, Rust vtable definitions, plugin ABI metadata, generated/documented ABI manifests, and conformance tests in the same change series.
-- Registration and lifecycle exports use canonical names: `lmflow_register_kernel`, `lmflow_register_plugin_batch`, `lmflow_kernel_runner_initialize`, `lmflow_kernel_runner_end_run`, and the unsuffixed Graph reporting functions. `lmflow_kernel_abi_version()` is the core marker.
+- Registration and lifecycle exports use canonical names: `lamflow_register_kernel`, `lamflow_register_plugin_batch`, `lamflow_kernel_runner_initialize`, `lamflow_kernel_runner_end_run`, and the unsuffixed Graph reporting functions. `lamflow_kernel_abi_version()` is the core marker.
 
 ### 10.2 Vtable lifecycle mapping
 
@@ -295,7 +295,7 @@ The implementation updates the Rust API, C header, ABI metadata, and FFI tests t
 
 ## 11. Implementation tracking and change control
 
-[Issue #417](https://github.com/lmflow-ai/lmflow/issues/417) is the single implementation tracking issue and handoff entry point for this design. This document is the normative design contract; #417 owns the executable phase checklist, task status, and implementation evidence.
+[Issue #417](https://github.com/lamflow/lamflow/issues/417) is the single implementation tracking issue and handoff entry point for this design. This document is the normative design contract; #417 owns the executable phase checklist, task status, and implementation evidence.
 
 - Execute the work in the order defined by #417 (baseline/inventory, regression tests, Run Admission, Kernel lifecycle, C ABI, plugin lifetime, final validation). Do not skip baseline capture or implement later phases on top of unverified assumptions.
 - Keep this design and #417 synchronized. If source inspection or a regression test disproves an assumption here, update the relevant design text and checklist before treating the implementation as complete.
@@ -308,7 +308,7 @@ The implementation updates the Rust API, C header, ABI metadata, and FFI tests t
 The compatibility requirements in Section 10 are normative. The following evidence is required before claiming the v6 boundary is validated:
 
 - Core ABI v6 and plugin ABI 3 are the only supported versions. There is no dual-mode loader, legacy vtable, or suffix-distinguished ABI symbol family.
-- `lmflow/core/tests/c-abi-fixture/fixture.c` is compiled as C by the test fixture crate. `lmflow/core/tests/c_abi_v6.rs` links and exercises it through the public Rust FFI; `lmflow/cli/src/plugin.rs` tests compile and load a real C DSO through the production loader.
+- `lamflow/core/tests/c-abi-fixture/fixture.c` is compiled as C by the test fixture crate. `lamflow/core/tests/c_abi_v6.rs` links and exercises it through the public Rust FFI; `lamflow/cli/src/plugin.rs` tests compile and load a real C DSO through the production loader.
 - The C plugin fixture validates the host marker and completes canonical v6 registration. Older plugin versions and plugins with missing or non-v6 core-version queries are rejected before their registration callback.
 - The C fixture exports `sizeof` probes for the v6 vtable, registration, and plugin API; Rust compares them with its own layouts and pins the core ABI version. Plugin negotiation validates `struct_size`, version, the required plugin core-version query, and the host marker before callbacks are used.
 - Native C failure fixtures cover first/middle/last partial Initialize and failed BeginRun. Every EndRun/Shutdown cleanup fails; tests verify all callbacks still run, the sticky primary error is retained, and the JSON cleanup report contains every failure.
@@ -324,14 +324,14 @@ This section records the validation performed when core ABI 5 was current. It is
 
 At that time, validation ran on Linux x86_64 with rustc 1.100.1 (LLVM 23.1.5), GCC 13.3.0, and CMake 3.28.3. Core ABI and kernel ABI markers are both 5; the canonical eight-pointer vtable is 64 bytes on this target.
 
-- `cargo fmt --manifest-path lmflow/core/Cargo.toml -- --check`, the equivalent CLI check, and `cargo fmt --manifest-path lmflow/core/tests/c-abi-fixture/Cargo.toml -- --check` passed.
-- `cargo clippy --offline --manifest-path lmflow/core/Cargo.toml --all-targets -- -D warnings` and the equivalent CLI check passed.
-- `cargo test --offline --manifest-path lmflow/core/Cargo.toml` passed all 160 library tests and every integration/doc test in the default parallel configuration. The two default soak tests and two doctests remain ignored by their existing configuration.
-- `cargo test --offline --manifest-path lmflow/cli/Cargo.toml` passed 8 unit, 13 CLI-run, and 11 configuration-CLI tests.
+- `cargo fmt --manifest-path lamflow/core/Cargo.toml -- --check`, the equivalent CLI check, and `cargo fmt --manifest-path lamflow/core/tests/c-abi-fixture/Cargo.toml -- --check` passed.
+- `cargo clippy --offline --manifest-path lamflow/core/Cargo.toml --all-targets -- -D warnings` and the equivalent CLI check passed.
+- `cargo test --offline --manifest-path lamflow/core/Cargo.toml` passed all 160 library tests and every integration/doc test in the default parallel configuration. The two default soak tests and two doctests remain ignored by their existing configuration.
+- `cargo test --offline --manifest-path lamflow/cli/Cargo.toml` passed 8 unit, 13 CLI-run, and 11 configuration-CLI tests.
 - Deterministic admission regressions were repeated 50 times; lifecycle, native C v5, and plugin-loader regression groups were each repeated 10 times without failure.
 - The Graph-drop/Poller cancellation regression suite was repeated 50 times after CI exposed a stale-admission error-mapping race; all runs passed.
-- `cmake -S . -B /tmp/lmflow-issue-417-build -DCMAKE_BUILD_TYPE=Release -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_CLI=ON` and `cmake --build /tmp/lmflow-issue-417-build -j 4` passed.
-- `ctest --test-dir /tmp/lmflow-issue-417-build --output-on-failure` passed all 18 C++ compatibility tests, including public headers, C graph execution, plugin rollback, Python-loader compatibility, and CLI plugin negotiation.
+- `cmake -S . -B /tmp/lamflow-issue-417-build -DCMAKE_BUILD_TYPE=Release -DLAMFLOW_BUILD_SHARED_LIBS=OFF -DLAMFLOW_BUILD_CLI=ON` and `cmake --build /tmp/lamflow-issue-417-build -j 4` passed.
+- `ctest --test-dir /tmp/lamflow-issue-417-build --output-on-failure` passed all 18 C++ compatibility tests, including public headers, C graph execution, plugin rollback, Python-loader compatibility, and CLI plugin negotiation.
 - `git diff --check` passed.
 
 Miri, TSan, ASan, non-Linux targets, and non-x86_64 targets were not run locally. FFmpeg, OpenCL, Vulkan, hardware qualification, and benchmark work remain outside this lifecycle change. The original Rust-owned implementation did not modify C++ or Python wrapper implementations; the follow-up v5-only migration in §14 does migrate them.
@@ -339,7 +339,7 @@ Miri, TSan, ASan, non-Linux targets, and non-x86_64 targets were not run locally
 
 ## 14. Historical v5-only compatibility removal
 
-The #417 follow-up change removed the temporary dual-ABI compatibility path. At that point core ABI 5 was the only core ABI, plugin ABI 3 was the only plugin ABI, and the only kernel vtable was the canonical eight-pointer `LMFlowKernelVTable` with `initialize/begin_run/process/end_run/shutdown`. The Rust `Kernel` trait, Graph, KernelRunner, manual Block, C++ wrapper, Python binding, bundled kernels, backend adapters, plugins, examples, and tests use the same lifecycle vocabulary. There is no v4 registry, v4 registration export, v2 plugin path, mixed-batch path, Rust Open/Close adapter, or legacy `KernelRunner::start/close` API.
+The #417 follow-up change removed the temporary dual-ABI compatibility path. At that point core ABI 5 was the only core ABI, plugin ABI 3 was the only plugin ABI, and the only kernel vtable was the canonical eight-pointer `LamFlowKernelVTable` with `initialize/begin_run/process/end_run/shutdown`. The Rust `Kernel` trait, Graph, KernelRunner, manual Block, C++ wrapper, Python binding, bundled kernels, backend adapters, plugins, examples, and tests use the same lifecycle vocabulary. There is no v4 registry, v4 registration export, v2 plugin path, mixed-batch path, Rust Open/Close adapter, or legacy `KernelRunner::start/close` API.
 
 Local validation after the compatibility removal:
 
@@ -357,6 +357,6 @@ That follow-up changed the C++ and Python wrapper plumbing and bundled kernel ca
 
 Core ABI 6 is an intentional binary break from ABI 5. The vtable layout, callback signatures, exported host symbols, and lifecycle ordering are unchanged, but the present-`create` NULL rule is now an explicit compatibility boundary: a present `create` must return non-NULL, while stateless kernels omit it. Consequently, ABI v5 plugins must be rebuilt against the v6 headers and host; there is no compatibility loader path.
 
-Plugin registration ABI 3 remains current. To make the independent core version negotiable before registration, every plugin must export `lmflow_kernel_plugin_core_abi_version()` returning `LMFLOW_ABI_VERSION`. The CLI and Python loaders check this required export after plugin ABI 3 and before resolving or calling the registration entry point. Missing, older, or newer core versions are rejected without running registration or any kernel callback. The C++ plugin macro emits all three entry points, and bundled/manual plugin fixtures implement the query explicitly.
+Plugin registration ABI 3 remains current. To make the independent core version negotiable before registration, every plugin must export `lamflow_kernel_plugin_core_abi_version()` returning `LAMFLOW_ABI_VERSION`. The CLI and Python loaders check this required export after plugin ABI 3 and before resolving or calling the registration entry point. Missing, older, or newer core versions are rejected without running registration or any kernel callback. The C++ plugin macro emits all three entry points, and bundled/manual plugin fixtures implement the query explicitly.
 
-The v6 conformance suite is `lmflow/core/tests/c_abi_v6.rs`. CLI and C++ loader regressions compile real DSOs that report core ABI 5 (or omit the query) and prove their registration callback is never reached, while matching v6 fixtures load successfully.
+The v6 conformance suite is `lamflow/core/tests/c_abi_v6.rs`. CLI and C++ loader regressions compile real DSOs that report core ABI 5 (or omit the query) and prove their registration callback is never reached, while matching v6 fixtures load successfully.
