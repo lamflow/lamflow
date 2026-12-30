@@ -239,7 +239,7 @@ cd ../.. && cmake -B build && cmake --build build && ctest --test-dir build
 
 ### 4. C++ Kernel & Out-of-Tree Plugin (Prebuilt SDK + CMake)
 
-Consume any released `lamflow-v0.11.0-<platform>.tar.gz` archive with standard CMake:
+Consume any released `lamflow-v0.12.0-<platform>.tar.gz` archive with standard CMake:
 
 ```cmake
 find_package(lamflow REQUIRED)
@@ -303,7 +303,7 @@ lamflow --help | --version
 Each tagged [GitHub Release](https://github.com/lamflow/lamflow/releases) ships per-platform archives (`linux-x86_64`, `linux-aarch64`, `macos-arm64`, `windows-x86_64`, `ios-arm64`, `android-arm64`, plus `-ffmpeg` desktop variants, Android Prefab AAR, and Apple `CLamFlow.xcframework`):
 
 ```text
-lamflow-v0.11.0-linux-x86_64/
+lamflow-v0.12.0-linux-x86_64/
 ├── bin/lamflow          executable CLI (desktop archives)
 ├── bin/kernels/        liblamflow_cpp_plugin + optional FFmpeg media plugins
 ├── FFMPEG-ABI.txt      exact native FFmpeg runtime ABI majors (FFmpeg variants)

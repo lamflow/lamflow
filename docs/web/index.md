@@ -234,7 +234,7 @@ let graph = Graph::from_yaml(yaml)?;
 ```
 
 <!-- tab: C++ & Out-of-Tree Plugin -->
-Consume a released SDK tarball (`lamflow-v0.11.0-<platform>.tar.gz`) with standard CMake — no monorepo checkout needed:
+Consume a released SDK tarball (`lamflow-v0.12.0-<platform>.tar.gz`) with standard CMake — no monorepo checkout needed:
 
 ```cmake
 find_package(lamflow REQUIRED)
