@@ -37,7 +37,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]  # docs/web -> docs -> repo root
 
 REPO_URL = "https://github.com/lmflow-ai/lmflow"
-SITE_VERSION = "v0.10.0"
+SITE_VERSION = "v0.11.0"
 SITE_URL = "https://lmflow-ai.github.io/lmflow"
 
 # markdown2 扩展: 围栏代码块(带 pygments 高亮)、表格、标题锚点、目录。
@@ -419,6 +419,7 @@ def build(out_dir: Path) -> None:
         root = "../" if "/" in rel_out else "./"
 
         md_text = src.read_text(encoding="utf-8")
+        md_text = md_text.replace("{{version}}", SITE_VERSION)
         if src.parent != HERE:
             md_text = rewrite_repo_links(md_text, src, root)
 
