@@ -10,6 +10,7 @@ and design document) into standalone HTML pages using the shared template, and
 lays out the directories that the *generated* API docs are copied into afterwards:
 
     <out>/            index.html + stylesheets      (this script)
+    <out>/sitemap.xml  search-engine sitemap         (this script)
     <out>/cpp/        C / C++ guide                 (this script)
     <out>/deep-dive/  engineering deep dive (EN)    (this script)
     <out>/design/     design document (Chinese)     (this script)
@@ -37,6 +38,7 @@ ROOT = HERE.parents[1]  # docs/web -> docs -> repo root
 
 REPO_URL = "https://github.com/lmflow-ai/lmflow"
 SITE_VERSION = "v0.10.0"
+SITE_URL = "https://lmflow-ai.github.io/lmflow"
 
 # markdown2 扩展: 围栏代码块(带 pygments 高亮)、表格、标题锚点、目录。
 # code-friendly 关掉 `_` 的强调语义 —— 这是代码密集文档的必需项(`snake_case`
@@ -350,6 +352,41 @@ def validate_plugin_catalog(catalog: dict) -> None:
     if errors:
         raise SystemExit("build.py: docs/web/plugins.json validation failed:\n- " + "\n- ".join(errors))
 
+
+def write_sitemap(out_dir: Path) -> None:
+    """Write a sitemap covering hand-written pages and generated API entry points."""
+    rel_paths = [rel_out for _, rel_out, *_ in PAGES]
+    rel_paths.extend(
+        (
+            "rust/lmflow/index.html",
+            "python/index.html",
+            "python/lmflow.html",
+        )
+    )
+
+    urls = []
+    for rel_path in rel_paths:
+        if rel_path == "index.html":
+            path = ""
+        elif rel_path.endswith("/index.html"):
+            path = rel_path[: -len("index.html")]
+        else:
+            path = rel_path
+        urls.append(f"{SITE_URL}/{path}")
+
+    entries = "\n".join(
+        f"  <url>\n    <loc>{html_lib.escape(url, quote=True)}</loc>\n  </url>"
+        for url in urls
+    )
+    sitemap = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{entries}\n"
+        "</urlset>\n"
+    )
+    (out_dir / "sitemap.xml").write_text(sitemap, encoding="utf-8")
+    print(f"  (sitemap) -> {(out_dir / 'sitemap.xml').relative_to(out_dir.parent)}")
+
 def build(out_dir: Path) -> None:
     template = (HERE / "template.html").read_text(encoding="utf-8")
 
@@ -436,6 +473,8 @@ def build(out_dir: Path) -> None:
     print(
         f"  (redirect shell) -> {(rust_dir / 'index.html').relative_to(out_dir.parent)}"
     )
+
+    write_sitemap(out_dir)
 
 
 def main() -> None:
